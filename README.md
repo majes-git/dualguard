@@ -98,7 +98,7 @@ Danach braucht der Server einen Neustart. Die Benutzer richten ihre Passkeys sel
 
 | Passkey einrichten | Anmelden |
 | --- | --- |
-| ![Seite des Servers: Passkey einrichten](docs/passkey-register.png) | ![Seite des Servers: Am VPN anmelden](docs/passkey-login.png) |
+| ![Seite des Servers: Passkey einrichten](docs/de/passkey-register.png) | ![Seite des Servers: Am VPN anmelden](docs/de/passkey-login.png) |
 
 Für Benutzer ohne TOTP erzeugt der Administrator mit `sudo dualguard-server user passkey max` einen Link. Er gilt 24 Stunden und nur einmal. `--remove` löscht alle Passkeys des Benutzers. Wer die Zeile `TOTP` eines Benutzers aus der Konfiguration entfernt, lässt für ihn nur noch Passkeys zu.
 
@@ -177,9 +177,9 @@ Danach meldet man sich unter `https://vpn.example.com:8445` mit dem Passwort und
 | `ui totp` | Zeigt QR-Code und TOTP-Geheimnis noch einmal |
 | `ui remove` | Entfernt den Zugang und alle gespeicherten privaten Schlüssel |
 
-![Liste der Benutzer in der Management-UI](docs/ui-users.png)
+![Liste der Benutzer in der Management-UI](docs/de/ui-users.png)
 
-![Ein Benutzer mit Profil und QR-Code](docs/ui-user.png)
+![Ein Benutzer mit Profil und QR-Code](docs/de/ui-user.png)
 
 **Sprache:** Die Seite ist auf Deutsch oder Englisch, je nach Browser. Der Knopf „English“ oder „Deutsch“ oben rechts schaltet um, und der Browser merkt sich die Wahl. In derselben Sprache stehen die Kommentare in den Profilen, die man dort herunterlädt. Die Kommandozeile des Servers ist englisch, auch in den Profilen von `user add`. Bei der REST-API entscheidet das Feld `language`.
 
@@ -288,17 +288,17 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 **macOS**
 
-![Fenster unter macOS mit bestehender Verbindung](docs/macos-connected.png)
+![Fenster unter macOS mit bestehender Verbindung](docs/de/macos-connected.png)
 
 | Menüleiste | Verbinden | Passkey einrichten |
 | --- | --- | --- |
-| ![Menü in der Menüleiste](docs/macos-menu.png) | ![Abfrage des Codes unter macOS](docs/macos-code.png) | ![Bestätigung mit einem neuen Code unter macOS](docs/macos-register.png) |
+| ![Menü in der Menüleiste](docs/de/macos-menu.png) | ![Abfrage des Codes unter macOS](docs/de/macos-code.png) | ![Bestätigung mit einem neuen Code unter macOS](docs/de/macos-register.png) |
 
 **Windows**
 
-![Fenster unter Windows mit bestehender Verbindung](docs/windows-connected.png)
+![Fenster unter Windows mit bestehender Verbindung](docs/de/windows-connected.png)
 
-![Abfrage des Codes unter Windows](docs/windows-code.png)
+![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
 „Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
@@ -324,9 +324,9 @@ Geht der gesamte Verkehr durch den Tunnel, sperrt Windows alles andere, auch das
 
 Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN einen eigenen DNS-Server vorgibt. Erreichbar sind nur Geräte im selben Subnetz, denn die übrigen privaten Adressen gehen durch den Tunnel. In einem fremden WLAN sollte das Kästchen aus sein.
 
-![Profil bearbeiten unter macOS](docs/macos-editor.png)
+![Profil bearbeiten unter macOS](docs/de/macos-editor.png)
 
-![Profil bearbeiten unter Windows](docs/windows-editor.png)
+![Profil bearbeiten unter Windows](docs/de/windows-editor.png)
 
 Die Pakete sind noch nicht signiert. Windows SmartScreen und macOS Gatekeeper warnen deshalb. Zum Signieren unter macOS setzt man `APP_IDENTITY` und `PKG_IDENTITY` für `packaging/macos/build.sh`.
 
