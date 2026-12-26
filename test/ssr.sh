@@ -1,6 +1,6 @@
 #!/bin/bash
-# Tests the plugin for Session Smart Routers with a simulated SSR: each of two
-# containers is conductor and router at once.
+# Tests the plugin for Session Smart Routers with a simulated SSR: two containers
+# are the nodes of a router, and each is its own conductor.
 # Usage: test/ssr.sh IMAGE PLUGIN_RPM, as root. BUILD_OPTIONS go to
 # docker build. SSR_PACKAGES can be a directory with 128T-plugin-support-files and
 # t128-kni-namespace-scripts from Juniper, which then replace the simulated ones.
@@ -12,7 +12,11 @@ tmp=$(mktemp -d) net=dualguard-ssr
 one=$net-1 two=$net-2
 cleanup() { docker rm -f $one $two >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true; }
 trap 'cleanup; rm -rf "$tmp"' EXIT
-fail() { echo "FAILED: $*"; docker exec $one journalctl --no-pager -n 40 -u dualguard-server || true; exit 1; }
+fail() {
+	echo "FAILED: $*"
+	for box in $one $two; do docker exec $box journalctl --no-pager -n 30 -u dualguard-server || true; done
+	exit 1
+}
 in_one() { docker exec -i $one "$@"; }
 in_two() { docker exec -i $two "$@"; }
 wait_for() { for _ in {1..40}; do "$@" >/dev/null 2>&1 && return; sleep 0.5; done; fail "timeout: $*"; }
@@ -32,26 +36,26 @@ apply() { # BOX, prints only what matters
 }
 unchanged() { apply $1; grep -q 'changed=' "$tmp/salt" && { cat "$tmp/salt"; fail "a second run changes something in $1"; } || true; }
 
-config() { # ROLE SYNC_FROM [EXTRA]
+node='{"name": "node0", "asset-id": "router"}'
+none='{"config": {"authority": {"router": [{"name": "r1", "node": ['$node']}]}}}'
+config() { # SETTINGS [NODES]
 	cat <<-JSON
-		{"config": {"authority": {"router": [{"name": "r1", "node": [{"name": "node1", "asset-id": "router"}],
-		"dualguard": {"endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"], "address": ["10.0.0.1/24"],
-		"role": "$1", "sync-from": $2, "api-port": 8444, "tls-fallback": true, "issuer": "Example",
-		"management-access": [{"source": "netadmin"}], "tenant-prefixes": [{"tenant": "vpn", "source-address": ["10.0.0.0/24"]}]}}]}}}
+		{"config": {"authority": {"router": [{"name": "r1", "node": [${2:-$node}],
+		"dualguard": {"endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"], "tunnel-subnet": "10.0.0.0/24",
+		"tunnel-tenant": "vpn", "tls-cert": "/etc/tls/cert.pem", "tls-key": "/etc/tls/key.pem"$1}}]}}}
 	JSON
 }
+advanced() { echo ", \"advanced\": {\"issuer\": \"$1\", \"api-access\": [\"admin\"]}"; }
 
 echo "== start"
 cleanup
 docker network create $net >/dev/null
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=$one -addext "subjectAltName=DNS:$one,DNS:$two" \
-	-keyout "$tmp/tls.key" -out "$tmp/tls.certificate" 2>/dev/null
+	-keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 docker build -q ${BUILD_OPTIONS:-} -t $net --build-arg IMAGE="$image" ssr >/dev/null
 for box in $one $two; do
 	docker run -d --name $box --hostname $box --network $net --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $net >/dev/null
 	docker cp -q "$rpm" $box:/tmp/plugin.rpm
-	docker cp -q "$tmp/tls.certificate" $box:/etc/pki/ca-trust/source/anchors/test.pem
-	docker exec $box update-ca-trust
 	wait_for docker exec $box systemctl is-active 128T
 	docker exec $box rpm -i /tmp/plugin.rpm
 	if [[ -n ${SSR_PACKAGES:-} ]]; then
@@ -62,22 +66,25 @@ for box in $one $two; do
 done
 
 echo "== a router without DualGuard"
-commit $one '{"config": {"authority": {"router": [{"name": "r1", "node": [{"name": "node1", "asset-id": "router"}]}]}}}' | grep -qx router || fail "no data for the router"
+commit $one "$none" | grep -qx router || fail "no data for the router"
 unchanged $one
 
 echo "== a missing certificate is reported"
-commit $one "$(config active null)" | grep -qx router || fail "the change was not reported"
+commit $one "$(config "")" | grep -qx router || fail "the change was not reported"
 apply $one may-fail && fail "the state passed without a certificate"
-grep -q "need a certificate" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+grep -q "/etc/tls/key.pem is missing" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
 
 echo "== first setup, the interface comes last"
-for f in tls.certificate tls.key; do docker cp -q "$tmp/$f" $one:/etc/128technology/dualguard/$f; done
-[[ -z $(commit $one "$(config active null)") ]] || fail "an unchanged configuration was reported"
+for box in $one $two; do
+	docker exec $box mkdir -p /etc/tls
+	for f in cert.pem key.pem; do docker cp -q "$tmp/$f" $box:/etc/tls/$f; done
+done
+[[ -z $(commit $one "$(config "")") ]] || fail "an unchanged configuration was reported"
 apply $one
-in_one ssr-interface /tmp/generated.json
+in_one ssr-interface /tmp/generated.json node0
 wait_for in_one ip netns exec dualguard ip link show dualguard0
 wait_for in_one dualguard-server status
-in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | grep -q /etc/128technology/dualguard/ || fail "an upgrade would lose the certificate"
+in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | grep -q /etc/tls/key.pem || fail "an upgrade would lose the certificate"
 [[ $(in_one /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "monitoring does not say up"
 unchanged $one
 
@@ -87,50 +94,67 @@ in_one /etc/128technology/plugins/network-scripts/host/dualguard/state --kni-int
 	python3 -c 'import json, sys; d = json.load(sys.stdin)["dualguard"]; assert d == {"status": "running", "users": 1, "connected users": {}}, d'
 [[ $(in_one /usr/local/libexec/dualguard-state --summary) == $'Status,Users,Connected\nrunning,1,0' ]] || fail "summary"
 in_one /usr/local/libexec/dualguard-state --detail | grep -qx 'alice,10.0.0.2,disconnected,-,-,-,-' || fail "detail"
+token=$(in_one dualguard-server token add tool 2>/dev/null)
+in_one curl -sk -m 5 -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users | grep -q '"name":"alice"' || fail "the API does not work"
 
 echo "== a change restarts the server"
 pid() { in_one systemctl show -p MainPID --value dualguard-server; }
 before=$(pid)
-commit $one "$(config active null | sed 's/Example/Other/')" >/dev/null
+commit $one "$(config "$(advanced Other)")" >/dev/null
 apply $one
 wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "no restart"
 in_one dualguard-server user list | grep -q alice || fail "the user is gone"
 
 echo "== the namespace is replaced"
-in_one ssr-interface /tmp/generated.json
+in_one ssr-interface /tmp/generated.json node0
 in_one /etc/128technology/plugins/network-scripts/host/dualguard/reinit --kni-interface=dualguard --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7
 wait_for in_one ip netns exec dualguard ip link show dualguard0
 
-echo "== standby router"
-in_two mkdir -p -m 700 /etc/128technology/dualguard
-for f in tls.certificate tls.key; do docker cp -q "$tmp/$f" $two:/etc/128technology/dualguard/$f; done
-token=$(in_one dualguard-server token add standby --sync | grep -oE '[A-Za-z0-9_-]{30,}' | head -1)
-# The API is in the namespace of the SSR, so forward it here.
-in_one sh -c 'cat >/tmp/forward.py && (python3 /tmp/forward.py >/tmp/forward.log 2>&1 &)' <ssr/forward.py
-commit $two "$(config standby "\"https://$one:8444\"")" >/dev/null
-apply $two may-fail && fail "the state passed without a token"
-grep -q "token for the other router is missing" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
-in_two sh -c 'umask 077; cat >/etc/128technology/dualguard/sync.token' <<<"$token"
+echo "== a second node"
+address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1; }
+node() { # NAME ASSET_ID [BOX] with the address of the box in the configuration
+	local ha=""
+	[[ -z ${3:-} ]] || ha=', "device-interface": [{"name": "ha", "forwarding": false, "network-interface": [{"name": "ha", "type": "fabric", "address": [{"ip-address": "'$(address $3)'"}]}]}]'
+	echo '{"name": "'$1'", "asset-id": "'$2'"'$ha'}'
+}
+commit $two "$(config "$(advanced Other)" "$(node node0 other), $(node node1 router)")" >/dev/null
+apply $two may-fail && fail "the state passed without an address of the other node"
+grep -q "do not know the address" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+commit $two "$(config "$(advanced Other)" "$(node node0 other $one), $(node node1 router $two)")" >/dev/null
 apply $two
-wait_for in_two grep -q alice /etc/dualguard/server.conf
-in_two systemctl is-active dualguard-server && fail "the standby server runs"
-[[ $(in_two /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == down ]] || fail "the standby does not say down"
-[[ $(in_two /usr/local/libexec/dualguard-state --summary | tail -1) == standby,* ]] || fail "standby state"
+in_two ssr-interface /tmp/generated.json node1
+in_two ip netns exec dualguard ip address | grep -q 169.254.141.10 || fail "wrong address on the second node"
+sleep 3
+in_two test ! -e /etc/dualguard/server.conf || fail "the second node has made new keys"
+[[ $(in_two /usr/local/libexec/dualguard-state --summary | tail -1) == starting,* ]] || fail "the state is not starting"
 unchanged $two
+# The first node has the addresses from its installation.
+in_one sh -c 'cat >/etc/128technology/global.init' <<<'{"init": {"control": {"node0": {"host": "'$(address $one)'"}, "node1": {"host": "'$(address $two)'"}}}}'
+commit $one "$(config "$(advanced Other)" "$(node node0 router), $(node node1 other)")" >/dev/null
+apply $one
+for box in $one $two; do
+	wait_for docker exec $box dualguard-server status
+	unchanged $box
+done
+for box in $one $two; do
+	docker exec $box firewall-cmd --permanent --list-rich-rules | grep -q 'port="8446"' || fail "the firewall of $box is closed"
+done
+in_two dualguard-server user list | grep -q alice || fail "the user is missing on the second node"
+in_two sh -c 'cd /tmp && dualguard-server user add bob' >/dev/null
+in_one dualguard-server user list | grep -q bob || fail "the new user is missing on the first node"
+[[ $(in_one cat /etc/dualguard/server.conf | grep PrivateKey) == $(in_two cat /etc/dualguard/server.conf | grep PrivateKey) ]] || fail "different keys"
 
-echo "== switch to the other router"
-commit $two "$(config active "\"https://$one:8444\"")" >/dev/null
-apply $two
-in_two ssr-interface /tmp/generated.json
-wait_for in_two dualguard-server status
-in_two dualguard-server status | grep -q alice || fail "the user is missing after the switch"
+echo "== one node fails"
+docker stop -t 1 $one >/dev/null
+in_two dualguard-server user list | grep -q alice || fail "the users are gone"
+[[ $(in_two /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "the second node is down"
 
 echo "== remove"
-commit $one '{"config": {"authority": {"router": [{"name": "r1", "node": [{"name": "node1", "asset-id": "router"}]}]}}}' >/dev/null
-apply $one
-in_one systemctl is-active dualguard-server && fail "the server still runs"
-in_one test ! -e /usr/local/sbin/dualguard-server -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
-unchanged $one
-in_one rpm -e 128T-dualguard
+commit $two "$none" >/dev/null
+apply $two
+in_two systemctl is-active --quiet dualguard-server && fail "the server still runs"
+in_two test ! -e /usr/local/sbin/dualguard-server -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
+unchanged $two
+in_two rpm -e 128T-dualguard
 echo "== passed"

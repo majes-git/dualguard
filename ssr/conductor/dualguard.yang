@@ -12,9 +12,6 @@ module dualguard {
         prefix inet;
     }
 
-    import system-config {
-        prefix sys;
-    }
 
     import t128 {
         prefix t128;
@@ -46,14 +43,22 @@ module dualguard {
         }
     }
 
+    typedef file-path {
+        type string {
+            pattern '/[A-Za-z0-9._\-/]+' {
+                error-message "Must be an absolute path without spaces";
+            }
+        }
+    }
+
     augment "/t128:config/authy:authority/authy:router" {
 
         container dualguard {
             presence "DualGuard is configured on this router";
             description
               "The DualGuard VPN server. The users are not part of this
-              configuration. They are managed with the REST API or the
-              management UI of the server.";
+              configuration. They are managed with the REST API of
+              the server.";
 
             leaf enabled {
                 type boolean;
@@ -61,39 +66,6 @@ module dualguard {
                 description
                   "Whether the server is installed and runs. Its keys and users
                   stay on the router when this is false.";
-            }
-
-            leaf node-name {
-                type leafref {
-                    path "../../sys:node/sys:name";
-                }
-                description
-                  "The node that runs the server. Only needed if the router has
-                  more than one node.";
-            }
-
-            leaf role {
-                type enumeration {
-                    enum active {
-                        description "Users connect to this router.";
-                    }
-                    enum standby {
-                        description
-                          "This router copies the users from the router in
-                          sync-from every minute and takes no connections.";
-                    }
-                }
-                default "active";
-                description
-                  "Whether this router serves the users or is a cold standby.";
-            }
-
-            leaf sync-from {
-                type url;
-                description
-                  "Address of the REST API of the other router if there are
-                  two, like https://vpn2.example.com:8444. Set it on both. The
-                  token belongs in the file sync.token on the routers.";
             }
 
             leaf endpoint {
@@ -129,86 +101,18 @@ module dualguard {
                 description "UDP port of the login.";
             }
 
-            leaf issuer {
-                type string {
-                    pattern '[^\n\r]{1,64}';
-                }
-                description "Name of the VPN in the authenticator apps.";
-            }
-
-            leaf-list address {
+            leaf tunnel-subnet {
                 type inet:ip-prefix;
-                min-elements 1;
+                mandatory true;
                 description
-                  "Address of the server in the VPN together with the network
-                  of the users, like 10.0.0.1/24. At most one for IPv4 and one
-                  for IPv6.";
+                  "Network of the users in the VPN, like 10.0.0.0/24. The server
+                  has the first address in it.";
             }
 
-            leaf-list route {
-                type inet:ip-prefix;
-                description
-                  "Networks that the clients reach through the VPN. Without
-                  this setting, all of their traffic goes there.";
-            }
-
-            leaf-list dns-server {
-                type inet:ip-address;
-                description "DNS servers for the clients.";
-            }
-
-            leaf mtu {
-                type uint16 {
-                    range "576..9000";
-                }
-                default "1420";
-                units bytes;
-                description "MTU of the VPN.";
-            }
-
-            leaf session-lifetime {
-                type uint32 {
-                    range "1..8760";
-                }
-                default "12";
-                units hours;
-                description "After this time, users must log in again.";
-            }
-
-            leaf web-url {
-                type url;
-                description
-                  "Address of the web page for passkeys, with a domain. This
-                  opens TCP port 443.";
-            }
-
-            leaf tls-fallback {
-                type boolean;
-                default "false";
-                description
-                  "Offers the VPN over TLS for clients in networks that block
-                  UDP. This opens TCP port 443.";
-            }
-
-            leaf api-port {
-                type t128ext:l4-port;
-                description
-                  "TCP port of the REST API, usually 8444. Without it, the API
-                  is off.";
-            }
-
-            leaf ui-port {
-                type t128ext:l4-port;
-                description
-                  "TCP port of the management UI, usually 8445. Without it, the
-                  UI is off.";
-            }
-
-            list management-access {
-                key source;
-                description
-                  "Who may reach the REST API and the management UI.";
-                uses t128ext:access-policy;
+            leaf tunnel-tenant {
+                type t128ext:tenant-name;
+                mandatory true;
+                description "Tenant of the users in the VPN.";
             }
 
             leaf loopback-address {
@@ -216,30 +120,84 @@ module dualguard {
                 default "169.254.141.4/30";
                 description
                   "Internal network between the router and the server. It needs
-                  at least two addresses.";
+                  at least two addresses. The second node of a router uses the
+                  next network of the same size.";
             }
 
-            leaf neighborhood {
-                type t128ext:neighborhood-id;
+            leaf passkey {
+                type boolean;
+                default "false";
                 description
-                  "Neighborhood of the VPN network, to assign the users to
-                  tenants by their addresses.";
+                  "Whether users can log in with a passkey instead of a code.
+                  This opens TCP port 443.";
             }
 
-            list tenant-prefixes {
-                key tenant;
+            leaf tls-cert {
+                type file-path;
+                default "/etc/128technology/dualguard/tls.certificate";
                 description
-                  "Tenants of the users by their addresses in the VPN.";
+                  "File with the certificate on the router, for passkeys and the
+                  REST API. Both nodes of a router need the same files.";
+            }
 
-                leaf tenant {
-                    type t128ext:tenant-name;
-                    description "The tenant.";
+            leaf tls-key {
+                type file-path;
+                default "/etc/128technology/dualguard/tls.key";
+                description "File with the key of the certificate on the router.";
+            }
+
+            container advanced {
+                description "Settings that most routers do not need.";
+
+                leaf-list additional-route {
+                    type inet:ip-prefix;
+                    description
+                      "Networks that the clients reach through the VPN besides
+                      tunnel-subnet. 0.0.0.0/0 sends all of their traffic there.";
                 }
 
-                leaf-list source-address {
-                    type inet:ip-prefix;
-                    min-elements 1;
-                    description "The addresses of this tenant.";
+                leaf-list dns-server {
+                    type inet:ip-address;
+                    description "DNS servers for the clients.";
+                }
+
+                leaf-list api-access {
+                    type t128ext:tenant-name;
+                    description
+                      "Tenants that may reach the REST API on TCP port 8444. Without
+                      this setting, nobody can.";
+                }
+
+                leaf issuer {
+                    type string {
+                        pattern '[^\n\r]{1,64}';
+                    }
+                    description "Name of the VPN in the authenticator apps.";
+                }
+
+                leaf mtu {
+                    type uint16 {
+                        range "576..9000";
+                    }
+                    default "1420";
+                    units bytes;
+                    description "MTU of the VPN.";
+                }
+
+                leaf session-lifetime {
+                    type uint32 {
+                        range "1..8760";
+                    }
+                    default "12";
+                    units hours;
+                    description "After this time, users must log in again.";
+                }
+
+                leaf web-url {
+                    type url;
+                    description
+                      "Address of the web page for passkeys, if it is not https://
+                      with the endpoint.";
                 }
             }
         }

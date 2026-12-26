@@ -33,6 +33,7 @@ type daemon struct {
 	tokens    atomic.Pointer[[]*conf.Token]
 	admin     atomic.Pointer[conf.Admin] // of the management UI, may be nil
 	reloading sync.Mutex
+	changed   func() // waits for the other server of a pair, may be nil
 }
 
 func newDaemon(s vpn, c *conf.Server) *daemon {
@@ -42,8 +43,17 @@ func newDaemon(s vpn, c *conf.Server) *daemon {
 	return d
 }
 
-// reload applies changed users, tokens and the access to the management UI.
+// reload applies changes of this computer and tells the other server of a pair.
 func (d *daemon) reload() error {
+	err := d.apply()
+	if err == nil && d.changed != nil {
+		d.changed()
+	}
+	return err
+}
+
+// apply reads the users, the tokens and the access to the management UI again.
+func (d *daemon) apply() error {
 	d.reloading.Lock() // so that an older file never replaces a newer one
 	defer d.reloading.Unlock()
 	c, err := load()

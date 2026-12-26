@@ -1,0 +1,19 @@
+{
+  "baseId": "router",
+  "id": "dualguard-router",
+  "title": "DualGuard",
+  "sections": [
+    {
+      "id": "router.dualguard",
+      "title": "DualGuard VPN",
+      "type": "container-list-section",
+      "fields": [
+        {
+          "id": "authority.router.dualguard",
+          "link": "dualguard",
+          "label": "DualGuard Settings"
+        }
+      ]
+    }
+  ]
+}

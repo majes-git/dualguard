@@ -1,11 +1,12 @@
 #!/usr/bin/python3
-"""Creates the generated host interface anew, like the SSR does after a commit."""
+"""Creates the generated host interface of a node anew, like the SSR does after a
+commit: ssr-interface GENERATED_JSON NODE"""
 
 import json
 import subprocess
 import sys
 
-value = next(o["value"] for o in json.load(open(sys.argv[1])) if "/device-interface/" in o["path"])
+value = next(o["value"] for o in json.load(open(sys.argv[1])) if "/node/%s/device-interface/" % sys.argv[2] in o["path"])
 address = value["network-interface"][0]["address"][0]
 name, space = value["name"], value["network-namespace"]
 subprocess.run(["ip", "netns", "delete", space], stderr=subprocess.DEVNULL)

@@ -1,0 +1,79 @@
+{
+  "id": "dualguard-advanced",
+  "title": "DualGuard Advanced Settings",
+  "sections": [
+    {
+      "id": "dualguard-advanced.main",
+      "title": "Basic Information",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.issuer",
+          "label": "Name in Authenticator Apps"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.web-url",
+          "label": "Address of the Passkey Page"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.session-lifetime",
+          "label": "Session Lifetime (Hours)"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.mtu",
+          "label": "MTU"
+        }
+      ]
+    },
+    {
+      "id": "dualguard.additional-route",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.additional-route",
+          "label": "Additional Routes for the Clients",
+          "columnLabels": [
+            {
+              "id": "additional-route",
+              "label": "Prefix"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.dns-server",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.dns-server",
+          "label": "DNS Servers for the Clients",
+          "columnLabels": [
+            {
+              "id": "dns-server",
+              "label": "Address"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.api-access",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.api-access",
+          "label": "Access to the REST API",
+          "columnLabels": [
+            {
+              "id": "api-access",
+              "label": "Tenant"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

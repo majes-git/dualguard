@@ -40,6 +40,8 @@ jobs:
           sudo pkill -x dualguard
       - name: Management UI in Chrome
         run: sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/ui.js bin
+      - name: Two servers for the same users
+        run: sudo env PATH="$PATH" NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" test/pair.sh bin
       - run: |
           packaging/linux/build.sh $VERSION amd64
           packaging/linux/build.sh $VERSION arm64

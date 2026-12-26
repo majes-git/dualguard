@@ -2,7 +2,9 @@
 
 import copy
 import importlib.util
+import json
 import pathlib
+import tempfile
 import unittest
 
 path = pathlib.Path(__file__).parents[2] / "ssr/conductor/plugin.py"
@@ -11,18 +13,23 @@ plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
 
 SECTION = {
-    "endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"], "address": ["10.0.0.1/24"],
-    "tenant-prefixes": [{"tenant": "vpn", "source-address": ["10.0.0.0/24"]}],
+    "endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"],
+    "tunnel-subnet": "10.0.0.0/24", "tunnel-tenant": "vpn",
 }
+FABRIC = {"type": "fabric", "address": [{"ip-address": "172.16.1.1", "prefix-length": 24}]}
 
 
-def config(nodes=("node1",), **changes):
+def config(nodes=("node0",), **changes):
     section = copy.deepcopy(SECTION)
     section.update({k.replace("_", "-"): v for k, v in changes.items()})
     return {"config": {"authority": {"router": [
         {"name": "other"},
-        {"name": "r1", "node": [{"name": n} for n in nodes], "dualguard": section},
+        {"name": "r1", "node": [{"name": n, "asset-id": "asset-" + n} for n in nodes], "dualguard": section},
     ]}}}
+
+
+def settings(**changes):
+    return plugin.server_settings(plugin.Settings(config(**changes)["config"]["authority"]["router"][1]))
 
 
 class PluginTest(unittest.TestCase):
@@ -32,53 +39,92 @@ class PluginTest(unittest.TestCase):
 
     def test_validate(self):
         self.assertEqual(self.problems(), [])
-        self.assertEqual(self.problems(("a", "b")), ["node-name"])
-        self.assertEqual(self.problems(("a", "b"), node_name="b"), [])
-        self.assertEqual(self.problems(role="standby"), ["sync-from"])
-        self.assertEqual(self.problems(sync_from="https://vpn2.example.com:8444"), ["api-port"])
+        self.assertEqual(self.problems(("a", "b")), [])
+        self.assertEqual(self.problems(("a", "b", "c")), ["enabled"])
         self.assertEqual(self.problems(login_port=51820), ["login-port"])
-        access = [{"source": "admin"}]
-        self.assertEqual(self.problems(api_port=443, management_access=access), [])
-        self.assertEqual(self.problems(api_port=443, tls_fallback=True, management_access=access), ["api-port"])
-        self.assertEqual(self.problems(api_port=8444, ui_port=8444, management_access=access), ["ui-port"])
-        self.assertEqual(self.problems(ui_port=8445), ["management-access"])
-        self.assertEqual(self.problems(address=["10.0.0.1/24", "10.1.0.1/24"]), ["address", ])
-        self.assertEqual(self.problems(address=["10.1.0.1/24", "fd00::1/64"]), ["tenant-prefixes/vpn"])
+        self.assertEqual(self.problems(tunnel_subnet="10.0.0.0/31"), ["tunnel-subnet"])
+        self.assertEqual(self.problems(tunnel_subnet="fd00::/64"), [])
         self.assertEqual(self.problems(loopback_address="169.254.1.1/32"), ["loopback-address"])
+        self.assertEqual(self.problems(loopback_address="10.0.0.0/30"), ["loopback-address"])
+        self.assertEqual(self.problems(passkey="true"), [])
+        self.assertEqual(self.problems(passkey="true", endpoint="203.0.113.10"), ["passkey"])
+        self.assertEqual(self.problems(
+            passkey="true", endpoint="203.0.113.10", advanced={"web-url": "https://vpn.example.com"}), [])
         self.assertEqual(self.problems(enabled=False, login_port=51820), [])
-        self.assertEqual(len(plugin.validate(config(tenant_prefixes=[]))["warnings"]), 1)
 
     def test_generate(self):
         operations = plugin.generate_config(config())
         self.assertEqual([o["path"] for o in operations], [
-            "config/authority/router/r1/node/node1/device-interface/dualguard",
+            "config/authority/router/r1/node/node0/device-interface/dualguard",
             "config/authority/service/dualguard-r1",
             "config/authority/router/r1/service-route/dualguard-r1",
         ])
         interface = operations[0]["value"]["network-interface"][0]
         self.assertEqual(interface["address"][0], {"ip-address": "169.254.141.5", "prefix-length": 30, "gateway": "169.254.141.6"})
-        self.assertEqual(interface["tenant-prefixes"], SECTION["tenant-prefixes"])
+        self.assertEqual(interface["tenant-prefixes"], [{"tenant": "vpn", "source-address": ["10.0.0.0/24"]}])
         self.assertEqual([t["protocol"] for t in operations[1]["value"]["transport"]], ["udp"])
         self.assertEqual(operations[2]["value"]["nat-target"], "169.254.141.6")
+        self.assertNotIn("enable-failover", operations[2]["value"])
 
         operations = plugin.generate_config(config(
-            tls_fallback="true", api_port=8444, ui_port=8445, management_access=[{"source": "admin", "permission": "allow"}],
-            loopback_address="169.254.9.0/31"))
+            passkey="true", advanced={"api-access": ["admin", "tool"]}, loopback_address="169.254.9.0/31"))
         self.assertEqual(operations[0]["value"]["network-interface"][0]["address"][0]["ip-address"], "169.254.9.0")
         self.assertEqual(operations[1]["value"]["transport"][1]["port-range"], [{"start-port": 443, "end-port": 443}])
-        management = operations[3]["value"]
-        self.assertEqual((management["name"], management["scope"]), ("dualguard-r1-management", "private"))
-        self.assertEqual([p["start-port"] for p in management["transport"][0]["port-range"]], [8444, 8445])
+        api = operations[3]["value"]
+        self.assertEqual((api["name"], api["scope"]), ("dualguard-r1-api", "private"))
+        self.assertEqual([p["start-port"] for p in api["transport"][0]["port-range"]], [8444])
+        self.assertEqual([p["source"] for p in api["access-policy"]], ["admin", "tool"])
 
         self.assertEqual(plugin.generate_config(config(enabled=False)), [])
-        self.assertEqual(plugin.generate_config(config(("a", "b"))), [])
         self.assertEqual(plugin.generate_config({"config": {"authority": {}}}), [])
 
+    def test_two_nodes(self):
+        operations = plugin.generate_config(config(("node1", "node0")))
+        self.assertEqual([o["path"].rsplit("/r1/")[-1] for o in operations], [
+            "node/node0/device-interface/dualguard", "node/node1/device-interface/dualguard",
+            "config/authority/service/dualguard-r1",
+            "service-route/dualguard-r1-node0", "service-route/dualguard-r1-node1",
+        ])
+        address = operations[1]["value"]["network-interface"][0]["address"][0]
+        self.assertEqual((address["ip-address"], address["gateway"]), ("169.254.141.9", "169.254.141.10"))
+        for i in 0, 1:
+            interface, route = operations[i]["value"]["network-interface"][0], operations[i + 3]["value"]
+            self.assertEqual(route["nat-target"], interface["address"][0]["gateway"])
+            self.assertEqual(route["next-hop"], [{
+                "node-name": "node%d" % i, "interface": interface["name"], "gateway-ip": route["nat-target"]}])
+            self.assertTrue(route["enable-failover"])
+
     def test_settings(self):
-        server = plugin.server_settings(plugin.Settings(dict(SECTION, issuer="A\nPostUp = x", route=["10.0.0.0/8"])))
+        server = settings(advanced={"issuer": "A\nPostUp = x", "additional-route": "10.0.0.0/8"})
         self.assertEqual(server["Issuer"], "A PostUp = x")
-        self.assertEqual((server["Port"], server["Routes"], server["SessionLifetime"]), ("51820", "10.0.0.0/8", "12h"))
-        self.assertNotIn("APIListen", server)
+        self.assertEqual((server["Port"], server["Address"], server["Routes"], server["SessionLifetime"]),
+                         ("51820", "10.0.0.1/24", "10.0.0.0/24, 10.0.0.0/8", "12h"))
+        self.assertEqual(server["APIListen"], ":8444")
+        self.assertNotIn("WebURL", server)
+        self.assertEqual(settings(passkey=True)["WebURL"], "https://vpn.example.com")
+        self.assertEqual(settings(passkey=True, advanced={"web-url": "https://a"})["WebURL"], "https://a")
+        self.assertEqual(settings(tls_cert="/a", tls_key="/b")["WebTLS"], "/a /b")
+        self.assertEqual(settings(tunnel_subnet="fd00:1::5/64")["Address"], "fd00:1::1/64")
+
+    def test_pillar(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plugin.DATA_DIR = pathlib.Path(directory)
+
+            def pair(c, asset):
+                plugin.generate_pillar(c)
+                return json.loads((plugin.DATA_DIR / (asset + ".sls")).read_text()).get("pair")
+
+            c = config(("node0", "node1"))
+            self.assertEqual(plugin.generate_pillar(c), ["asset-node0", "asset-node1"])
+            self.assertEqual(plugin.generate_pillar(c), [])
+            c["config"]["authority"]["router"][1]["node"][1]["device-interface"] = [
+                {"name": "lan", "network-interface": [dict(FABRIC, address=[{"ip-address": "10.9.9.9"}])]},
+                {"name": "ha", "forwarding": "false", "network-interface": [FABRIC]},
+            ]
+            self.assertEqual(pair(c, "asset-node0"), [
+                {"node": "node0", "address": None}, {"node": "node1", "address": "172.16.1.1"}])
+            self.assertEqual([p["node"] for p in pair(c, "asset-node1")], ["node1", "node0"])
+            self.assertIsNone(pair(config(), "asset-node0"))
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 {#- Runs dualguard-server on a Session Smart Router, in the network namespace of
     a host interface. The conductor generates the settings, see conductor/plugin.py. -#}
 {% set config = salt["pillar_data.get"]("dualguard") or {} %}
-{% set role = config.get("role") %}
-{% set server = config.get("server", {}) %}
-{% set sync = config.get("sync-from") %}
+{% set server = config.get("server") %}
+{% set tls = config.get("tls") %}
+{% set pair = config.get("pair") %} {#- this node and the other one #}
 
 {% set interface = "dualguard" %} {#- of the SSR, also the name of the namespace #}
 {% set source = "salt://" ~ sls | replace(".", "/") %}
@@ -15,10 +15,26 @@
 {% set script_dir = plugins ~ "/network-scripts/host/" ~ interface %}
 {% set state_script = "/usr/local/libexec/dualguard-state" %}
 {% set exists = salt["file.file_exists"] %}
+{% set peer_port = 8446 %}
 
-{% if role %}
-{% set tls = exists(config_dir ~ "/tls.certificate") and exists(config_dir ~ "/tls.key") %}
-{% set token = salt["file.read"](config_dir ~ "/sync.token").strip() if exists(config_dir ~ "/sync.token") else "" %}
+{% if server %}
+{% set problem = [] %}
+{% for path in tls if not exists(path) %}
+{% do problem.append("The file " ~ path ~ " is missing. The server needs a certificate and its key" ~ (", the same on both nodes." if pair else ".")) %}
+{% endfor %}
+
+{# The SSR knows the addresses in its configuration, or it was installed with them. #}
+{% set addresses = [] %}
+{% if pair %}
+{% set init = "/etc/128technology/global.init" %}
+{% set nodes = (salt["file.read"](init) | load_json).get("init", {}).get("control", {}) if exists(init) else {} %}
+{% for node in pair %}
+{% do addresses.append(node["address"] or nodes.get(node["node"], {}).get("host")) %}
+{% endfor %}
+{% if None in addresses %}
+{% do problem.append("The nodes do not know the address of each other. Each needs a non-forwarding interface of type fabric or shared.") %}
+{% endif %}
+{% endif %}
 
 {% for path, target in [("/etc/dualguard", config_dir), ("/var/lib/dualguard-server", state_dir)] %}
 {{ target }}:
@@ -50,16 +66,6 @@ dualguard kernel module:
     - name: kmod-wireguard
     - unless: modinfo wireguard
 
-{% set problem = [] %}
-{% if not tls and not server.get("WebURL") and (server.get("APIListen") or server.get("UIListen")) %}
-{% do problem.append("The REST API and the management UI need a certificate in " ~ config_dir ~ "/tls.certificate and tls.key, or web-url.") %}
-{% endif %}
-{% if sync and not token and (role == "standby" or not exists(config_dir ~ "/server.conf")) %}
-{% do problem.append("The token for the other router is missing in " ~ config_dir ~ "/sync.token.") %}
-{% endif %}
-{% if sync and role == "active" and not exists(config_dir ~ "/server.conf") %}
-{% do problem.append("This router has no server.conf. It gets that as a standby router first. New keys would make all profiles useless. For a first setup, commit without sync-from.") %}
-{% endif %}
 {% if problem %}
 dualguard settings:
   test.fail_without_changes:
@@ -78,21 +84,34 @@ dualguard settings:
     - contents: |
         # Managed by the conductor.
         [Server]
-        {%- if tls %}
-        WebTLS = /etc/dualguard/tls.certificate /etc/dualguard/tls.key
-        {%- endif %}
         {%- for name, value in server | dictsort %}
         {{ name }} = {{ value }}
         {%- endfor %}
-        {%- if sync and token %}
-        [Sync]
-        From = {{ sync }}
-        Token = {{ token }}
+        {%- if pair %}
+        [Peer]
+        {%- for name in ["Listen", "Address"] %}
+        {%- set address = addresses[loop.index0] | string %}
+        {{ name }} = {{ "[" ~ address ~ "]" if ":" in address else address }}:{{ peer_port }}
+        {%- endfor %}
         {%- endif %}
     - require:
       - file: {{ config_dir }}
 
-{% if not sync %}
+{% if pair %}
+# The nodes exchange all changes. Without server.conf, a node gets it from the
+# other one, or both agree on new keys.
+{% set other = addresses[1] | string %}
+{% set rule = 'rule family="ipv%d" source address="%s" port port="%d" protocol="tcp" accept' % (6 if ":" in other else 4, other, peer_port) %}
+dualguard firewall:
+  cmd.run:
+    - name: |
+        device=$(ip -o route get {{ other }} | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+        zone=$(firewall-cmd --get-zone-of-interface="$device" 2>/dev/null || firewall-cmd --get-default-zone)
+        firewall-cmd --zone="$zone" --add-rich-rule='{{ rule }}' &&
+          firewall-cmd --permanent --zone="$zone" --add-rich-rule='{{ rule }}'
+    - onlyif: firewall-cmd --state
+    - unless: firewall-cmd --list-all-zones | grep -qF '{{ rule }}'
+{% else %}
 dualguard server.conf:
   cmd.run:
     - name: {{ binary }} init --endpoint "$ENDPOINT"
@@ -115,23 +134,19 @@ dualguard server.conf:
 
 # The SSR calls this when the interface has been down for ten seconds. That
 # happens after the first commit, when the interface is older than these
-# scripts, and all the time on a standby router.
+# scripts.
 {{ script_dir }}/reinit:
   file.managed:
     - mode: "0755"
     - makedirs: True
     - contents: |
         #!/bin/sh
-        {%- if role == "active" %}
         {{ default_scripts }}/init "$@" || exit
         systemctl is-enabled --quiet dualguard-server || exit 0
         exec systemctl restart --no-block dualguard-server
-        {%- else %}
-        exit 0
-        {%- endif %}
 
-# The SSR takes the interface down when this prints "down", so a standby router
-# attracts no traffic.
+# The SSR takes the interface down when this prints "down". With two nodes, the
+# other one then gets the clients.
 {{ script_dir }}/monitoring:
   file.managed:
     - mode: "0755"
@@ -196,6 +211,12 @@ dualguard server.conf:
             directories:
               - {{ config_dir }}/
               - {{ state_dir }}/
+            {%- for path in tls if not path.startswith(config_dir ~ "/") %}
+            {%- if loop.first %}
+            files:
+            {%- endif %}
+              - {{ path }}
+            {%- endfor %}
 
 # BindsTo and WantedBy: the namespace goes away with the SSR, so the server must
 # stop and start together with it.
@@ -206,13 +227,11 @@ dualguard server.conf:
         Description=DualGuard VPN server for Session Smart Router
         After=128T.service
         BindsTo=128T.service
-        ConditionPathExists=/etc/dualguard/server.conf
 
         [Service]
         # No RuntimeDirectory: systemd would delete the sessions in it on every restart.
-        # After a commit, the interface can appear later than this service. The
-        # VPN over TLS uses the loopback interface.
-        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ interface }} ip link show dev {{ interface }} >/dev/null 2>&1 && exec ip netns exec {{ interface }} ip link set lo up; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
+        # After a commit, the interface can appear later than this service.
+        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ interface }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
         ExecStart=/usr/sbin/ip netns exec {{ interface }} {{ binary }} run
         ExecReload={{ binary }} reload
         Restart=on-failure
@@ -221,55 +240,17 @@ dualguard server.conf:
         [Install]
         WantedBy=multi-user.target 128T.service
 
-# This runs outside of the namespace, because the SSR has its interface down on a
-# standby router.
-/etc/systemd/system/dualguard-server-sync.service:
-  file.managed:
-    - contents: |
-        [Unit]
-        Description=Copy users and configuration to this DualGuard standby server
-        After=network-online.target
-        Wants=network-online.target
-
-        [Service]
-        Type=oneshot
-        ExecStart={{ binary }} sync
-
-/etc/systemd/system/dualguard-server-sync.timer:
-  file.managed:
-    - contents: |
-        [Unit]
-        Description=Keep this DualGuard standby server up to date
-
-        [Timer]
-        OnActiveSec=1s
-        OnUnitInactiveSec=1min
-        AccuracySec=5s
-
-        [Install]
-        WantedBy=timers.target
-
 dualguard daemon-reload:
   cmd.run:
     - name: systemctl daemon-reload
     - onchanges:
       - file: /etc/systemd/system/dualguard-server.service
-      - file: /etc/systemd/system/dualguard-server-sync.service
-      - file: /etc/systemd/system/dualguard-server-sync.timer
-
-{% if role == "active" %}
-dualguard-server-sync.timer:
-  service.dead:
-    - enable: False
-    - require:
-      - cmd: dualguard daemon-reload
 
 # --no-block: the interface may need this run to finish first.
 dualguard-server:
   service.enabled:
     - require:
       - cmd: dualguard daemon-reload
-      - service: dualguard-server-sync.timer
       - file: {{ script_dir }}/monitoring
 
 dualguard start:
@@ -289,38 +270,13 @@ dualguard restart: # sessions continue
       - file: dualguard binary
       - file: {{ config_dir }}/local.conf
       - file: /etc/systemd/system/dualguard-server.service
-{% else %}
-dualguard-server:
-  service.dead:
-    - enable: False
-    - require:
-      - cmd: dualguard daemon-reload
-
-# The users log in to the other router now. These old sessions must not come back.
-/run/dualguard-server/sessions.json:
-  file.absent:
-    - require:
-      - service: dualguard-server
-
-dualguard-server-sync.timer:
-  service.running:
-    - enable: True
-    - require:
-      - service: dualguard-server
-      - file: dualguard binary
-      - file: {{ config_dir }}/local.conf
-{% endif %}
 
 {% elif exists("/etc/systemd/system/dualguard-server.service") %}
 # The keys and users stay in {{ config_dir }} and {{ state_dir }}, also after an
 # upgrade.
-{% for unit in ["dualguard-server-sync.timer", "dualguard-server"] %}
-{{ unit }}:
+dualguard-server:
   service.dead:
     - enable: False
-    - require_in:
-      - file: {{ binary }}
-{% endfor %}
 
 {% for path in [
   binary,
@@ -328,14 +284,11 @@ dualguard-server-sync.timer:
   script_dir,
   plugins ~ "/state/128T-dualguard.yaml",
   "/var/lib/128technology/kni/host/" ~ interface ~ ".conf",
-  "/etc/systemd/system/dualguard-server-sync.timer",
-  "/etc/systemd/system/dualguard-server-sync.service",
   "/etc/systemd/system/dualguard-server.service",
 ] %}
 {{ path }}:
   file.absent:
     - require:
-      - service: dualguard-server-sync.timer
       - service: dualguard-server
 {% endfor %}
 

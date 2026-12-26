@@ -47,6 +47,11 @@ type session struct {
 	endpoint     netip.AddrPort // of the client, may be outdated
 	started      time.Time
 	expires      time.Time
+	updated      time.Time
+
+	received, sent uint64    // at the last sign of the client, only in a pair
+	handshake      time.Time // the last one at that time
+	silent         time.Time // since when it does not answer, or zero
 }
 
 type Server struct {
@@ -59,10 +64,14 @@ type Server struct {
 	login                 *wg.Netstack
 	file                  string // for the sessions, may be empty
 	closing               bool
-	answered              time.Time        // last answer to a client
-	checked               time.Time        // last look at the endpoints
-	privateKey, publicKey wgtypes.Key      // of dev
-	passkeys              *passkey.Service // may be nil
+	answered              time.Time                 // last answer to a client
+	checked               time.Time                 // last look at the endpoints
+	privateKey, publicKey wgtypes.Key               // of dev
+	passkeys              *passkey.Service          // may be nil
+	ended                 map[wgtypes.Key]time.Time // users whose last session has ended
+	peerStats             map[wgtypes.Key]PeerStats // of the other server of a pair
+	peerSeen              time.Time
+	onChange              func() // may be nil
 	slots                 chan struct{}
 	closed                chan struct{}
 }
@@ -92,7 +101,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, sessions stri
 		passkeys: passkeys, conf: c, dev: dev, login: login, file: sessions,
 		privateKey: key, publicKey: key.PublicKey(),
 		users: map[wgtypes.Key]*user{}, slots: make(chan struct{}, maxConnections),
-		closed: make(chan struct{}),
+		closed: make(chan struct{}), ended: map[wgtypes.Key]time.Time{},
 	}
 	l, err := login.Listen(proto.Port)
 	if err == nil {
@@ -129,6 +138,9 @@ func (s *Server) Expire(now time.Time) {
 			s.endSession(u, "expired")
 		}
 	}
+	if s.onChange != nil {
+		s.letGo(now)
+	}
 	if now.Sub(s.checked) >= endpointInterval {
 		s.checked = now
 		if s.updateEndpoints() {
@@ -144,8 +156,12 @@ func (s *Server) endSession(u *user, reason string) {
 	if err := s.dev.RemovePeer(u.session.publicKey); err != nil {
 		log.Printf("%s: removing peer: %v", u.Name, err)
 	}
+	if !u.WireGuard {
+		s.ended[u.PublicKey] = s.after(u.session.updated)
+	}
 	u.session = nil
 	s.save()
+	s.change()
 	log.Printf("%s: session ended (%s)", u.Name, reason)
 }
 
@@ -368,8 +384,9 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 			log.Printf("%s: renewing key: %v", u.Name, err)
 			return &proto.Response{Error: proto.ErrServerFault}
 		}
-		u.session.presharedKey = psk
+		u.session.presharedKey, u.session.updated = psk, s.after(u.session.updated)
 		s.save()
+		s.change()
 		return &proto.Response{Ciphertext: ciphertext}
 	case req.Type == proto.TypeLogout:
 		if u.owns(req.Token) {
@@ -465,8 +482,13 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 		log.Printf("%s: adding peer: %v", u.Name, err)
 		return &proto.Response{Error: proto.ErrServerFault}
 	}
-	u.session = &session{token: token, publicKey: clientKey, presharedKey: psk, started: now, expires: now.Add(s.conf.Lifetime)}
+	u.session = &session{
+		token: token, publicKey: clientKey, presharedKey: psk, started: now, expires: now.Add(s.conf.Lifetime),
+		updated: s.after(s.ended[u.PublicKey]),
+	}
+	delete(s.ended, u.PublicKey)
 	s.save()
+	s.change()
 	log.Printf("%s: logged in, session ends %s", u.Name, u.session.expires.Format(time.DateTime))
 	return &proto.Response{
 		Ciphertext: ciphertext,
@@ -525,8 +547,14 @@ func (s *Server) Status() ([]UserStatus, error) {
 			peer := stats[u.session.publicKey]
 			st.Connected, st.Expires = true, u.session.expires
 			st.LastHandshake, st.Rx, st.Tx = peer.LastHandshake, peer.Rx, peer.Tx
+			if other, ok := s.peerStats[u.PublicKey]; ok && time.Since(s.peerSeen) < peerTimeout {
+				st.Rx, st.Tx = st.Rx+other.Rx, st.Tx+other.Tx
+				if other.LastHandshake.After(peer.LastHandshake) {
+					st.LastHandshake, st.Endpoint, peer = other.LastHandshake, other.Endpoint, wg.Stats{}
+				}
+			}
 			if u.WireGuard {
-				st.Connected = time.Since(peer.LastHandshake) < deviceTimeout
+				st.Connected = time.Since(st.LastHandshake) < deviceTimeout
 			}
 			if peer.Endpoint.IsValid() {
 				st.Endpoint = peer.Endpoint.String()

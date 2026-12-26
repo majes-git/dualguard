@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -49,7 +50,19 @@ type ceremony struct {
 	proof        []byte // of a finished login
 }
 
+// Peer is the other server of a pair. The browser and the client may reach
+// different ones, so each asks the other about ceremonies that it does not know.
+type Peer interface {
+	// Forward answers a request with the LocalHandler of the other server.
+	Forward(w http.ResponseWriter, r *http.Request)
+	Redeem(key wgtypes.Key, proof []byte) bool
+}
+
 type Service struct {
+	// Both may be nil. Set them before the first use.
+	Peer    Peer
+	Changed func() // called when a passkey was added, used or removed
+
 	webauthn *webauthn.WebAuthn
 	url      string
 	file     string
@@ -137,6 +150,46 @@ func (s *Service) Remove(key wgtypes.Key) error {
 		return ErrNone
 	}
 	delete(s.credentials, key.String())
+	return s.saveChange()
+}
+
+func (s *Service) saveChange() error {
+	if s.Changed != nil {
+		s.Changed()
+	}
+	return s.save()
+}
+
+// Update replaces all passkeys by the result of a function, which gets them
+// by the public key of the user.
+func (s *Service) Update(change func(map[string]json.RawMessage) map[string]json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := map[string]json.RawMessage{}
+	for id, c := range s.credentials {
+		data, err := json.Marshal(c)
+		if err != nil {
+			return err
+		}
+		old[id] = data
+	}
+	next, changed := change(old), false
+	credentials := map[string][]webauthn.Credential{}
+	for id, data := range next {
+		if string(old[id]) == string(data) {
+			credentials[id] = s.credentials[id]
+			continue
+		}
+		var c []webauthn.Credential
+		if err := json.Unmarshal(data, &c); err != nil {
+			return err
+		}
+		credentials[id], changed = c, true
+	}
+	if !changed && len(credentials) == len(s.credentials) {
+		return nil
+	}
+	s.credentials = credentials
 	return s.save()
 }
 
@@ -177,6 +230,11 @@ func (s *Service) start(c *ceremony) string {
 
 // Redeem checks the proof of a finished login and uses it up.
 func (s *Service) Redeem(key wgtypes.Key, proof []byte) bool {
+	return s.RedeemLocal(key, proof) || s.Peer != nil && s.Peer.Redeem(key, proof)
+}
+
+// RedeemLocal does not ask the other server.
+func (s *Service) RedeemLocal(key wgtypes.Key, proof []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, c := range s.ceremonies {
@@ -233,7 +291,7 @@ func (s *Service) finish(id string, registration bool, answer []byte) (string, e
 			return "", err
 		}
 		s.credentials[c.user.id] = append(s.credentials[c.user.id], *credential)
-		if err := s.save(); err != nil {
+		if err := s.saveChange(); err != nil {
 			return "", err
 		}
 		delete(s.ceremonies, id)
@@ -256,7 +314,7 @@ func (s *Service) finish(id string, registration bool, answer []byte) (string, e
 			s.credentials[c.user.id][i] = *credential
 		}
 	}
-	if err := s.save(); err != nil { // the signature counter
+	if err := s.saveChange(); err != nil { // the signature counter
 		return "", err
 	}
 	c.proof = make([]byte, 32)
@@ -270,6 +328,12 @@ func (s *Service) find(id string, registration bool) *ceremony {
 		return nil
 	}
 	return c
+}
+
+func (s *Service) knows(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ceremonies[id] != nil
 }
 
 func randomText() string {

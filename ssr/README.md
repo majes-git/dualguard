@@ -4,7 +4,7 @@
 
 Das Plugin `128T-dualguard` betreibt den DualGuard-Server auf Session Smart Routern (SSR). Du konfigurierst ihn auf dem Conductor wie jeden anderen Teil des Routers. Der Conductor legt dann Interface, Services und Service-Routen an und installiert den Server auf dem Router.
 
-**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, Standby und Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten Conductor lief das Plugin noch nicht, probiere es also zuerst mit einem Testrouter.
+**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, der Ausfall eines Nodes und das Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten HA-Router lief das Plugin noch nicht.
 
 ## Einrichtung
 
@@ -17,16 +17,15 @@ systemctl restart 128T
 
 Das Paket enthält den Server. Die Router bekommen ihn vom Conductor und brauchen dafür kein Internet.
 
-**2. Zertifikat auf den Router legen**, für Passkeys, REST-API und Management-UI:
+**2. Zertifikat und Schlüssel auf den Router legen**, für Passkeys und die REST-API. Bei einem HA-Router kommen dieselben Dateien auf beide Nodes.
 
 ```sh
-mkdir -p -m 700 /etc/128technology/dualguard
-cp vpn.pem /etc/128technology/dualguard/tls.certificate
-cp vpn.key /etc/128technology/dualguard/tls.key
-chmod 600 /etc/128technology/dualguard/tls.*
+mkdir -p /etc/tls
+cp vpn.pem /etc/tls/cert.pem
+install -m 600 vpn.key /etc/tls/key.pem
 ```
 
-In die Konfiguration gehört es nicht, weil jeder Router die Daten lesen kann, die der Conductor für Plugins verteilt. Ein neues Zertifikat gilt ohne Neustart. Ohne diese Dateien holt sich der Server eines von Let's Encrypt, wenn `web-url` gesetzt ist. Der Namespace des Servers braucht dann Zugang zum Internet.
+In die Konfiguration gehört nur der Pfad, weil jeder Router die Daten lesen kann, die der Conductor für Plugins verteilt. Ein neues Zertifikat gilt ohne Neustart.
 
 **3. Router konfigurieren und Commit ausführen.** Passe Namen, Adressen und Tenants an.
 
@@ -35,22 +34,19 @@ config
     authority
         router  vpn-router
             dualguard
-                endpoint           vpn.example.com
-                service-address    203.0.113.10/32
-                address            10.0.0.1/24
-                dns-server         10.1.1.53
-                issuer             Example
-                web-url            https://vpn.example.com
-                tls-fallback       true
-                api-port           8444
+                endpoint         vpn.example.com
+                service-address  203.0.113.10/32
+                tunnel-subnet    10.0.0.0/24
+                tunnel-tenant    vpn.corp
+                passkey          true
+                tls-cert         /etc/tls/cert.pem
+                tls-key          /etc/tls/key.pem
 
-                management-access  netadmin
-                    source  netadmin
-                exit
-
-                tenant-prefixes    vpn.corp
-                    tenant          vpn.corp
-                    source-address  10.0.0.0/24
+                advanced
+                    additional-route  10.1.0.0/16
+                    dns-server        10.1.1.53
+                    issuer            Example
+                    api-access        netadmin
                 exit
             exit
         exit
@@ -58,7 +54,7 @@ config
 exit
 ```
 
-Die Tenants müssen vorhanden sein. Nach dem Commit wendet der Conductor den State auf den Router an.
+Die Tenants müssen vorhanden sein. In der GUI stehen die Einstellungen auf der Seite des Routers hinter der Schaltfläche „DualGuard Settings“, die erweiterten dort hinter „Advanced Settings“. Nach dem Commit wendet der Conductor den State auf den Router an.
 
 **4. Token für das Verwaltungsprogramm anlegen**, auf dem Router:
 
@@ -66,35 +62,37 @@ Die Tenants müssen vorhanden sein. Nach dem Commit wendet der Conductor den Sta
 dualguard-server token add management
 ```
 
-Alles Weitere läuft über die [REST-API](../README.md#rest-api) oder die [Management-UI](../README.md#management-ui). Der Conductor kennt die Benutzer nicht und ändert sie nicht.
+Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 8444 der `service-address`. Der Conductor kennt die Benutzer nicht und ändert sie nicht.
 
 ## Einstellungen
 
 | Einstellung | Standard | Bedeutung |
 | --- | --- | --- |
 | `enabled` | `true` | `false` entfernt den Server vom Router. Schlüssel und Benutzer bleiben |
-| `node-name` | | Knoten, auf dem der Server läuft, nur bei mehreren Knoten nötig |
 | `endpoint` | erforderlich | Öffentlicher Name oder Adresse des Servers, für die Profile |
 | `service-address` | erforderlich | Öffentliche Adressen mit Präfix. Sie werden zur Adresse des Service |
-| `address` | erforderlich | Adresse des Servers im VPN mit dem Netz der Benutzer |
 | `port`, `login-port` | `51820`, `51821` | UDP-Ports |
-| `route` | alles | Netze, die die Clients durch das VPN erreichen |
+| `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN |
+| `tunnel-tenant` | erforderlich | Tenant der Benutzer |
+| `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server. Der zweite Node benutzt das nächste Netz gleicher Größe |
+| `passkey` | `false` | [Passkeys](../README.md#passkeys) erlauben. Öffnet TCP 443 |
+| `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router |
+
+Unter `advanced`:
+
+| Einstellung | Standard | Bedeutung |
+| --- | --- | --- |
+| `additional-route` | | Weitere Netze, die die Clients durch das VPN erreichen. `0.0.0.0/0` leitet den gesamten Verkehr hinein |
 | `dns-server` | | DNS-Server für die Clients |
+| `api-access` | | Tenants, die die REST-API erreichen dürfen. Ohne Eintrag erreicht sie niemand |
 | `issuer` | `VPN` | Name in der Authenticator-App |
 | `mtu` | `1420` | MTU des VPN |
 | `session-lifetime` | `12` | Stunden bis zur nächsten Anmeldung |
-| `web-url` | | Adresse für [Passkeys](../README.md#passkeys). Öffnet TCP 443 |
-| `tls-fallback` | `false` | [VPN über TLS](../README.md#vpn-über-tls). Öffnet TCP 443 |
-| `api-port`, `ui-port` | | Ports von REST-API und Management-UI. Ohne Port sind sie aus |
-| `management-access` | | Wer diese beiden Ports erreichen darf |
-| `tenant-prefixes` | | Tenants der Benutzer nach ihrer Adresse, auch mehrere |
-| `neighborhood` | | Alternative: Die Tenants ergeben sich aus ihren Mitgliedern in dieser Neighborhood |
-| `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server |
-| `role`, `sync-from` | `active` | Siehe [Zweiter Router](#zweiter-router-cold-standby) |
+| `web-url` | `https://ENDPOINT` | Adresse der Seite für Passkeys |
 
-Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer kurzen Unterbrechung weiter. Neu anmelden müssen sich alle nur, wenn sich `port` oder die erste `address` ändert, und nach einem Neustart des Routers.
+Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer kurzen Unterbrechung weiter. Neu anmelden müssen sich alle nur, wenn sich `port` oder `tunnel-subnet` ändert, und nach einem Neustart eines Routers mit nur einem Node.
 
-Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-ROUTER-management`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
+Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
 
 ## Zustand
 
@@ -102,21 +100,19 @@ Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-RO
 - Router: `dualguard-server status` und `journalctl -u dualguard-server`. In der Zeile mit `ready` steht, ob WireGuard im Kernel oder das eingebaute wireguard-go läuft.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
 
-## Zweiter Router (Cold-Standby)
+## HA-Router
 
-1. Richte den ersten Router wie oben ein, mit `api-port` und ohne `sync-from`.
-2. Lege dort ein Token an: `dualguard-server token add standby --sync`. Es gibt Zugriff auf alle geheimen Schlüssel. Speichere es auf beiden Routern in `/etc/128technology/dualguard/sync.token` (`chmod 600`).
-3. Konfiguriere den zweiten Router genauso, mit `role standby`. `sync-from` ist auf beiden die REST-API des jeweils anderen, zum Beispiel `https://vpn2.example.com:8444`. Die Zertifikate müssen für diese Namen gelten, und `management-access` muss den anderen Router zulassen. Führe den Commit aus.
+Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Einstellung. Beide Server haben dieselben Schlüssel, Benutzer, Passkeys und Sitzungen und tauschen Änderungen sofort aus. Es ist deshalb egal, auf welchem Node du etwas änderst und zu welchem der SSR einen Client leitet. Fällt ein Node aus, macht der Client nach etwa 15 Sekunden mit dem anderen weiter, ohne neue Anmeldung.
 
-Der zweite Router holt die Daten des ersten jede Minute über seinen normalen Netzzugang. Solange er im Standby ist, steht sein Interface `dualguard` auf `down`.
-
-**Umschalten:** Tausche `role` auf beiden Routern und führe den Commit aus. Alle Benutzer müssen sich einmal neu anmelden. War der alte Router ausgefallen, startet er mit seiner alten Rolle, bis der Conductor ihn erreicht. Schalte nicht von Hand mit `systemctl` um, denn der Conductor macht das rückgängig.
-
-Ist `sync-from` gesetzt und `server.conf` fehlt, schlägt der State auf dem aktiven Router absichtlich fehl. Neue Schlüssel würden alle Profile unbrauchbar machen.
+- Auf beiden Nodes müssen dieselben Dateien für `tls-cert` und `tls-key` liegen. Die Server erkennen einander am Schlüssel des Zertifikats. Tausche den Schlüssel deshalb auf beiden kurz nacheinander.
+- Die Nodes erreichen sich über das Interface, über das sie auch sonst miteinander sprechen (`forwarding false`, Typ `fabric` oder `shared`), auf TCP-Port 8446. In firewalld gibt das Plugin den Port für den anderen Node frei.
+- Bei der ersten Einrichtung wartet jeder Node auf den anderen, bevor es neue Schlüssel gibt. So lange ist der Zustand `starting`.
+- Ein neuer oder ausgetauschter Node bekommt alles vom anderen.
 
 ## Upgrades und Entfernen
 
 - **Neue Version:** Installiere das neue Paket auf dem Conductor und starte `128T` neu. Die Router bekommen den neuen Server vom Conductor.
+- **Umstieg von einem Paket vor 0.1.8:** Dessen Einstellungen heißen anders. Notiere sie, lösche `dualguard` aus allen Routern und führe den Commit aus, bevor du das neue Paket installierst. Danach konfigurierst du den Router neu. Schlüssel, Benutzer und Token bleiben auf dem Router, die Profile gelten weiter. Ohne `route` ging bisher der gesamte Verkehr durch das VPN, dafür brauchst du jetzt `additional-route 0.0.0.0/0`.
 - **Image-Upgrade des SSR:** Das Plugin meldet seine Dateien an, damit das Upgrade sie übernimmt, auf den Routern auch Schlüssel und Benutzer. Das ist nicht getestet. Sichere vorher auf den Routern `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` und exportiere die Konfiguration. Nach einem Upgrade des Conductors installierst du das Paket erneut.
 - **Entfernen:** Lösche `dualguard` aus allen Routern und führe den Commit aus. Erst wenn der State überall angewendet ist, folgen auf dem Conductor `dnf remove 128T-dualguard` und ein Neustart von `128T`. `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` bleiben auf den Routern liegen.
 

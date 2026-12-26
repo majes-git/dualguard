@@ -5,6 +5,7 @@ package conf
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -243,6 +244,17 @@ type Sync struct {
 	Token string
 }
 
+// Peer is the other server of a pair. Both serve the users and keep each other
+// up to date.
+type Peer struct {
+	Listen  netip.AddrPort // of this server
+	Address netip.AddrPort // of the other one
+	// Both servers have the same key for their certificates and recognize each
+	// other by it. These are the files, first the certificate.
+	TLS      [2]string
+	Endpoint string // for the first configuration
+}
+
 // checkWebURL accepts what browsers accept for passkeys: https with a domain,
 // or localhost for tests.
 func checkWebURL(s string) error {
@@ -268,7 +280,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	replacements, _, err := parseLocal(local)
+	replacements, _, _, err := parseLocal(local)
 	if err != nil {
 		return nil, fmt.Errorf("local settings: %w", err)
 	}
@@ -418,20 +430,38 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 
 // ParseSync returns the [Sync] section of the local settings.
 func ParseSync(local []byte) (*Sync, error) {
-	_, sync, err := parseLocal(local)
+	_, sync, _, err := parseLocal(local)
 	if err == nil && sync == nil {
 		err = errors.New("the [Sync] section is missing")
 	}
 	return sync, err
 }
 
-func parseLocal(data []byte) (map[string]string, *Sync, error) {
+// ParsePeer returns the [Peer] section of the local settings, or nil.
+func ParsePeer(local []byte) (*Peer, error) {
+	server, _, peer, err := parseLocal(local)
+	if err != nil || peer == nil {
+		return nil, err
+	}
+	files := strings.Fields(cmp.Or(server["apitls"], server["webtls"]))
+	if len(files) != 2 {
+		return nil, errors.New("[Peer] needs WebTLS with a certificate and a key in the local settings")
+	}
+	peer.TLS, peer.Endpoint = [2]string(files), server["endpoint"]
+	return peer, nil
+}
+
+func parseLocal(data []byte) (map[string]string, *Sync, *Peer, error) {
 	sections, err := parseSections(data)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var server map[string]string
 	var sync *Sync
+	var peer *Peer
+	addrPort := func(dst *netip.AddrPort) func(string) error {
+		return func(s string) (err error) { *dst, err = netip.ParseAddrPort(s); return }
+	}
 	for _, s := range sections {
 		switch {
 		case s.name == "server" && server == nil:
@@ -452,13 +482,23 @@ func parseLocal(data []byte) (map[string]string, *Sync, error) {
 				},
 				"token": str(&sync.Token),
 			}); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
+			}
+		case s.name == "peer" && peer == nil:
+			peer = &Peer{}
+			if err := s.decode([]string{"listen", "address"}, map[string]func(string) error{
+				"listen": addrPort(&peer.Listen), "address": addrPort(&peer.Address),
+			}); err != nil {
+				return nil, nil, nil, err
+			}
+			if peer.Listen == peer.Address {
+				return nil, nil, nil, errors.New("Listen and Address in [Peer] must differ")
 			}
 		default:
-			return nil, nil, fmt.Errorf("line %d: unexpected section [%s]", s.first+1, s.name)
+			return nil, nil, nil, fmt.Errorf("line %d: unexpected section [%s]", s.first+1, s.name)
 		}
 	}
-	return server, sync, nil
+	return server, sync, peer, nil
 }
 
 func isLoopback(host string) bool {

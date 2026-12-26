@@ -13,7 +13,6 @@ import subprocess
 import sys
 
 SERVER = "/usr/local/sbin/dualguard-server"
-SYNC_TIMER = "dualguard-server-sync.timer"
 
 
 def run(*command):
@@ -30,8 +29,8 @@ def main():
     users = json.loads(result.stdout) if result.returncode == 0 else []
     if result.returncode == 0:
         status = "running"
-    elif run("systemctl", "is-active", "--quiet", SYNC_TIMER).returncode == 0:
-        status = "standby"
+    elif run("systemctl", "is-active", "dualguard-server").stdout.strip() in ("active", "activating"):
+        status = "starting"  # or it waits for the other node
     else:
         status = "stopped"
     connected = [u for u in users if u["Connected"]]

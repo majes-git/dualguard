@@ -3,7 +3,7 @@
 
 The conductor runs this on every commit, in one of three ways:
 
-  generate_config --path FILE --mode json   the interface, services and routes
+  generate_config --path FILE --mode json   the interfaces, services and routes
   generate_pillar --path FILE               the settings for the Salt state
   validator --path FILE                     problems in the configuration
 
@@ -24,28 +24,30 @@ DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
 LOG_FILE = pathlib.Path("/var/log/128technology/plugins/dualguard.log")
 DEFAULTS = {
     "enabled": True,
-    "role": "active",
     "port": 51820,
     "login-port": 51821,
+    "loopback-address": "169.254.141.4/30",
+    "passkey": False,
+    "tls-cert": "/etc/128technology/dualguard/tls.certificate",
+    "tls-key": "/etc/128technology/dualguard/tls.key",
     "mtu": 1420,
     "session-lifetime": 12,
-    "tls-fallback": False,
-    "loopback-address": "169.254.141.4/30",
 }
-LISTS = {"service-address", "address", "route", "dns-server"}
-XMLNS = {
-    "authy": "http://128technology.com/t128/config/authority-config",
-    "sys": "http://128technology.com/t128/config/system-config",
-    NAME: "http://128technology.com/t128/plugins/dualguard",
+LISTS = {
+    "router", "node", "device-interface", "network-interface", "address",
+    "service-address", "additional-route", "dns-server", "api-access",
 }
+API_PORT = 8444
 log = logging.getLogger(NAME)
 
 
 class Settings:
     """The dualguard section of a router, with defaults."""
 
-    def __init__(self, values):
-        self.values = values
+    def __init__(self, router):
+        section = router.get(NAME) or {}
+        self.values = dict(section.get("advanced") or {}, **section)
+        self.nodes = sorted(router.get("node", []), key=lambda n: n["name"])
 
     def __getitem__(self, name):
         value = self.values.get(name)
@@ -57,85 +59,92 @@ class Settings:
             return str(value).lower() == "true"
         return value
 
-    def port(self, name):
-        return int(self[name]) if self[name] else None
-
     @property
-    def web(self):
-        """Whether the server listens on TCP port 443."""
-        return bool(self["web-url"]) or self["tls-fallback"]
+    def subnet(self):
+        """The network of the users."""
+        return ipaddress.ip_network(self["tunnel-subnet"], strict=False)
 
-    def loopback(self):
-        """The addresses of the router and of the server between them."""
+    def loopback(self, number):
+        """The addresses of the SSR and of the server on a node, 0 or 1."""
         network = ipaddress.ip_network(self["loopback-address"], strict=False)
-        first = 0 if network.prefixlen == 31 else 1
-        return str(network[first]), str(network[first + 1]), network.prefixlen
+        first = int(network[0]) + number * network.num_addresses + (0 if network.prefixlen == 31 else 1)
+        return str(ipaddress.ip_address(first)), str(ipaddress.ip_address(first + 1)), network.prefixlen
 
-    def node(self, names):
-        """The node that runs the server, or None if that is ambiguous."""
-        if self["node-name"]:
-            return self["node-name"]
-        return names[0] if len(names) == 1 else None
+
+def enabled_routers(config):
+    """The routers with a server, and their settings."""
+    for router in config["config"]["authority"].get("router", []):
+        s = Settings(router)
+        if NAME in router and s["enabled"]:
+            yield router, s
 
 
 def server_settings(s):
     """The [Server] section of local.conf."""
+    web_url = s["web-url"] or "https://" + url_host(s["endpoint"])
     server = {
         "Endpoint": s["endpoint"],
         "Issuer": s["issuer"],
-        "Port": s.port("port"),
-        "LoginPort": s.port("login-port"),
-        "Address": ", ".join(s["address"]),
-        "Routes": ", ".join(s["route"] or ["0.0.0.0/0", "::/0"]),
+        "Port": s["port"],
+        "LoginPort": s["login-port"],
+        "Address": "%s/%d" % (s.subnet[1], s.subnet.prefixlen),
+        "Routes": ", ".join([str(s.subnet)] + s["additional-route"]),
         "DNS": ", ".join(s["dns-server"]),
         "MTU": s["mtu"],
         "SessionLifetime": "%sh" % s["session-lifetime"],
-        "WebURL": s["web-url"],
-        "Fallback": "yes" if s["tls-fallback"] else "no",
-        "APIListen": ":%d" % s.port("api-port") if s["api-port"] else None,
-        "UIListen": ":%d" % s.port("ui-port") if s["ui-port"] else None,
+        "WebURL": web_url if s["passkey"] else None,
+        "WebTLS": "%s %s" % (s["tls-cert"], s["tls-key"]),
+        "Fallback": "no",
+        "APIListen": ":%d" % API_PORT,
     }
     # A line break would start another setting.
     return {k: " ".join(str(v).split()) for k, v in server.items() if v}
 
 
+def url_host(endpoint):
+    return "[%s]" % endpoint if ":" in endpoint else endpoint
+
+
+def control_address(node):
+    """The address for the other node of the router, or None if it is unclear."""
+    for device in node.get("device-interface", []):
+        if str(device.get("forwarding", True)).lower() == "true":
+            continue
+        for interface in device.get("network-interface", []):
+            if interface.get("type") in ("fabric", "shared") and interface.get("address"):
+                return interface["address"][0].get("ip-address")
+    return None
+
+
 def generate_config(config):
     """Returns the operations that add the generated elements."""
     operations = []
+    description = "Auto generated for " + NAME
 
     def add(path, value):
         operations.append({"type": "create_path", "path": path, "value": value})
 
-    for router in config["config"]["authority"].get("router", []):
-        s = Settings(router.get(NAME) or {})
-        node = s.node([n["name"] for n in router.get("node", [])])
-        if NAME not in router or not s["enabled"] or not node:
-            continue
+    for router, s in enabled_routers(config):
         path = "config/authority/router/" + router["name"]
-        description = "Auto generated for " + NAME
-        address, gateway, prefix = s.loopback()
+        servers = []
+        for number, node in enumerate(s.nodes):
+            address, gateway, prefix = s.loopback(number)
+            interface = NAME if number == 0 else "%s-%d" % (NAME, number + 1)
+            servers.append((node["name"], interface, gateway))
+            add("%s/node/%s/device-interface/%s" % (path, node["name"], NAME), {
+                "name": NAME,
+                "description": description,
+                "type": "host",
+                "network-namespace": NAME,
+                "network-interface": [{
+                    "name": interface,
+                    "type": "external",
+                    "address": [{"ip-address": address, "prefix-length": prefix, "gateway": gateway}],
+                    "tenant-prefixes": [{"tenant": s["tunnel-tenant"], "source-address": [str(s.subnet)]}],
+                }],
+            })
 
-        interface = {
-            "name": NAME,
-            "type": "external",
-            "address": [{"ip-address": address, "prefix-length": prefix, "gateway": gateway}],
-        }
-        if s["neighborhood"]:
-            interface["neighborhood"] = [{"name": s["neighborhood"]}]
-            interface["inter-router-security"] = "internal"
-        if s["tenant-prefixes"]:
-            interface["tenant-prefixes"] = [
-                {"tenant": t["tenant"], "source-address": t["source-address"]} for t in s["tenant-prefixes"]
-            ]
-        add("%s/node/%s/device-interface/%s" % (path, node, NAME), {
-            "name": NAME,
-            "description": description,
-            "type": "host",
-            "network-namespace": NAME,
-            "network-interface": [interface],
-        })
-
-        def service(suffix, scope, transports, policies):
+        def service(suffix, scope, transports, tenants=()):
             name = "-".join([NAME, router["name"]] + suffix)
             add("config/authority/service/" + name, {
                 "name": name,
@@ -146,107 +155,107 @@ def generate_config(config):
                     {"protocol": protocol, "port-range": [{"start-port": p, "end-port": p} for p in sorted(ports)]}
                     for protocol, ports in transports
                 ],
-                "access-policy": policies,
+                "access-policy": [{"source": t, "permission": "allow"} for t in tenants],
                 "share-service-routes": False,
                 "applies-to": [{"type": "router", "router-name": [router["name"]]}],
             })
-            add("%s/service-route/%s" % (path, name), {
-                "name": name,
-                "service-name": name,
-                "nat-target": gateway,
-                "next-hop": [{"node-name": node, "interface": NAME, "gateway-ip": gateway}],
-            })
+            # The servers on both nodes know all sessions, so each can take over.
+            for node, interface, gateway in servers:
+                route = name if len(servers) == 1 else "%s-%s" % (name, node)
+                value = {
+                    "name": route,
+                    "service-name": name,
+                    "nat-target": gateway,
+                    "next-hop": [{"node-name": node, "interface": interface, "gateway-ip": gateway}],
+                }
+                if len(servers) > 1:
+                    value["enable-failover"] = True
+                add("%s/service-route/%s" % (path, route), value)
 
-        transports = [("udp", {s.port("port"), s.port("login-port")})]
-        if s.web:
+        transports = [("udp", {int(s["port"]), int(s["login-port"])})]
+        if s["passkey"]:
             transports.append(("tcp", {443}))
-        service([], "public", transports, [])
-        management = {s.port(p) for p in ("api-port", "ui-port") if s[p]}
-        if management:
-            service(["management"], "private", [("tcp", management)], s["management-access"] or [])
+        service([], "public", transports)
+        if s["api-access"]:
+            service(["api"], "private", [("tcp", {API_PORT})], s["api-access"])
     return operations
 
 
-def generate_pillar(root):
+def generate_pillar(config):
     """Writes the settings of all nodes and returns the asset IDs with changes."""
     changed = []
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    for router in root.iter("{%s}router" % XMLNS["authy"]):
-        nodes = router.findall("sys:node", XMLNS)
-        section = router.find("%s:%s" % (NAME, NAME), XMLNS)
-        values = {}
-        for e in section if section is not None else []:
-            name = e.tag.split("}")[-1]
-            if name in LISTS:
-                values.setdefault(name, []).append(e.text)
-            elif not len(e):
-                values[name] = e.text
-        s = Settings(values)
-        active = s.node([n.findtext("sys:name", None, XMLNS) for n in nodes])
-        for node in nodes:
-            asset = node.findtext("sys:asset-id", None, XMLNS)
-            if not asset:
+    settings = {router["name"]: s for router, s in enabled_routers(config)}
+    for router in config["config"]["authority"].get("router", []):
+        s = settings.get(router["name"])
+        for node in router.get("node", []):
+            if not node.get("asset-id"):
                 continue
             data = {}
-            if section is not None and s["enabled"] and node.findtext("sys:name", None, XMLNS) == active:
-                data = {"role": s["role"], "server": server_settings(s)}
-                if s["sync-from"]:
-                    data["sync-from"] = s["sync-from"]
-            path = DATA_DIR / (asset + ".sls")
+            if s:
+                data["server"] = server_settings(s)
+                data["tls"] = [s["tls-cert"], s["tls-key"]]
+                for other in s.nodes:
+                    if other["name"] != node["name"]:
+                        data["pair"] = [
+                            {"node": n["name"], "address": control_address(n)} for n in (node, other)
+                        ]
+            path = DATA_DIR / (node["asset-id"] + ".sls")
             text = json.dumps(data, indent=2, sort_keys=True) + "\n"  # JSON is also YAML
             if not path.exists() or path.read_text() != text:
                 # Every router can read these files, so no secrets belong here.
                 path.write_text(text)
-                changed.append(asset)
+                changed.append(node["asset-id"])
     return changed
+
+
+def from_xml(element):
+    """Converts the XML of the configuration to what its JSON contains."""
+    if not len(element):
+        return element.text
+    values = {}
+    for child in element:
+        name = child.tag.split("}")[-1]
+        if name in LISTS:
+            values.setdefault(name, []).append(from_xml(child))
+        else:
+            values[name] = from_xml(child)
+    return values
 
 
 def validate(config):
     """Returns the problems that the data model does not catch."""
-    errors, warnings = [], []
-    for router in config["config"]["authority"].get("router", []):
-        if NAME not in router:
-            continue
-        s = Settings(router[NAME] or {})
+    errors = []
+    for router, s in enabled_routers(config):
         path = "config/authority/router/%s/%s" % (router["name"], NAME)
 
-        def report(problems, message, leaf="", kind="invalid-value"):
-            problems.append({
-                "type": kind, "path": path + ("/" + leaf if leaf else ""), "node_name": None, "message": message,
+        def error(message, leaf):
+            errors.append({
+                "type": "invalid-value", "path": path + "/" + leaf, "node_name": None, "message": message,
             })
 
-        if not s["enabled"]:
-            continue
-        if not s.node([n["name"] for n in router.get("node", [])]):
-            report(errors, "node-name is required, because the router does not have exactly one node", "node-name")
-        if s["role"] == "standby" and not s["sync-from"]:
-            report(errors, "a standby router needs sync-from", "sync-from")
-        if s["sync-from"] and not s["api-port"]:
-            report(errors, "the other router needs the REST API of this one, so set api-port", "api-port")
-        if s.port("port") == s.port("login-port"):
-            report(errors, "port and login-port must differ", "login-port")
-        tcp = [p for p in ("api-port", "ui-port") if s[p]]
-        ports = [s.port(p) for p in tcp] + ([443] if s.web else [])
-        if len(set(ports)) != len(ports):
-            report(errors, "api-port and ui-port must differ, also from 443 if web-url or tls-fallback is set", tcp[-1])
-        if tcp and not s["management-access"]:
-            report(errors, "nobody can reach the REST API and the management UI without management-access",
-                   "management-access")
-        versions = [ipaddress.ip_interface(a).version for a in s["address"]]
-        if len(set(versions)) != len(versions):
-            report(errors, "only one address for IPv4 and one for IPv6 are possible", "address")
-        if ipaddress.ip_network(s["loopback-address"], strict=False).prefixlen > 31:
-            report(errors, "loopback-address needs at least two addresses", "loopback-address")
-        networks = [ipaddress.ip_interface(a).network for a in s["address"]]
-        for t in s["tenant-prefixes"] or []:
-            for source in t.get("source-address", []):
-                source = ipaddress.ip_network(source, strict=False)
-                if not any(n.version == source.version and source.subnet_of(n) for n in networks):
-                    report(errors, "%s is outside of the networks in address" % source, "tenant-prefixes/" + t["tenant"])
-        if not s["tenant-prefixes"] and not s["neighborhood"]:
-            report(warnings, "the users belong to no tenant without tenant-prefixes or neighborhood",
-                   "tenant-prefixes")
-    return {"errors": errors, "warnings": warnings}
+        if len(s.nodes) > 2:
+            error("a router with more than two nodes is not supported", "enabled")
+        if int(s["port"]) == int(s["login-port"]):
+            error("port and login-port must differ", "login-port")
+        if s.subnet.num_addresses < 4:
+            error("tunnel-subnet needs room for the server and the users", "tunnel-subnet")
+        loopback = ipaddress.ip_network(s["loopback-address"], strict=False)
+        if loopback.prefixlen > 31:
+            error("loopback-address needs at least two addresses", "loopback-address")
+        elif loopback.overlaps(s.subnet) if loopback.version == s.subnet.version else False:
+            error("loopback-address and tunnel-subnet overlap", "loopback-address")
+        if s["passkey"] and not s["web-url"] and is_address(s["endpoint"]):
+            error("passkeys need a name, so endpoint cannot be an address without web-url", "passkey")
+    return {"errors": errors, "warnings": []}
+
+
+def is_address(text):
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
 
 
 def main():
@@ -262,7 +271,7 @@ def main():
         logging.basicConfig(level=logging.INFO)
     try:
         if args.command == "generate_pillar":
-            changed = generate_pillar(ElementTree.parse(str(args.path)).getroot())
+            changed = generate_pillar({"config": from_xml(ElementTree.parse(str(args.path)).getroot())})
             print(*changed)
             log.info("%s: changed for %s", args.command, changed)
             return 0

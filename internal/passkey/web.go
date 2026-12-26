@@ -18,6 +18,21 @@ var errExpired = errors.New("this link is no longer valid")
 // Handler returns the web server. It only answers requests with the random id
 // of a login or registration.
 func (s *Service) Handler() http.Handler {
+	local := s.LocalHandler()
+	mux := http.NewServeMux()
+	mux.Handle("/", local)
+	mux.HandleFunc("POST /{kind}/{id}/{step}", func(w http.ResponseWriter, r *http.Request) {
+		if s.Peer != nil && !s.knows(r.PathValue("id")) {
+			s.Peer.Forward(w, r)
+			return
+		}
+		local.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+// LocalHandler does not ask the other server.
+func (s *Service) LocalHandler() http.Handler {
 	mux := http.NewServeMux()
 	for _, name := range []string{"page.js", "page.css"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, name) })

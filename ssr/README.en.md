@@ -4,7 +4,7 @@
 
 The plugin `128T-dualguard` runs the DualGuard server on Session Smart Routers (SSR). You configure it on the conductor like any other part of the router. The conductor then creates the interface, services and service routes, and installs the server on the router.
 
-**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, standby and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. The plugin has not run on a real conductor yet, so try it with a test router first.
+**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, the failure of a node and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. The plugin has not run on a real HA router yet.
 
 ## Setup
 
@@ -17,16 +17,15 @@ systemctl restart 128T
 
 The package contains the server. The routers get it from the conductor and need no Internet access for it.
 
-**2. Put the certificate on the router**, for passkeys, REST API and management UI:
+**2. Put the certificate and its key on the router**, for passkeys and the REST API. On an HA router, the same files go on both nodes.
 
 ```sh
-mkdir -p -m 700 /etc/128technology/dualguard
-cp vpn.pem /etc/128technology/dualguard/tls.certificate
-cp vpn.key /etc/128technology/dualguard/tls.key
-chmod 600 /etc/128technology/dualguard/tls.*
+mkdir -p /etc/tls
+cp vpn.pem /etc/tls/cert.pem
+install -m 600 vpn.key /etc/tls/key.pem
 ```
 
-It does not belong in the configuration, because every router can read the data that the conductor hands out for plugins. A new certificate takes effect without a restart. Without these files, the server gets one from Let's Encrypt if `web-url` is set. The namespace of the server then needs access to the Internet.
+Only the path belongs in the configuration, because every router can read the data that the conductor hands out for plugins. A new certificate takes effect without a restart.
 
 **3. Configure the router and commit.** Adapt names, addresses and tenants.
 
@@ -35,22 +34,19 @@ config
     authority
         router  vpn-router
             dualguard
-                endpoint           vpn.example.com
-                service-address    203.0.113.10/32
-                address            10.0.0.1/24
-                dns-server         10.1.1.53
-                issuer             Example
-                web-url            https://vpn.example.com
-                tls-fallback       true
-                api-port           8444
+                endpoint         vpn.example.com
+                service-address  203.0.113.10/32
+                tunnel-subnet    10.0.0.0/24
+                tunnel-tenant    vpn.corp
+                passkey          true
+                tls-cert         /etc/tls/cert.pem
+                tls-key          /etc/tls/key.pem
 
-                management-access  netadmin
-                    source  netadmin
-                exit
-
-                tenant-prefixes    vpn.corp
-                    tenant          vpn.corp
-                    source-address  10.0.0.0/24
+                advanced
+                    additional-route  10.1.0.0/16
+                    dns-server        10.1.1.53
+                    issuer            Example
+                    api-access        netadmin
                 exit
             exit
         exit
@@ -58,7 +54,7 @@ config
 exit
 ```
 
-The tenants must exist. After the commit, the conductor applies the state to the router.
+The tenants must exist. In the GUI, the settings are on the page of the router behind the button “DualGuard Settings”, and the advanced ones there behind “Advanced Settings”. After the commit, the conductor applies the state to the router.
 
 **4. Create a token for the management program**, on the router:
 
@@ -66,35 +62,37 @@ The tenants must exist. After the commit, the conductor applies the state to the
 dualguard-server token add management
 ```
 
-Everything else is then done through the [REST API](../README.en.md#rest-api) or the [management UI](../README.en.md#management-ui). The conductor does not know the users and does not change them.
+Everything else is then done through the [REST API](../README.en.md#rest-api) on TCP port 8444 of the `service-address`. The conductor does not know the users and does not change them.
 
 ## Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | `false` removes the server from the router. Keys and users stay |
-| `node-name` | | Node that runs the server, only needed with more than one node |
 | `endpoint` | required | Public name or address of the server, for the profiles |
 | `service-address` | required | Public addresses with prefix. They become the address of the service |
-| `address` | required | Address of the server in the VPN with the network of the users |
 | `port`, `login-port` | `51820`, `51821` | UDP ports |
-| `route` | everything | Networks that the clients reach through the VPN |
+| `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN |
+| `tunnel-tenant` | required | Tenant of the users |
+| `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server. The second node uses the next network of the same size |
+| `passkey` | `false` | Allow [passkeys](../README.en.md#passkeys). Opens TCP 443 |
+| `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router |
+
+Below `advanced`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `additional-route` | | More networks that the clients reach through the VPN. `0.0.0.0/0` sends all traffic there |
 | `dns-server` | | DNS servers for the clients |
+| `api-access` | | Tenants that may reach the REST API. Without an entry, nobody can |
 | `issuer` | `VPN` | Name in the authenticator app |
 | `mtu` | `1420` | MTU of the VPN |
 | `session-lifetime` | `12` | Hours until the next login |
-| `web-url` | | Address for [passkeys](../README.en.md#passkeys). Opens TCP 443 |
-| `tls-fallback` | `false` | [VPN over TLS](../README.en.md#vpn-over-tls). Opens TCP 443 |
-| `api-port`, `ui-port` | | Ports of the REST API and the management UI. Without a port, they are off |
-| `management-access` | | Who may reach these two ports |
-| `tenant-prefixes` | | Tenants of the users by their address, also several |
-| `neighborhood` | | Alternative: the tenants result from their members in this neighborhood |
-| `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server |
-| `role`, `sync-from` | `active` | See [Second router](#second-router-cold-standby) |
+| `web-url` | `https://ENDPOINT` | Address of the page for passkeys |
 
-A change restarts the server. Existing sessions continue after a short interruption. Everyone has to log in again only when `port` or the first `address` changes and after a reboot of the router.
+A change restarts the server. Existing sessions continue after a short interruption. Everyone has to log in again only when `port` or `tunnel-subnet` changes and after a reboot of a router with a single node.
 
-The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-ROUTER-management`. The first service is public. To change a generated element, set `override-generated true` on it.
+The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-ROUTER-api`. The first service is public. To change a generated element, set `override-generated true` on it.
 
 ## State
 
@@ -102,21 +100,19 @@ The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-
 - Router: `dualguard-server status` and `journalctl -u dualguard-server`. The line with `ready` shows whether WireGuard in the kernel or the built-in wireguard-go is in use.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
 
-## Second router (cold standby)
+## HA router
 
-1. Set up the first router as described above, with `api-port` and without `sync-from`.
-2. Create a token there: `dualguard-server token add standby --sync`. It gives access to all secret keys. Store it on both routers in `/etc/128technology/dualguard/sync.token` (`chmod 600`).
-3. Configure the second router the same way, with `role standby`. On both, `sync-from` is the REST API of the other one, for example `https://vpn2.example.com:8444`. The certificates must be valid for these names, and `management-access` must allow the other router. Commit.
+If the router has two nodes, the server runs on both. There is no setting for this. Both servers have the same keys, users, passkeys and sessions and exchange changes at once. So it does not matter on which node you change something and to which one the SSR sends a client. If a node fails, the client continues with the other one after about 15 seconds, without a new login.
 
-The second router fetches the data of the first one every minute through its normal network access. While it is on standby, its interface `dualguard` is `down`.
-
-**Switching over:** Swap `role` on both routers and commit. All users have to log in once more. If the old router had failed, it boots with its old role until the conductor reaches it. Do not switch by hand with `systemctl`, because the conductor reverts that.
-
-If `sync-from` is set and `server.conf` is missing, the state fails on the active router on purpose. New keys would make all profiles unusable.
+- Both nodes need the same files for `tls-cert` and `tls-key`. The servers recognize each other by the key of the certificate. So replace the key on both shortly after one another.
+- The nodes reach each other through the interface that they also use otherwise (`forwarding false`, type `fabric` or `shared`), on TCP port 8446. The plugin opens the port in firewalld for the other node.
+- At the first setup, each node waits for the other one before there are new keys. The state is `starting` until then.
+- A new or replaced node gets everything from the other one.
 
 ## Upgrades and removal
 
 - **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor.
+- **Coming from a package before 0.1.8:** Its settings have different names. Note them down, delete `dualguard` from all routers and commit before you install the new package. Then configure the router again. Keys, users and tokens stay on the router, and the profiles remain valid. Without `route`, all traffic used to go through the VPN. For this, you now need `additional-route 0.0.0.0/0`.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
 - **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers.
 

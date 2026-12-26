@@ -34,6 +34,15 @@ func serve() error {
 	if info, err := os.Stat(configPath); err == nil && info.Mode()&0o077 != 0 {
 		log.Printf("warning: %s contains keys, but others can read it", configPath)
 	}
+	pair, err := startLink()
+	if err != nil {
+		return err
+	}
+	if pair != nil {
+		if err := pair.prepare(); err != nil {
+			return err
+		}
+	}
 	c, err := load()
 	if err != nil {
 		return err
@@ -59,6 +68,9 @@ func serve() error {
 	if c.WebURL != "" {
 		if passkeys, err = passkey.New(c.WebURL, c.Issuer, passkeysPath()); err != nil {
 			return err
+		}
+		if pair != nil {
+			passkeys.Peer, passkeys.Changed = pair, pair.notice
 		}
 	}
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
@@ -104,6 +116,13 @@ func serve() error {
 		}
 	}
 	d := newDaemon(s, c)
+	if pair != nil {
+		s.OnChange(pair.notice)
+		d.changed = pair.changed
+		pair.running.Store(&running{d, s, passkeys})
+		pair.notice()
+		go pair.run()
+	}
 	if c.APIListen != "" {
 		if web, err := startWeb(c.APIListen, c.APITLS, c.WebURL, d.api()); err != nil {
 			log.Printf("the API does not work: %v", err)

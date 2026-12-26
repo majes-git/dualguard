@@ -35,6 +35,12 @@ type savedState struct {
 	Port       uint16
 	Service    netip.Addr
 	Sessions   []savedSession
+	Ended      []endedSession // for the other server of a pair
+}
+
+type endedSession struct {
+	User    wgtypes.Key
+	Updated time.Time
 }
 
 type savedSession struct {
@@ -46,6 +52,7 @@ type savedSession struct {
 	Endpoint     netip.AddrPort
 	Started      time.Time
 	Expires      time.Time
+	Updated      time.Time
 }
 
 func fingerprint(u *conf.User) []byte {
@@ -103,6 +110,11 @@ func readState(file string) *savedState {
 func (s *Server) resume(state *savedState, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, old := range state.Ended {
+		if now.Sub(old.Updated) < s.conf.Lifetime {
+			s.ended[old.User] = old.Updated
+		}
+	}
 	var resumed []*session
 	for _, old := range state.Sessions {
 		u := s.users[old.User]
@@ -129,7 +141,7 @@ func (s *Server) resume(state *savedState, now time.Time) {
 		}
 		next := &session{
 			token: old.Token, publicKey: old.PublicKey, presharedKey: old.PresharedKey, endpoint: old.Endpoint,
-			started: old.Started, expires: expires,
+			started: old.Started, expires: expires, updated: old.Updated,
 		}
 		if err := s.dev.SetPeer(next.peer(u, time.Second)); err != nil {
 			log.Printf("%s: resuming the session: %v", u.Name, err)
@@ -199,9 +211,12 @@ func (s *Server) save() {
 			state.Sessions = append(state.Sessions, savedSession{
 				User: key, Fingerprint: fingerprint(u.User), Token: n.token,
 				PublicKey: n.publicKey, PresharedKey: n.presharedKey, Endpoint: n.endpoint,
-				Started: n.started, Expires: n.expires,
+				Started: n.started, Expires: n.expires, Updated: n.updated,
 			})
 		}
+	}
+	for key, updated := range s.ended {
+		state.Ended = append(state.Ended, endedSession{key, updated})
 	}
 	data, err := json.Marshal(state)
 	if err == nil {

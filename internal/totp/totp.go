@@ -108,6 +108,13 @@ type Verifier struct {
 
 func NewVerifier(secret []byte) *Verifier { return &Verifier{secret: secret} }
 
+// NextStep returns the first time step whose code is not used up.
+func (v *Verifier) NextStep() uint64 { return v.nextStep }
+
+// Skip uses up the codes before a time step, because another server has
+// accepted one of them.
+func (v *Verifier) Skip(step uint64) { v.nextStep = max(v.nextStep, step) }
+
 // Verify accepts the codes of the current, the previous and the next time
 // step, and each of them only once.
 func (v *Verifier) Verify(code string, now time.Time) error {
