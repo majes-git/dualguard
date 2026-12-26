@@ -5,8 +5,10 @@
 # docker build. SSR_PACKAGES can be a directory with 128T-plugin-support-files and
 # t128-kni-namespace-scripts from Juniper, which then replace the simulated ones.
 set -euo pipefail
+image=$1 rpm=$(realpath "$2")
+[[ -z ${SSR_PACKAGES:-} ]] || SSR_PACKAGES=$(realpath "$SSR_PACKAGES")
 cd "$(dirname "$0")"
-image=$1 rpm=$(realpath "$2") tmp=$(mktemp -d) net=dualguard-ssr
+tmp=$(mktemp -d) net=dualguard-ssr
 one=$net-1 two=$net-2
 cleanup() { docker rm -f $one $two >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true; }
 trap 'cleanup; rm -rf "$tmp"' EXIT
