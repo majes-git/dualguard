@@ -110,7 +110,7 @@ module dualguard {
             }
 
             leaf tunnel-tenant {
-                type t128ext:tenant-name;
+                type authy:tenant-ref;
                 mandatory true;
                 description "Tenant of the users in the VPN.";
             }
@@ -162,7 +162,7 @@ module dualguard {
                 }
 
                 leaf-list api-access {
-                    type t128ext:tenant-name;
+                    type authy:tenant-ref;
                     description
                       "Tenants that may reach the REST API on TCP port 8444. Without
                       this setting, nobody can.";
