@@ -11,7 +11,7 @@ WireGuard VPN with two-factor login (TOTP) and post-quantum keys.
 | DualGuard | Windows 10/11 | Taskbar icon and window, plus `dualguard.exe` |
 | DualGuard | macOS 12 or later | Menu bar icon and window, plus `dualguard` |
 
-The apps follow the language of the system, German or English. The screenshots on this page show the German version.
+The apps follow the language of the system, German or English.
 
 ## How it works
 
