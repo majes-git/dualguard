@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stands in for t128-kni-namespace-scripts: moves the interface into its namespace.
+for a; do
+	case $a in
+	--kni-interface=*) interface=${a#*=} ;;
+	--kni-ip=*) ip=${a#*=} ;;
+	--kni-gateway=*) gateway=${a#*=} ;;
+	--kni-prefix-length=*) prefix=${a#*=} ;;
+	--namespace=*) namespace=${a#*=} namespace=${namespace%:*} ;;
+	esac
+done
+ip netns add "$namespace" 2>/dev/null
+ip link set "$interface" netns "$namespace" 2>/dev/null
+ip -n "$namespace" address replace "$ip/$prefix" dev "$interface"
+ip -n "$namespace" link set "$interface" up
+ip -n "$namespace" route replace default via "$gateway"

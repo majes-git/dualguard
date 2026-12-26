@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+"""Creates the generated host interface anew, like the SSR does after a commit."""
+
+import json
+import subprocess
+import sys
+
+value = next(o["value"] for o in json.load(open(sys.argv[1])) if "/device-interface/" in o["path"])
+address = value["network-interface"][0]["address"][0]
+name, space = value["name"], value["network-namespace"]
+subprocess.run(["ip", "netns", "delete", space], stderr=subprocess.DEVNULL)
+subprocess.run(["ip", "link", "delete", "ssr"], stderr=subprocess.DEVNULL)
+subprocess.run(["ip", "link", "add", "ssr", "type", "veth", "peer", "name", name], check=True)
+subprocess.run(["ip", "address", "add", "%s/%d" % (address["ip-address"], address["prefix-length"]), "dev", "ssr"], check=True)
+subprocess.run(["ip", "link", "set", "ssr", "up"], check=True)
+subprocess.run([
+    "/etc/128technology/plugins/network-scripts/host/%s/init" % name, "--kni-interface=" + name,
+    "--kni-ip=" + address["gateway"], "--kni-gateway=" + address["ip-address"],
+    "--kni-prefix-length=%d" % address["prefix-length"], "--namespace=%s:7" % space,
+], check=True)

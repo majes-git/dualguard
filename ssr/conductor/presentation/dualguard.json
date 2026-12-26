@@ -1,0 +1,193 @@
+{
+  "baseId": "router",
+  "id": "dualguard-router",
+  "title": "DualGuard",
+  "sections": [
+    {
+      "id": "router.dualguard",
+      "title": "DualGuard VPN",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.enabled",
+          "label": "Enabled"
+        },
+        {
+          "id": "authority.router.dualguard.node-name",
+          "label": "Node"
+        },
+        {
+          "id": "authority.router.dualguard.endpoint",
+          "label": "Endpoint"
+        },
+        {
+          "id": "authority.router.dualguard.port",
+          "label": "VPN Port (UDP)"
+        },
+        {
+          "id": "authority.router.dualguard.login-port",
+          "label": "Login Port (UDP)"
+        },
+        {
+          "id": "authority.router.dualguard.issuer",
+          "label": "Name in Authenticator Apps"
+        },
+        {
+          "id": "authority.router.dualguard.mtu",
+          "label": "MTU"
+        },
+        {
+          "id": "authority.router.dualguard.session-lifetime",
+          "label": "Session Lifetime (Hours)"
+        }
+      ]
+    },
+    {
+      "id": "dualguard.service-address",
+      "title": "Public Addresses",
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.service-address",
+          "label": "Public Addresses",
+          "columnLabels": [
+            {
+              "id": "service-address",
+              "label": "Address"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.address",
+      "title": "Addresses in the VPN",
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.address",
+          "label": "Addresses in the VPN",
+          "columnLabels": [
+            {
+              "id": "address",
+              "label": "Address of the Server with Prefix"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.route",
+      "title": "Networks for the Clients",
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.route",
+          "label": "Networks for the Clients",
+          "columnLabels": [
+            {
+              "id": "route",
+              "label": "Prefix"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.dns-server",
+      "title": "DNS Servers for the Clients",
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.dns-server",
+          "label": "DNS Servers for the Clients",
+          "columnLabels": [
+            {
+              "id": "dns-server",
+              "label": "Address"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "router.dualguard.web",
+      "title": "DualGuard Passkeys and VPN over TLS",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.web-url",
+          "label": "Address of the Web Page"
+        },
+        {
+          "id": "authority.router.dualguard.tls-fallback",
+          "label": "VPN over TLS"
+        }
+      ]
+    },
+    {
+      "id": "router.dualguard.management",
+      "title": "DualGuard Management",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.api-port",
+          "label": "REST API Port"
+        },
+        {
+          "id": "authority.router.dualguard.ui-port",
+          "label": "Management UI Port"
+        }
+      ]
+    },
+    {
+      "id": "dualguard.management-access",
+      "title": null,
+      "type": "list-section",
+      "fields": [
+        {
+          "link": "dualguard-management-access",
+          "id": "authority.router.dualguard.management-access",
+          "label": "DualGuard Management Access"
+        }
+      ]
+    },
+    {
+      "id": "router.dualguard.standby",
+      "title": "DualGuard Standby",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.role",
+          "label": "Role"
+        },
+        {
+          "id": "authority.router.dualguard.sync-from",
+          "label": "REST API of the Other Router"
+        }
+      ]
+    },
+    {
+      "id": "router.dualguard.network",
+      "title": "DualGuard Internal Network",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.loopback-address",
+          "label": "Loopback Address"
+        },
+        {
+          "id": "authority.router.dualguard.neighborhood",
+          "label": "Neighborhood"
+        }
+      ]
+    },
+    {
+      "id": "dualguard.tenant-prefixes",
+      "title": null,
+      "type": "list-section",
+      "fields": [
+        {
+          "link": "dualguard-tenant-prefixes",
+          "id": "authority.router.dualguard.tenant-prefixes",
+          "label": "DualGuard Tenants"
+        }
+      ]
+    }
+  ]
+}

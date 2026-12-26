@@ -1,0 +1,5 @@
+id: router
+file_client: local
+file_roots:
+  base: [/srv/salt]
+  plugins: [/var/lib/128technology/plugins/salt]

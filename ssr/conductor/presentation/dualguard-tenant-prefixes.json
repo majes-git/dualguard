@@ -1,0 +1,33 @@
+{
+  "id": "dualguard-tenant-prefixes",
+  "title": "DualGuard Tenant",
+  "sections": [
+    {
+      "id": "tenant-prefixes.main",
+      "title": "Basic Information",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.tenant-prefixes.tenant",
+          "label": "Tenant"
+        }
+      ]
+    },
+    {
+      "id": "tenant-prefixes.source-address",
+      "title": "Addresses",
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.tenant-prefixes.source-address",
+          "label": "Addresses",
+          "columnLabels": [
+            {
+              "id": "source-address",
+              "label": "Prefix"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

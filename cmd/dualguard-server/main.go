@@ -35,7 +35,7 @@ const usage = `Usage: dualguard-server COMMAND
                          show a link that adds a passkey, or delete all
   user remove NAME       remove a user and end the session
   user list              list the users
-  status                 show who is connected
+  status [--json]        show who is connected
   kick NAME              end the session of a user
   ui setup               set the password of the management UI and show the QR
                          code for its second factor
@@ -119,7 +119,12 @@ func command(name string, args []string) error {
 	case "sync":
 		return synchronize()
 	case "status":
-		return status()
+		if len(args) == 0 {
+			return status()
+		}
+		if len(args) == 1 && args[0] == "--json" {
+			return statusJSON()
+		}
 	case "reload":
 		_, err := admin(adminRequest{Command: "reload"})
 		return err
@@ -376,6 +381,18 @@ func status() error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n", u.Name, u.Address, u.Endpoint, handshake, u.Rx, u.Tx, ends)
 	}
 	return w.Flush()
+}
+
+func statusJSON() error {
+	resp, err := admin(adminRequest{Command: "status"})
+	if err != nil {
+		return err
+	}
+	users := resp.Users
+	if users == nil {
+		users = []server.UserStatus{}
+	}
+	return json.NewEncoder(os.Stdout).Encode(users)
 }
 
 // The administration socket carries one JSON request and response per

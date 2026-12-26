@@ -70,7 +70,7 @@ sudo rm /run/dualguard-server/sessions.json
 sudo systemctl start dualguard-server
 ```
 
-Für Session Smart Router gibt es [Salt States](salt/README.md).
+Für Session Smart Router gibt es ein [Plugin](ssr/README.md).
 
 ## Passkeys
 

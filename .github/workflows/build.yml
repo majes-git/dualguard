@@ -44,10 +44,13 @@ jobs:
           packaging/linux/build.sh $VERSION amd64
           packaging/linux/build.sh $VERSION arm64
           packaging/windows/build.sh $VERSION
+          packaging/ssr/build.sh $VERSION
       - name: rpm packages on EL9 and EL7
         run: |
           DIST=/tmp/next packaging/linux/build.sh 99.0.0 amd64
           printf '%s\n' oraclelinux:9 almalinux:9 centos:7 | xargs -P3 -I{} sudo test/rpm.sh {} dist /tmp/next
+      - name: Plugin for Session Smart Routers
+        run: python3 test/ssr/plugin_test.py && sudo test/ssr.sh oraclelinux:9 dist/128T-dualguard-*.rpm
       - uses: actions/upload-artifact@v4
         with:
           name: linux-and-windows

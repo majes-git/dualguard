@@ -1,0 +1,20 @@
+{
+  "id": "dualguard-management-access",
+  "title": "DualGuard Management Access",
+  "sections": [
+    {
+      "id": "management-access.main",
+      "title": "Basic Information",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.management-access.source",
+          "label": "Source"
+        },
+        {
+          "id": "authority.router.dualguard.management-access.permission",
+          "label": "Permission"
+        }
+      ]
+    }
+  ]
+}

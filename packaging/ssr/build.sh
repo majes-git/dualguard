@@ -1,0 +1,78 @@
+#!/bin/bash
+# Builds the plugin for the conductor of Session Smart Routers:
+# packaging/ssr/build.sh VERSION. DIST is the output directory. Needs rpmbuild.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+version=$1
+dist=${DIST:-dist}
+mkdir -p "$dist"
+root=$(mktemp -d) top=$(mktemp -d)
+trap 'rm -rf "$root" "$top"' EXIT
+plugins=$root/var/lib/128technology/plugins
+
+install -Dm755 ssr/conductor/plugin.py "$root/usr/libexec/128T-dualguard/plugin.py"
+for command in generate_config generate_pillar validator; do
+	install -Dm755 /dev/stdin "$root/usr/libexec/128T-dualguard/scripts/$command" <<-SCRIPT
+		#!/bin/sh
+		exec /usr/libexec/128T-dualguard/plugin.py $command "\$@"
+	SCRIPT
+done
+install -Dm644 /dev/stdin "$root/etc/128technology/plugins/dualguard/generate_config.yaml" <<<"modes: [json]"
+install -Dm644 ssr/conductor/dualguard.yang "$root/var/plugins/dualguard/yang/dualguard.yang"
+install -Dm644 -t "$root/var/plugins/dualguard/presentation" ssr/conductor/presentation/*.json
+# The routers get these from the conductor.
+install -Dm644 -t "$plugins/salt/dualguard" ssr/router/init.sls ssr/router/state.py
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+	-ldflags="-s -w -X github.com/majes-git/dualguard/internal/about.Version=$version" \
+	-o "$plugins/salt/dualguard/dualguard-server" ./cmd/dualguard-server
+# The conductor copies the data model and the forms to these places when it
+# starts. An image upgrade would lose them and could not read its configuration.
+install -Dm644 /dev/stdin "$root/etc/ssr-upgrade/data-transfer.d/90-dualguard-plugin.yml" <<-YAML
+	version: "2.1"
+	data:
+	  - dataset: DualGuard plugin
+	    operations:
+	      - upgrade
+	      - reinstall
+	    files:
+	      - /var/model/plugins/dualguard.yang
+	      - /var/nodejs/data/presentation/edit/plugins/dualguard*.json
+	    directories:
+	      - /etc/128technology/plugins/dualguard/
+	      - /usr/libexec/128T-dualguard/
+	      - /var/lib/128technology/plugins/salt/dualguard/
+YAML
+install -Dm644 LICENSE "$root/usr/share/licenses/128T-dualguard/LICENSE"
+
+cat >"$top/plugin.spec" <<-SPEC
+	%global debug_package %{nil}
+	%global __os_install_post %{nil}
+	%global _build_id_links none
+	Name: 128T-dualguard
+	Version: $version
+	Release: 1
+	Summary: DualGuard VPN server for Session Smart Routers
+	License: MIT
+	URL: https://github.com/majes-git/dualguard
+	Requires: python3
+	Requires: 128T-plugin-api(3.0)
+	Requires: 128T-plugin-support-files
+	AutoReqProv: no
+	%description
+	Plugin for the conductor of Session Smart Routers. It installs and configures
+	DualGuard, a WireGuard VPN with TOTP login and ML-KEM keys, on the routers.
+	%install
+	cp -a $root/. %{buildroot}/
+	%files
+	/etc/128technology/plugins/dualguard
+	/etc/ssr-upgrade/data-transfer.d/90-dualguard-plugin.yml
+	/usr/libexec/128T-dualguard
+	/usr/share/licenses/128T-dualguard
+	/var/lib/128technology/plugins/salt/dualguard
+	/var/plugins/dualguard
+	%postun
+	if [ "\$1" = 0 ]; then rm -rf /var/lib/128technology/plugins/salt/data/dualguard; fi
+	exit 0
+SPEC
+rpmbuild --quiet -bb --target x86_64-linux --define "_topdir $top" "$top/plugin.spec"
+cp "$top"/RPMS/*/*.rpm "$dist/"
