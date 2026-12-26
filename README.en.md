@@ -13,6 +13,8 @@ WireGuard VPN with two-factor login (TOTP) and post-quantum keys.
 
 The apps follow the language of the system, German or English.
 
+All packages are under [Releases](https://github.com/majes-git/dualguard/releases/latest).
+
 ## How it works
 
 The WireGuard protocol stays unchanged. Only ordinary WireGuard packets are visible on the wire.

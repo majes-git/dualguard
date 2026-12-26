@@ -11,6 +11,8 @@ WireGuard-VPN mit Zwei-Faktor-Anmeldung (TOTP) und Post-Quanten-Schlüsseln.
 | DualGuard | Windows 10/11 | Symbol in der Taskleiste und Fenster, dazu `dualguard.exe` |
 | DualGuard | macOS 12 oder neuer | Symbol in der Menüleiste und Fenster, dazu `dualguard` |
 
+Alle Pakete stehen unter [Releases](https://github.com/majes-git/dualguard/releases/latest).
+
 ## Funktionsweise
 
 Das WireGuard-Protokoll bleibt unverändert. Auf der Leitung sind nur normale WireGuard-Pakete zu sehen.

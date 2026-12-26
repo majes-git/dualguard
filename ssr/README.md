@@ -8,7 +8,7 @@ Das Plugin `128T-dualguard` betreibt den DualGuard-Server auf Session Smart Rout
 
 ## Einrichtung
 
-**1. Plugin auf dem Conductor installieren.** Das Paket `128T-dualguard-VERSION-1.x86_64.rpm` liegt im [Build](https://github.com/majes-git/dualguard/actions/workflows/build.yml) unten unter „Artifacts“. Bei zwei Conductor-Knoten kommt es auf beide. Der Neustart unterbricht den Conductor, nicht die Router.
+**1. Plugin auf dem Conductor installieren.** Das Paket `128T-dualguard-VERSION-1.x86_64.rpm` liegt unter [Releases](https://github.com/majes-git/dualguard/releases/latest). Bei zwei Conductor-Knoten kommt es auf beide. Der Neustart unterbricht den Conductor, nicht die Router.
 
 ```sh
 dnf install ./128T-dualguard-*.x86_64.rpm
@@ -112,7 +112,6 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 ## Upgrades und Entfernen
 
 - **Neue Version:** Installiere das neue Paket auf dem Conductor und starte `128T` neu. Die Router bekommen den neuen Server vom Conductor.
-- **Umstieg von einem Paket vor 0.1.8:** Dessen Einstellungen heißen anders. Notiere sie, lösche `dualguard` aus allen Routern und führe den Commit aus, bevor du das neue Paket installierst. Danach konfigurierst du den Router neu. Schlüssel, Benutzer und Token bleiben auf dem Router, die Profile gelten weiter. Ohne `route` ging bisher der gesamte Verkehr durch das VPN, dafür brauchst du jetzt `additional-route 0.0.0.0/0`.
 - **Image-Upgrade des SSR:** Das Plugin meldet seine Dateien an, damit das Upgrade sie übernimmt, auf den Routern auch Schlüssel und Benutzer. Das ist nicht getestet. Sichere vorher auf den Routern `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` und exportiere die Konfiguration. Nach einem Upgrade des Conductors installierst du das Paket erneut.
 - **Entfernen:** Lösche `dualguard` aus allen Routern und führe den Commit aus. Erst wenn der State überall angewendet ist, folgen auf dem Conductor `dnf remove 128T-dualguard` und ein Neustart von `128T`. `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` bleiben auf den Routern liegen.
 

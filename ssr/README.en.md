@@ -8,7 +8,7 @@ The plugin `128T-dualguard` runs the DualGuard server on Session Smart Routers (
 
 ## Setup
 
-**1. Install the plugin on the conductor.** The package `128T-dualguard-VERSION-1.x86_64.rpm` is in the [build](https://github.com/majes-git/dualguard/actions/workflows/build.yml), at the bottom under “Artifacts”. With two conductor nodes, install it on both. The restart interrupts the conductor, not the routers.
+**1. Install the plugin on the conductor.** The package `128T-dualguard-VERSION-1.x86_64.rpm` is under [Releases](https://github.com/majes-git/dualguard/releases/latest). With two conductor nodes, install it on both. The restart interrupts the conductor, not the routers.
 
 ```sh
 dnf install ./128T-dualguard-*.x86_64.rpm
@@ -112,7 +112,6 @@ If the router has two nodes, the server runs on both. There is no setting for th
 ## Upgrades and removal
 
 - **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor.
-- **Coming from a package before 0.1.8:** Its settings have different names. Note them down, delete `dualguard` from all routers and commit before you install the new package. Then configure the router again. Keys, users and tokens stay on the router, and the profiles remain valid. Without `route`, all traffic used to go through the VPN. For this, you now need `additional-route 0.0.0.0/0`.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
 - **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers.
 
