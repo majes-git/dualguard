@@ -67,8 +67,8 @@ jobs:
   macos:
     strategy:
       fail-fast: false
-      # GitHub often has no macos-15 for hours, which would block a release.
-      matrix: { os: "${{ fromJSON(inputs.version && '[\"macos-26\"]' || '[\"macos-15\", \"macos-26\"]') }}" }
+      # GitHub can lack Macs with ARM for hours, which would block a release.
+      matrix: { os: "${{ fromJSON(inputs.version && '[\"macos-15-intel\"]' || '[\"macos-15\", \"macos-26\"]') }}" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -88,7 +88,7 @@ jobs:
           pgrep dualguard-ui
           screencapture -x dist/screenshot.png || true
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'macos-26'
+        if: matrix.os != 'macos-15'
         with:
           name: macos
           path: |
