@@ -108,8 +108,9 @@ uses "(TLS)" || fail "TLS is not in use after the restart"
 step "UDP works again"
 allow_udp
 # A new connection makes the client look for UDP. Otherwise it takes minutes.
+# Only a packet from the client breaks the old one.
 server iptables -I INPUT -p tcp --dport 443 -j REJECT --reject-with tcp-reset
-sleep 1
+client ping -c 5 -i 0.2 -W 1 192.168.51.1 >/dev/null || true
 server iptables -D INPUT -p tcp --dport 443 -j REJECT --reject-with tcp-reset
 wait_for 30 "no return to UDP" uses "203.0.113.1:51820"
 wait_for 10 "not reachable after the return" reach
