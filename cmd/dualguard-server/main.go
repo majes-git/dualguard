@@ -1,0 +1,446 @@
+// Command dualguard-server is the VPN server for Linux and its administration.
+package main
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/server"
+	"github.com/skip2/go-qrcode"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+const usage = `Usage: dualguard-server COMMAND
+
+  init --endpoint HOST [--address CIDR] [--routes LIST] [--dns LIST]
+                         create the configuration
+  run                    run the server
+  user add NAME [--address IP] [--out FILE]
+                         add a user, write the profile and show the QR code
+  user add NAME --wireguard [--address IP] [--out FILE]
+                         add a device with the common WireGuard app. It has no
+                         second factor and stays admitted until you remove it
+  user passkey NAME [--remove]
+                         show a link that adds a passkey, or delete all
+  user remove NAME       remove a user and end the session
+  user list              list the users
+  status                 show who is connected
+  kick NAME              end the session of a user
+  ui setup               set the password of the management UI and show the QR
+                         code for its second factor
+  ui totp                show this QR code again
+  ui remove              remove the access and all stored private keys
+  reload                 apply changed [User], [Token] and [Admin] sections
+  token add NAME [--sync]
+                         create a token for the REST API, to manage users or
+                         to copy this server
+  token remove NAME      remove a token
+  token list             list the tokens
+  sync                   copy users and configuration from the server in the
+                         [Sync] section of local.conf, for a standby server
+
+Environment: DUALGUARD_CONFIG  configuration file (/etc/dualguard/server.conf)
+             DUALGUARD_STATE   directory for passkeys and certificates
+             DUALGUARD_RUNTIME directory for the sessions, which survive a
+                               restart but not a reboot
+             DUALGUARD_SOCKET  administration socket (/run/dualguard-server.sock)
+`
+
+func env(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+var (
+	configPath = env("DUALGUARD_CONFIG", "/etc/dualguard/server.conf")
+	stateDir   = env("DUALGUARD_STATE", "/var/lib/dualguard-server")
+	runtimeDir = env("DUALGUARD_RUNTIME", "/run/dualguard-server")
+	socketPath = env("DUALGUARD_SOCKET", "/run/dualguard-server.sock")
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err := command(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "dualguard-server:", err)
+		os.Exit(1)
+	}
+}
+
+func command(name string, args []string) error {
+	switch name {
+	case "init":
+		return initialize(args)
+	case "run":
+		return serve()
+	case "user":
+		if len(args) == 1 && args[0] == "list" {
+			c, err := load()
+			if err != nil {
+				return err
+			}
+			for _, u := range c.Users {
+				kind := ""
+				if u.WireGuard {
+					kind = "\tWireGuard device"
+				}
+				fmt.Printf("%s\t%s%s\n", u.Name, u.Addresses[0].Addr(), kind)
+			}
+			return nil
+		}
+		if len(args) == 2 && args[0] == "remove" {
+			return removeUser(args[1])
+		}
+		if len(args) >= 2 && args[0] == "passkey" && (len(args) == 2 || len(args) == 3 && args[2] == "--remove") {
+			return passkeys(args[1], len(args) == 3)
+		}
+		if len(args) >= 2 && args[0] == "add" {
+			return addUser(args[1], args[2:])
+		}
+	case "token":
+		return tokens(args)
+	case "ui":
+		return manageUI(args)
+	case "sync":
+		return synchronize()
+	case "status":
+		return status()
+	case "reload":
+		_, err := admin(adminRequest{Command: "reload"})
+		return err
+	case "kick":
+		if len(args) == 1 {
+			_, err := admin(adminRequest{Command: "kick", Name: args[0]})
+			return err
+		}
+	}
+	fmt.Fprint(os.Stderr, usage)
+	return errors.New("unknown command")
+}
+
+func load() (*conf.Server, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	return parse(data)
+}
+
+// parse adds the settings of this computer to a configuration.
+func parse(data []byte) (*conf.Server, error) {
+	local, err := os.ReadFile(localPath())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	c, err := conf.ParseServerWithLocal(data, local)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", configPath, err)
+	}
+	return c, nil
+}
+
+func initialize(args []string) error {
+	flags := flag.NewFlagSet("init", flag.ExitOnError)
+	endpoint := flags.String("endpoint", "", "public host name or address of this server")
+	address := flags.String("address", "10.99.0.1/24", "address of the server in the VPN and its network")
+	routes := flags.String("routes", "0.0.0.0/0, ::/0", "networks that clients reach through the VPN")
+	dns := flags.String("dns", "", "DNS servers for the clients")
+	issuer := flags.String("issuer", "VPN", "name in the authenticator app")
+	flags.Parse(args)
+	if *endpoint == "" {
+		return errors.New("--endpoint is required")
+	}
+	if _, err := os.Stat(configPath); err == nil {
+		return fmt.Errorf("%s already exists", configPath)
+	}
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf(`# dualguard server. "dualguard-server user add NAME" adds users.
+[Server]
+PrivateKey = %s
+Endpoint = %s
+Issuer = %s
+# UDP ports for the VPN and for the login. Both must be reachable.
+Port = %d
+LoginPort = %d
+Address = %s
+Routes = %s
+%sMTU = %d
+# After this time users must enter a new code.
+SessionLifetime = 12h
+# Passkeys need a web server with a domain. The certificate comes from Let's
+# Encrypt if TCP port 443 of the domain leads here. See the README for others.
+#WebURL = https://%s
+# The VPN over TLS on TCP port 443, for clients in networks that block UDP.
+#Fallback = yes
+# REST API for the users and for a standby server. It needs a certificate.
+#APIListen = :8444
+#APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
+# Management UI for the browser, also with a certificate. The server then stores
+# the private keys of new users. "dualguard-server ui setup" sets the password.
+#UIListen = :8445
+#UITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
+# Shell commands, here for access to other networks through eth0. The first rule
+# is NAT. The others let the traffic pass where the firewall drops forwarded
+# packets, as Docker sets it up. %%i is the interface of the VPN.
+#PostUp = iptables -t nat -A POSTROUTING -s 10.99.0.0/24 -o eth0 -j MASQUERADE; iptables -I FORWARD -i %%i -o eth0 -j ACCEPT; iptables -I FORWARD -i eth0 -o %%i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+#PostDown = iptables -t nat -D POSTROUTING -s 10.99.0.0/24 -o eth0 -j MASQUERADE; iptables -D FORWARD -i %%i -o eth0 -j ACCEPT; iptables -D FORWARD -i eth0 -o %%i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+`, key, *endpoint, *issuer, conf.DefaultPort, conf.DefaultLoginPort, *address, *routes, dnsLine(*dns), conf.DefaultMTU, *endpoint)
+	if _, err := conf.ParseServer([]byte(text)); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		return err
+	}
+	if err := conf.WriteFile(configPath, []byte(text)); err != nil {
+		return err
+	}
+	fmt.Printf("Created %s.\n", configPath)
+	return nil
+}
+
+func dnsLine(dns string) string {
+	if dns == "" {
+		return "#DNS = 10.99.0.1\n"
+	}
+	return "DNS = " + dns + "\n"
+}
+
+func addUser(name string, args []string) error {
+	flags := flag.NewFlagSet("user add", flag.ExitOnError)
+	address := flags.String("address", "", "addresses in the VPN, by default the next free one")
+	out := flags.String("out", "", "file for the profile, by default named after the user")
+	device := flags.Bool("wireguard", false, "for the common WireGuard app, without a second factor")
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if *out == "" {
+		*out = profileFile(name, *device)
+	}
+	second := withTOTP
+	if *device {
+		second = withNone
+	}
+
+	var addresses []string
+	if *address != "" {
+		addresses = strings.Split(*address, ",")
+	}
+	if _, err := os.Stat(*out); err == nil {
+		return fmt.Errorf("%s already exists", *out)
+	}
+	u, err := createUser(name, addresses, second, false)
+	if err != nil {
+		return err
+	}
+	if err := conf.WriteFile(*out, u.profile); err != nil {
+		return errors.Join(err, deleteUser(name))
+	}
+	if *device {
+		qr, err := qrcode.New(string(u.profile), qrcode.Low)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Added the WireGuard device %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+		fmt.Printf("Scan this with the WireGuard app, or import %s there.\n\n%s\n", *out, qr.ToSmallString(false))
+		fmt.Printf("There is no second factor: whoever has this code or the file gets into the VPN,\nuntil \"dualguard-server user remove %s\".\n", name)
+		return reloadIfRunning()
+	}
+	qr, err := qrcode.New(u.totpURL, qrcode.Medium)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+	fmt.Printf("1. Send the profile %s to the user over a secure channel.\n", *out)
+	fmt.Printf("2. Scan this with the authenticator app. Do not send it together with the profile.\n\n%s\n%s\n\n", qr.ToSmallString(false), u.totpURL)
+	return reloadIfRunning()
+}
+
+// profileFile returns the usual name of the file with a profile.
+func profileFile(name string, device bool) string {
+	if device {
+		return conf.DeviceFile(name)
+	}
+	return name + ".dualguard"
+}
+
+func passkeys(name string, remove bool) error {
+	command := "passkey"
+	if remove {
+		command = "passkey-remove"
+	}
+	resp, err := admin(adminRequest{Command: command, Name: name})
+	if err != nil {
+		return err
+	}
+	if remove {
+		fmt.Printf("Removed the passkeys of %s.\n", name)
+		return nil
+	}
+	fmt.Printf("%s can add one passkey on this page:\n\n  %s\n\n", name, resp.URL)
+	fmt.Println("The link works once, for 24 hours or until the server restarts. Send it over a\nsecure channel, and not together with the profile.")
+	return nil
+}
+
+func removeUser(name string) error {
+	if err := deleteUser(name); err != nil {
+		return err
+	}
+	fmt.Printf("Removed %s.\n", name)
+	return reloadIfRunning()
+}
+
+func tokens(args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		c, err := load()
+		if err != nil {
+			return err
+		}
+		for _, t := range c.Tokens {
+			fmt.Printf("%s\t%s\n", t.Name, t.Role)
+		}
+		return nil
+	case len(args) == 2 && args[0] == "remove":
+		if err := changeConfig(func(data []byte) ([]byte, error) { return conf.RemoveToken(data, args[1]) }); err != nil {
+			return err
+		}
+		return reloadIfRunning()
+	case len(args) == 2 && args[0] == "add", len(args) == 3 && args[0] == "add" && args[2] == "--sync":
+		role := conf.RoleUsers
+		if len(args) == 3 {
+			role = conf.RoleSync
+		}
+		token := rand.Text() + rand.Text()
+		if err := changeConfig(func(data []byte) ([]byte, error) {
+			return append(data, conf.FormatToken(args[1], token, role)...), nil
+		}); err != nil {
+			return err
+		}
+		fmt.Println(token)
+		fmt.Fprintln(os.Stderr, "This is the only time that the token is shown.")
+		return reloadIfRunning()
+	}
+	return errors.New("usage: dualguard-server token add NAME [--sync] | remove NAME | list")
+}
+
+func reloadIfRunning() error {
+	_, err := admin(adminRequest{Command: "reload"})
+	if errors.Is(err, errNotRunning) {
+		fmt.Fprintln(os.Stderr, "The server is not running. The change applies when it starts.")
+		return nil
+	}
+	return err
+}
+
+func status() error {
+	resp, err := admin(adminRequest{Command: "status"})
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "USER\tADDRESS\tENDPOINT\tHANDSHAKE\tRECEIVED\tSENT\tSESSION ENDS")
+	for _, u := range resp.Users {
+		ends := u.Expires.Local().Format(time.DateTime)
+		if u.WireGuard {
+			ends = "never (WireGuard device)"
+			if u.Endpoint == "" {
+				u.Endpoint = "-"
+			}
+		} else if !u.Connected {
+			fmt.Fprintf(w, "%s\t%s\t-\t-\t-\t-\t-\n", u.Name, u.Address)
+			continue
+		}
+		handshake := "never"
+		if !u.LastHandshake.IsZero() {
+			handshake = time.Since(u.LastHandshake).Round(time.Second).String() + " ago"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n", u.Name, u.Address, u.Endpoint, handshake, u.Rx, u.Tx, ends)
+	}
+	return w.Flush()
+}
+
+// The administration socket carries one JSON request and response per
+// connection. Only root can open it.
+
+type adminRequest struct{ Command, Name string }
+
+type adminResponse struct {
+	Error string
+	URL   string
+	Users []server.UserStatus
+}
+
+var errNotRunning = errors.New("the server is not running")
+
+func admin(req adminRequest) (*adminResponse, error) {
+	c, err := net.Dial("unix", socketPath)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return nil, err
+		}
+		return nil, errNotRunning
+	}
+	defer c.Close()
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		return nil, err
+	}
+	var resp adminResponse
+	if err := json.NewDecoder(c).Decode(&resp); err != nil {
+		return nil, err
+	}
+	if resp.Error != "" {
+		return nil, errors.New(resp.Error)
+	}
+	return &resp, nil
+}
+
+func serveAdmin(l net.Listener, d *daemon) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		var req adminRequest
+		var resp adminResponse
+		if json.NewDecoder(bufio.NewReader(c)).Decode(&req) == nil {
+			var err error
+			switch req.Command {
+			case "status":
+				resp.Users, err = d.server.Status()
+			case "kick":
+				err = d.server.Kick(req.Name)
+			case "passkey", "passkey-remove":
+				resp.URL, err = d.server.Passkey(req.Name, req.Command == "passkey-remove")
+			case "reload":
+				err = d.reload()
+			default:
+				err = errors.New("unknown command")
+			}
+			if err != nil {
+				resp.Error = err.Error()
+			}
+			json.NewEncoder(c).Encode(resp)
+		}
+		c.Close()
+	}
+}

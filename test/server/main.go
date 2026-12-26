@@ -1,0 +1,122 @@
+// Command server is a VPN server for tests on one computer. It needs no
+// privileges, because its side of the tunnel is a network stack in this
+// process with a web server on 10.99.0.1. With -code it prints the current
+// code for a configuration instead. With WebURL in the configuration it serves
+// passkeys without TLS and prints a link that adds one for the first user. With
+// Fallback it offers the VPN over TLS instead. With
+// -wireguard it is a common WireGuard server on 10.98.0.1 without a login, and
+// writes a configuration for its client to that file.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/passkey"
+	"github.com/majes-git/dualguard/internal/proto"
+	"github.com/majes-git/dualguard/internal/relay"
+	"github.com/majes-git/dualguard/internal/server"
+	"github.com/majes-git/dualguard/internal/totp"
+	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+func main() {
+	config := flag.String("config", "", "server configuration")
+	code := flag.Bool("code", false, "print the code of the first user")
+	wireGuard := flag.String("wireguard", "", "file for the configuration of a WireGuard client")
+	endpoint := flag.String("endpoint", "127.0.0.1", "address of this computer for -wireguard")
+	flag.Parse()
+	if *wireGuard != "" {
+		serveWireGuard(*wireGuard, *endpoint)
+		return
+	}
+	data, err := os.ReadFile(*config)
+	check(err)
+	c, err := conf.ParseServer(data)
+	check(err)
+	if *code {
+		fmt.Println(totp.Code(c.Users[0].TOTP, time.Now()))
+		return
+	}
+	n, err := wg.NewNetstack(c.Addresses[0].Addr(), c.MTU, c.PrivateKey, 0)
+	check(err)
+	if c.Fallback {
+		l, err := net.Listen("tcp", c.WebListen)
+		check(err)
+		web := httptest.NewUnstartedServer(relay.NewServer(c.PrivateKey.PublicKey(), c.LoginPort, c.Port, false).Handler(http.NotFoundHandler()))
+		web.Listener.Close()
+		web.Listener = l
+		web.StartTLS()
+	}
+	var passkeys *passkey.Service
+	if c.WebURL != "" && !c.Fallback {
+		passkeys, err = passkey.New(c.WebURL, c.Issuer, *config+".passkeys")
+		check(err)
+		go func() { log.Fatal(http.ListenAndServe(c.WebListen, passkeys.Handler())) }()
+	}
+	s, err := server.New(c, n.Device(), passkeys, "")
+	check(err)
+	if passkeys != nil {
+		link, err := s.Passkey(c.Users[0].Name, false)
+		check(err)
+		fmt.Println(link)
+	}
+	service, err := n.Listen(proto.Port)
+	check(err)
+	go s.ServeTunnel(service)
+	serveWeb(n)
+}
+
+func serveWireGuard(file, endpoint string) {
+	const port = 51840
+	server, err := wgtypes.GeneratePrivateKey()
+	check(err)
+	client, err := wgtypes.GeneratePrivateKey()
+	check(err)
+	psk, err := wgtypes.GenerateKey()
+	check(err)
+	n, err := wg.NewNetstack(netip.MustParseAddr("10.98.0.1"), conf.DefaultMTU, server, port)
+	check(err)
+	check(n.SetPeer(&wg.Peer{
+		PublicKey: client.PublicKey(), PresharedKey: psk,
+		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.98.0.2/32")},
+	}))
+	check(os.WriteFile(file, fmt.Appendf(nil, `[Interface]
+PrivateKey = %s
+Address = 10.98.0.2/24
+DNS = 10.98.0.1, example.com
+PostUp = exit 1
+
+[Peer]
+PublicKey = %s
+PresharedKey = %s
+Endpoint = %s:%d
+AllowedIPs = 0.0.0.0/0
+`, client, server.PublicKey(), psk, endpoint, port), 0o600))
+	serveWeb(n)
+}
+
+func serveWeb(n *wg.Netstack) {
+	web, err := n.Listen(80)
+	check(err)
+	log.Print("ready")
+	log.Fatal(http.Serve(web, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "hello "+r.RemoteAddr+"\n")
+	})))
+}
+
+func check(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}

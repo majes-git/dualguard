@@ -1,0 +1,377 @@
+package server_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/client"
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/proto"
+	"github.com/majes-git/dualguard/internal/relay"
+	"github.com/majes-git/dualguard/internal/server"
+	"github.com/majes-git/dualguard/internal/totp"
+	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+var secret = []byte("12345678901234567890")
+
+type env struct {
+	*testing.T
+	server  *server.Server
+	conf    *conf.Server
+	profile conf.Profile
+	data    *wg.Netstack
+}
+
+func key(t *testing.T) wgtypes.Key {
+	k, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func start(t *testing.T, port uint16) *env {
+	serverKey, userKey, psk := key(t), key(t), key(t)
+	addr := netip.MustParsePrefix("10.99.0.1/24")
+	e := &env{T: t, conf: &conf.Server{
+		PrivateKey: serverKey, Port: port, LoginPort: port + 1, MTU: 1420,
+		Lifetime: time.Hour, KeyRenewal: time.Hour,
+		Addresses: []netip.Prefix{addr}, Routes: []netip.Prefix{addr.Masked()},
+		Users: []*conf.User{{
+			Name: "alice", PublicKey: userKey.PublicKey(), PresharedKey: psk, TOTP: secret,
+			Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")},
+		}},
+	}}
+	e.profile = conf.Profile{
+		Name: "alice", PrivateKey: userKey, PresharedKey: psk, ServerKey: serverKey.PublicKey(),
+		Endpoint: fmt.Sprintf("127.0.0.1:%d", port+1),
+	}
+	var err error
+	if e.data, err = wg.NewNetstack(addr.Addr(), 1420, key(t), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.data.Close() })
+	if e.server, err = server.New(e.conf, e.data.Device(), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.server.Close() })
+	l, err := e.data.Listen(proto.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go e.server.ServeTunnel(l)
+	return e
+}
+
+func (e *env) login() *client.Session {
+	e.Helper()
+	s, err := client.Login(context.Background(), &e.profile, client.Credential{Code: totp.Code(secret, time.Now())})
+	if err != nil {
+		e.Fatal(err)
+	}
+	return s
+}
+
+// tunnel brings up the data tunnel of a session with the given key.
+func (e *env) tunnel(s *client.Session, psk wgtypes.Key) *wg.Netstack {
+	e.Helper()
+	n, err := wg.NewNetstack(s.Addresses[0].Addr(), s.MTU, s.PrivateKey, 0)
+	if err != nil {
+		e.Fatal(err)
+	}
+	e.Cleanup(n.Close)
+	if err := n.SetPeer(&wg.Peer{PublicKey: s.ServerKey, PresharedKey: psk, Endpoint: s.Endpoint(), AllowedIPs: s.AllowedIPs()}); err != nil {
+		e.Fatal(err)
+	}
+	return n
+}
+
+func request(n *wg.Netstack, addr netip.Addr, req *proto.Request) (string, error) {
+	// WireGuard ignores a handshake right after another one of the same peer.
+	// The next attempt comes after five seconds.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	c, err := n.Dial(ctx, netip.AddrPortFrom(addr, proto.Port))
+	if err != nil {
+		return "", err
+	}
+	resp, err := proto.Do(c, req)
+	if err != nil {
+		return "", err
+	}
+	return resp.Error, nil
+}
+
+func TestDataTunnelNeedsDerivedKey(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42000)
+	s := e.login()
+	if _, err := request(e.tunnel(s, wgtypes.Key{}), s.Service, &proto.Request{Type: proto.TypeRenew}); err == nil {
+		t.Error("the tunnel works without the key from ML-KEM")
+	}
+	n := e.tunnel(s, s.PresharedKey)
+	if got, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew, Token: make([]byte, 32)}); err != nil || got != proto.ErrNoSession {
+		t.Errorf("renewal with a wrong token: %q, %v", got, err)
+	}
+	if got, err := request(n, s.Service, &proto.Request{Type: proto.TypeLogin, Code: "123456"}); err != nil || got != proto.ErrBadRequest {
+		t.Errorf("login through the data tunnel: %q, %v", got, err)
+	}
+	if got, err := request(n, s.Service, &proto.Request{Type: proto.TypeRegister, Token: make([]byte, 32)}); err != nil || got != proto.ErrNoSession {
+		t.Errorf("new passkey with a wrong token: %q, %v", got, err)
+	}
+}
+
+func TestLoginTunnelIsOnlyForLogin(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42010)
+	s := e.login()
+	n, err := wg.NewNetstack(proto.LoginAddr(e.profile.PrivateKey.PublicKey()), proto.LoginMTU, e.profile.PrivateKey, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	endpoint := netip.MustParseAddrPort(e.profile.Endpoint)
+	if err := n.SetPeer(&wg.Peer{
+		PublicKey: e.profile.ServerKey, PresharedKey: e.profile.PresharedKey, Endpoint: endpoint,
+		AllowedIPs: []netip.Prefix{netip.MustParsePrefix("::/0"), netip.MustParsePrefix("0.0.0.0/0")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := request(n, proto.LoginServerAddr, &proto.Request{Type: proto.TypeRenew, Token: s.Token}); err != nil || got != proto.ErrBadRequest {
+		t.Errorf("renewal through the login tunnel: %q, %v", got, err)
+	}
+	if got, err := request(n, proto.LoginServerAddr, &proto.Request{Type: proto.TypeRegister, Token: s.Token}); err != nil || got != proto.ErrBadRequest {
+		t.Errorf("new passkey through the login tunnel: %q, %v", got, err)
+	}
+	if _, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew}); err == nil {
+		t.Error("the login tunnel reaches the data network")
+	}
+}
+
+func TestLoginNeedsProfile(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42020)
+	code := totp.Code(secret, time.Now())
+	for name, change := range map[string]func(*conf.Profile){
+		"private key":    func(p *conf.Profile) { p.PrivateKey = key(t) },
+		"pre-shared key": func(p *conf.Profile) { p.PresharedKey = key(t) },
+	} {
+		p := e.profile
+		change(&p)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if _, err := client.Login(ctx, &p, client.Credential{Code: code}); !errors.Is(err, client.ErrUnreachable) {
+			t.Errorf("wrong %s: %v", name, err)
+		}
+		cancel()
+	}
+	e.login() // and the code is still unused
+}
+
+func TestSessionEnds(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42030)
+	connected := func() bool {
+		users, err := e.server.Status()
+		if err != nil || len(users) != 1 {
+			t.Fatalf("status: %v, %v", users, err)
+		}
+		return users[0].Connected
+	}
+	e.login()
+	e.server.Expire(time.Now().Add(59 * time.Minute))
+	if !connected() {
+		t.Error("session ended too early")
+	}
+	e.server.Expire(time.Now().Add(61 * time.Minute))
+	if connected() {
+		t.Error("session did not expire")
+	}
+	var refused *client.ServerError
+	if _, err := client.Login(context.Background(), &e.profile, client.Credential{Code: totp.Code(secret, time.Now().Add(-30*time.Second))}); !errors.As(err, &refused) {
+		t.Errorf("used or older code: %v", err)
+	}
+}
+
+func TestSessionsSurviveRestart(t *testing.T) {
+	t.Parallel()
+	const port = 42040
+	e := start(t, port)
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	startAgain := func(c conf.Server) (connected bool) {
+		t.Helper()
+		e.data.Close()
+		var err error
+		if e.data, err = wg.NewNetstack(c.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
+			t.Fatal(err)
+		}
+		if e.server, err = server.New(&c, e.data.Device(), nil, file); err != nil {
+			t.Fatal(err)
+		}
+		users, err := e.server.Status()
+		if err != nil || len(users) != 1 {
+			t.Fatalf("status: %v, %v", users, err)
+		}
+		return users[0].Connected
+	}
+	restart := func() bool {
+		t.Helper()
+		e.server.Close()
+		return startAgain(*e.conf)
+	}
+	restart() // now with a file
+	e.login()
+	if !restart() || !restart() {
+		t.Error("the session is lost")
+	}
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	otherPort, shorter, otherUser := *e.conf, *e.conf, *e.conf
+	otherPort.Port = port + 2
+	shorter.Lifetime = time.Nanosecond
+	changed := *e.conf.Users[0]
+	changed.TOTP = []byte("another secret of alice")
+	otherUser.Users = []*conf.User{&changed}
+	for name, c := range map[string]conf.Server{"port": otherPort, "lifetime": shorter, "user": otherUser} {
+		e.server.Close()
+		if err := os.WriteFile(file, saved, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if startAgain(c) {
+			t.Errorf("the session continues with another %s", name)
+		}
+	}
+}
+
+func TestLoginOverTLS(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42050)
+	r := relay.NewServer(e.profile.ServerKey, e.conf.LoginPort, e.conf.Port, false)
+	defer r.Close()
+	web := httptest.NewTLSServer(r.Handler(http.NotFoundHandler()))
+	defer web.Close()
+	e.profile.Endpoint = "127.0.0.1:9" // nobody answers there
+	e.profile.Fallback = web.URL
+	var refused *client.ServerError
+	if _, err := client.Login(context.Background(), &e.profile, client.Credential{Code: "000000"}); !errors.As(err, &refused) || refused.Code != proto.ErrWrongCode {
+		t.Errorf("wrong code: %v", err)
+	}
+	if s := e.login(); !s.Path.TLS {
+		t.Error("the session does not start with TLS")
+	}
+}
+
+func TestWireGuardDevice(t *testing.T) {
+	t.Parallel()
+	const port = 42060
+	e := start(t, port)
+	e.server.Close()
+	e.data.Close()
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	var err error
+	if e.data, err = wg.NewNetstack(netip.MustParseAddr("10.99.0.1"), 1420, key(t), 0); err != nil {
+		t.Fatal(err)
+	}
+	if e.server, err = server.New(e.conf, e.data.Device(), nil, file); err != nil {
+		t.Fatal(err)
+	}
+	l, err := e.data.Listen(proto.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go e.server.ServeTunnel(l)
+	private, psk := key(t), key(t)
+	device := &conf.User{
+		Name: "phone", PublicKey: private.PublicKey(), PresharedKey: psk, WireGuard: true,
+		Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.3/32")},
+	}
+	s := e.login()
+	next := *e.conf
+	next.Users = append(next.Users, device)
+	next.TunnelKey = server.SavedKey(file)
+	if err := e.server.Reload(&next); err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]server.UserStatus{}
+	status := func() map[string]server.UserStatus {
+		users, err := e.server.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range users {
+			statuses[u.Name] = u
+		}
+		return statuses
+	}
+	if st := status(); !st["alice"].Connected || st["phone"].Connected {
+		t.Errorf("after adding the device: %+v", st)
+	}
+	e.server.Expire(time.Now().Add(1000 * time.Hour)) // ends only sessions
+	if status()["alice"].Connected {
+		t.Error("the session of the user continues")
+	}
+
+	tunnel := func(address string) *wg.Netstack {
+		n, err := wg.NewNetstack(netip.MustParseAddr(address), 1420, private, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(n.Close)
+		if err := n.SetPeer(&wg.Peer{
+			PublicKey: s.ServerKey, PresharedKey: psk, Endpoint: s.Endpoint(),
+			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("10.99.0.0/24")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// The connection arrives, but the server has no answer for a device.
+	n := tunnel("10.99.0.3")
+	if got, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew}); err == nil {
+		t.Errorf("the device got an answer: %q", got)
+	}
+	if !status()["phone"].Connected {
+		t.Error("the device is not connected")
+	}
+
+	// The profile of a device is of no use for a login.
+	p := e.profile
+	p.PrivateKey, p.PresharedKey = private, psk
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := client.Login(ctx, &p, client.Credential{Code: totp.Code(secret, time.Now())}); !errors.Is(err, client.ErrUnreachable) {
+		t.Errorf("login of a device: %v", err)
+	}
+	if err := e.server.Kick("phone"); !errors.Is(err, server.ErrDevice) {
+		t.Errorf("Kick = %v", err)
+	}
+
+	// A user who becomes a device cannot log in anymore, and the reverse.
+	alice, phone := *e.conf.Users[0], *device
+	alice.WireGuard, alice.TOTP = true, nil
+	phone.WireGuard = false
+	next.Users = []*conf.User{&alice, &phone}
+	if err := e.server.Reload(&next); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Code: "123456"}); !errors.Is(err, client.ErrUnreachable) {
+		t.Errorf("login of a user who is a device now: %v", err)
+	}
+	if status()["phone"].Connected {
+		t.Error("the former device is still admitted")
+	}
+}

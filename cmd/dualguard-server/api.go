@@ -1,0 +1,312 @@
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/passkey"
+	"github.com/majes-git/dualguard/internal/server"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// vpn is what the API needs from server.Server.
+type vpn interface {
+	Reload(*conf.Server) error
+	Status() ([]server.UserStatus, error)
+	Kick(name string) error
+	Passkey(name string, remove bool) (string, error)
+}
+
+type daemon struct {
+	server    vpn
+	tokens    atomic.Pointer[[]*conf.Token]
+	admin     atomic.Pointer[conf.Admin] // of the management UI, may be nil
+	reloading sync.Mutex
+}
+
+func newDaemon(s vpn, c *conf.Server) *daemon {
+	d := &daemon{server: s}
+	d.tokens.Store(&c.Tokens)
+	d.admin.Store(c.Admin)
+	return d
+}
+
+// reload applies changed users, tokens and the access to the management UI.
+func (d *daemon) reload() error {
+	d.reloading.Lock() // so that an older file never replaces a newer one
+	defer d.reloading.Unlock()
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	d.tokens.Store(&c.Tokens)
+	d.admin.Store(c.Admin)
+	return d.server.Reload(c)
+}
+
+// apiUser is a user in the API.
+type apiUser struct {
+	Name          string     `json:"name"`
+	Addresses     []string   `json:"addresses"`
+	WireGuard     bool       `json:"wireguard"` // a device without a second factor
+	TOTP          bool       `json:"totp"`
+	Passkeys      int        `json:"passkeys"`
+	ProfileStored bool       `json:"profile_stored"` // for the management UI
+	Connected     bool       `json:"connected"`
+	SessionEnds   *time.Time `json:"session_ends,omitempty"`
+	Endpoint      string     `json:"endpoint,omitempty"`
+	LastHandshake *time.Time `json:"last_handshake,omitempty"`
+	BytesReceived uint64     `json:"bytes_received"`
+	BytesSent     uint64     `json:"bytes_sent"`
+}
+
+// syncState is everything a standby server needs.
+type syncState struct {
+	Config   string          `json:"config"`
+	Passkeys json.RawMessage `json:"passkeys,omitempty"`
+}
+
+// endpoint answers a request with JSON.
+type endpoint func(r *http.Request) (status int, answer any, err error)
+
+func (d *daemon) api() http.Handler {
+	mux := http.NewServeMux()
+	handle := func(pattern, role string, f endpoint) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			token := d.authenticate(r)
+			if token == nil {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				writeJSON(w, http.StatusUnauthorized, apiError("invalid token"))
+				return
+			}
+			if token.Role != role {
+				writeJSON(w, http.StatusForbidden, apiError("the token has the wrong role"))
+				return
+			}
+			f.serve(w, r, "API: "+token.Name)
+		})
+	}
+
+	d.handleUsers(func(pattern string, f endpoint) { handle(pattern, conf.RoleUsers, f) })
+	handle("GET /v1/sync", conf.RoleSync, func(*http.Request) (int, any, error) {
+		config, err := os.ReadFile(configPath)
+		if err != nil {
+			return 0, nil, err
+		}
+		passkeys, err := os.ReadFile(passkeysPath())
+		if errors.Is(err, os.ErrNotExist) {
+			passkeys, err = nil, nil
+		}
+		return http.StatusOK, syncState{Config: string(config), Passkeys: passkeys}, err
+	})
+	return mux
+}
+
+// serve runs the endpoint and logs changes and errors.
+func (f endpoint) serve(w http.ResponseWriter, r *http.Request, who string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	status, answer, err := f(r)
+	if err != nil {
+		status, answer = errorStatus(err), apiError(err.Error())
+	}
+	if r.Method != http.MethodGet || err != nil {
+		log.Printf("%s: %s %s: %d", who, r.Method, r.URL.EscapedPath(), status)
+	}
+	writeJSON(w, status, answer)
+}
+
+// handleUsers adds what the REST API and the management UI have in common.
+func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
+	handle("GET /v1/users", func(*http.Request) (int, any, error) {
+		users, err := d.users()
+		return http.StatusOK, map[string]any{"users": users}, err
+	})
+	handle("GET /v1/users/{name}", func(r *http.Request) (int, any, error) {
+		u, err := d.user(r.PathValue("name"))
+		return http.StatusOK, u, err
+	})
+	handle("POST /v1/users", func(r *http.Request) (int, any, error) {
+		req := struct {
+			Name      string   `json:"name"`
+			Addresses []string `json:"addresses"`
+			TOTP      *bool    `json:"totp"` // true by default
+			WireGuard bool     `json:"wireguard"`
+			Language  string   `json:"language"` // of the comments in the profile
+		}{}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return 0, nil, inputError{err}
+		}
+		german, err := isGerman(req.Language)
+		if err != nil {
+			return 0, nil, err
+		}
+		second := withTOTP
+		switch {
+		case req.WireGuard && req.TOTP != nil && *req.TOTP:
+			return 0, nil, inputError{errors.New("a WireGuard device cannot have TOTP")}
+		case req.WireGuard:
+			second = withNone
+		case req.TOTP != nil && !*req.TOTP:
+			second = withPasskey
+		}
+		created, err := createUser(req.Name, req.Addresses, second, german)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := d.reload(); err != nil {
+			return 0, nil, err
+		}
+		u, err := d.user(req.Name)
+		return http.StatusCreated, struct {
+			*apiUser
+			Profile string `json:"profile"`
+			TOTPURL string `json:"totp_url,omitempty"`
+		}{u, string(created.profile), created.totpURL}, err
+	})
+	handle("DELETE /v1/users/{name}", func(r *http.Request) (int, any, error) {
+		if err := deleteUser(r.PathValue("name")); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, d.reload()
+	})
+	handle("POST /v1/users/{name}/totp", func(r *http.Request) (int, any, error) {
+		url, err := resetTOTP(r.PathValue("name"))
+		if err == nil {
+			err = d.reload()
+		}
+		return http.StatusOK, map[string]string{"totp_url": url}, err
+	})
+	handle("POST /v1/users/{name}/passkey-link", func(r *http.Request) (int, any, error) {
+		url, err := d.server.Passkey(r.PathValue("name"), false)
+		return http.StatusOK, map[string]string{"url": url}, err
+	})
+	handle("DELETE /v1/users/{name}/passkeys", func(r *http.Request) (int, any, error) {
+		_, err := d.server.Passkey(r.PathValue("name"), true)
+		if errors.Is(err, passkey.ErrNone) {
+			err = nil
+		}
+		return http.StatusNoContent, nil, err
+	})
+	handle("DELETE /v1/users/{name}/session", func(r *http.Request) (int, any, error) {
+		err := d.server.Kick(r.PathValue("name"))
+		if errors.Is(err, server.ErrNotConnected) {
+			err = nil
+		}
+		return http.StatusNoContent, nil, err
+	})
+}
+
+func (d *daemon) authenticate(r *http.Request) *conf.Token {
+	scheme, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return nil
+	}
+	hash := sha256.Sum256([]byte(strings.TrimSpace(secret)))
+	for _, t := range *d.tokens.Load() {
+		if subtle.ConstantTimeCompare(t.Hash[:], hash[:]) == 1 {
+			return t
+		}
+	}
+	return nil
+}
+
+func (d *daemon) users() ([]*apiUser, error) {
+	c, err := load()
+	if err != nil {
+		return nil, err
+	}
+	states, err := d.server.Status()
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]*server.UserStatus{}
+	for i := range states {
+		byName[states[i].Name] = &states[i]
+	}
+	users := []*apiUser{}
+	for _, cu := range c.Users {
+		u := &apiUser{Name: cu.Name, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
+		for _, a := range cu.Addresses {
+			u.Addresses = append(u.Addresses, a.Addr().String())
+		}
+		if st := byName[cu.Name]; st != nil {
+			u.Passkeys, u.Connected, u.Endpoint = st.Passkeys, st.Connected, st.Endpoint
+			u.SessionEnds, u.LastHandshake = optional(st.Expires), optional(st.LastHandshake)
+			u.BytesReceived, u.BytesSent = st.Rx, st.Tx
+		}
+		users = append(users, u)
+	}
+	return users, nil
+}
+
+func (d *daemon) user(name string) (*apiUser, error) {
+	users, err := d.users()
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		if u.Name == name {
+			return u, nil
+		}
+	}
+	return nil, conf.ErrNotFound
+}
+
+func optional(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC().Truncate(time.Second)
+	return &t
+}
+
+func isGerman(language string) (bool, error) {
+	switch language {
+	case "", "en":
+		return false, nil
+	case "de":
+		return true, nil
+	}
+	return false, inputError{errors.New("the language must be en or de")}
+}
+
+func apiError(message string) map[string]string { return map[string]string{"error": message} }
+
+func errorStatus(err error) int {
+	var input inputError
+	switch {
+	case errors.As(err, &input):
+		return http.StatusBadRequest
+	case errors.Is(err, conf.ErrNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice):
+		return http.StatusConflict
+	}
+	return http.StatusInternalServerError
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	if v == nil {
+		w.WriteHeader(status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		log.Printf("API: %v", err)
+	}
+}

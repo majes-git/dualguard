@@ -1,0 +1,135 @@
+package lang
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// messages holds the errors of the client service and of its profiles. Each *
+// stands for a part that varies. It may be an error itself and gets translated,
+// too. In German $1 is the first such part. The first match counts.
+var messages = []struct{ english, german string }{
+	// login
+	{"the code is wrong", "der Code ist falsch"},
+	{"the server refused the code, and its clock differs from the one of this computer: check the time on the server",
+		"der Server hat den Code abgelehnt, und seine Uhr weicht von der dieses Computers ab: Prüfe die Uhrzeit des Servers"},
+	{"the code was already used, wait for the next one", "der Code wurde schon benutzt, warte auf den nächsten"},
+	{"too many wrong codes, try again in *", "zu viele falsche Codes, neuer Versuch in $1 möglich"},
+	{"the server has no passkey for this profile, or does not support them",
+		"der Server hat keinen Passkey für dieses Profil oder unterstützt keine Passkeys"},
+	{"this profile needs a passkey instead of a code", "dieses Profil braucht einen Passkey statt eines Codes"},
+	{"the session has ended", "die Sitzung ist beendet"},
+	{"client and server versions do not match", "die Versionen von Client und Server passen nicht zusammen"},
+	{"the server refused the request (*)", "der Server hat die Anfrage abgelehnt ($1)"},
+	{"the server does not respond", "der Server antwortet nicht"},
+	{"the server does not respond: *", "der Server antwortet nicht: $1"},
+	{"the server does not respond over TLS: *", "der Server antwortet nicht über TLS: $1"},
+	{"no handshake with *", "kein Handshake mit $1"},
+	{"invalid response from the server", "ungültige Antwort vom Server"},
+	{"invalid page from the server", "ungültige Seite vom Server"},
+	{"the server does not let this profile add a passkey, ask your administrator for a link",
+		"der Server lässt dieses Profil keinen Passkey einrichten, bitte den Administrator um einen Link"},
+	{"the login in the browser took too long", "die Anmeldung im Browser hat zu lange gedauert"},
+	{"connect with a code first", "verbinde dich zuerst mit einem Code"},
+	{"a WireGuard server knows no passkeys, connect without one", "ein WireGuard-Server kennt keine Passkeys, verbinde dich ohne"},
+	{"a WireGuard server knows no passkeys", "ein WireGuard-Server kennt keine Passkeys"},
+
+	// tunnel
+	{"the session has expired", "die Sitzung ist abgelaufen"},
+	{"the connection is interrupted", "die Verbindung ist unterbrochen"},
+	{"another operation is in progress", "ein anderer Vorgang läuft noch"},
+	{"setting up the tunnel: *", "der Tunnel lässt sich nicht einrichten: $1"},
+	{"the tunnel service stopped with error *, see log.bin", "der Tunneldienst wurde mit Fehler $1 beendet, siehe log.bin"},
+	{"the tunnel service did not start in time", "der Tunneldienst ist nicht rechtzeitig gestartet"},
+	{"the old tunnel service does not stop", "der alte Tunneldienst lässt sich nicht beenden"},
+	{"the tunnel is gone: *", "der Tunnel ist verschwunden: $1"},
+	{"the tunnel has lost its peer", "der Tunnel hat seine Gegenstelle verloren"},
+	{"neither systemd-resolved nor resolvconf is available", "weder systemd-resolved noch resolvconf ist verfügbar"},
+	{"reading the routes: *", "die Routen lassen sich nicht lesen: $1"},
+	{"route to the server: *", "Route zum Server: $1"},
+	{"no route to the server", "keine Route zum Server"},
+	{"the socket cannot be bound to an interface", "der Socket lässt sich nicht an eine Schnittstelle binden"},
+	{"changing the endpoint: *", "die Gegenstelle lässt sich nicht ändern: $1"},
+	{"* does not offer the VPN over TLS (*)", "$1 bietet das VPN nicht über TLS an ($2)"},
+	{"unknown command", "unbekannter Befehl"},
+
+	// profiles
+	{"a profile named * already exists", "ein Profil namens $1 gibt es schon"},
+	{"there is no profile *", "es gibt kein Profil $1"},
+	{"invalid name *: use up to 48 letters, digits and _.@-", "ungültiger Name $1: Erlaubt sind bis zu 48 Buchstaben (ohne Umlaute), Ziffern und _.@-"},
+	{"neither a DualGuard profile nor a WireGuard configuration", "weder ein DualGuard-Profil noch eine WireGuard-Konfiguration"},
+	{"Name is missing", "Name fehlt"},
+	{"line *: * is set twice", "Zeile $1: $2 ist doppelt gesetzt"},
+	{"line *: expected a [Section] or Key = Value", "Zeile $1: erwartet wird [Abschnitt] oder Schlüssel = Wert"},
+	{"line *: unknown section *", "Zeile $1: unbekannter Abschnitt $2"},
+	{"[*] line *: unknown key *", "Abschnitt [$1] ab Zeile $2: unbekannter Schlüssel $3"},
+	{"[*] line *: * is missing", "Abschnitt [$1] ab Zeile $2: $3 fehlt"},
+	{"[*] line *: enter the PresharedKey for the new PublicKey", "Abschnitt [$1] ab Zeile $2: gib den PresharedKey zum neuen PublicKey ein"},
+	{"[*] line *: this PublicKey is used twice", "Abschnitt [$1] ab Zeile $2: dieser PublicKey kommt doppelt vor"},
+	{"[*] line *: *: *", "Abschnitt [$1] ab Zeile $2: $3: $4"},
+	{"there must be exactly one [Interface] section", "es muss genau einen Abschnitt [Interface] geben"},
+	{"the [Peer] section is missing", "der Abschnitt [Peer] fehlt"},
+	{"* is not supported", "$1 wird nicht unterstützt"},
+	{"* is neither an address nor a domain", "$1 ist weder eine Adresse noch eine Domain"},
+	{"only auto is supported, AllowedIPs decides what goes through the tunnel", "nur auto ist möglich, AllowedIPs bestimmt, was durch den Tunnel geht"},
+	{"invalid port", "ungültiger Port"},
+	{"must be yes or no", "erlaubt sind yes oder no"},
+	{"must be host:port", "erwartet wird Host:Port"},
+	{"must be like *", "erwartet wird etwas wie $1"},
+	{"must be between * and *", "der Wert muss zwischen $1 und $2 liegen"},
+	{"must be off, or up to 65535 seconds", "erlaubt sind off oder bis zu 65535 Sekunden"},
+
+	// the standard library and wgctrl
+	{"ParseAddr(*): *", "$1 ist keine gültige Adresse"},
+	{"netip.ParsePrefix(*): *", "$1 ist kein gültiges Netz"},
+	{"wgtypes: failed to parse base64-encoded key: *", "kein gültiger Schlüssel"},
+	{"wgtypes: incorrect key size: *", "der Schlüssel hat die falsche Länge"},
+
+	// comments in a profile that the user edits
+	{`# These replace the values from the server. "DNS = none" keeps the DNS servers of this computer.`,
+		`# Diese Zeilen ersetzen die Werte vom Server. "DNS = none" behält die DNS-Server dieses Computers.`},
+	{"# Windows: Devices with private addresses stay reachable beside the tunnel.",
+		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar."},
+	{`# For networks that block the VPN. It comes from the server, "off" disables it.`,
+		`# Für Netze, die das VPN blockieren. Die Adresse kommt vom Server, "off" schaltet das ab.`},
+}
+
+var patterns = func() []*regexp.Regexp {
+	list := make([]*regexp.Regexp, len(messages))
+	for i, m := range messages {
+		list[i] = regexp.MustCompile(`(?s)^` + strings.ReplaceAll(regexp.QuoteMeta(m.english), `\*`, `(.+?)`) + `$`)
+	}
+	return list
+}()
+
+// Translate returns an error message in the given language. Messages without a
+// translation, for example from the operating system, stay as they are.
+func Translate(language, message string) string {
+	if language != German {
+		return message
+	}
+	for i, pattern := range patterns {
+		match := pattern.FindStringSubmatch(message)
+		if match == nil {
+			continue
+		}
+		var pairs []string
+		for n, part := range match[1:] {
+			pairs = append(pairs, "$"+strconv.Itoa(n+1), Translate(language, part))
+		}
+		return strings.NewReplacer(pairs...).Replace(messages[i].german)
+	}
+	return message
+}
+
+// TranslateComments translates the comments in a profile.
+func TranslateComments(language, profile string) string {
+	lines := strings.Split(profile, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "# ") {
+			lines[i] = Translate(language, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}

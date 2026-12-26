@@ -1,0 +1,79 @@
+#!/bin/bash
+# Smoke test of the installed client service against test/server on the same
+# computer. Works on Linux, macOS and Windows (Git Bash).
+# Usage: test/smoke.sh CLIENT SERVER_CLI TEST_SERVER [ADDRESS_OF_THIS_COMPUTER]
+# SERVER_CLI and TEST_SERVER are relative to the current directory.
+set -euo pipefail
+export LC_ALL=C # the texts of the client depend on the language
+client=$1 cli=$PWD/$2 server=$PWD/$3 address=${4:-127.0.0.1} pid=
+tmp=$(mktemp -d)
+export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
+# A full tunnel that stays would cut off the computer that runs this test.
+trap '"$client" down || true; cat "$tmp/log"; kill $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+
+"$cli" init --endpoint "$address" --routes 10.99.0.0/24 --dns 10.99.0.1
+(cd "$tmp" && "$cli" user add smoke >/dev/null)
+sed -i.bak 's/^SessionLifetime = .*/&\
+KeyRenewal = 10s/' "$DUALGUARD_CONFIG"
+serve() { "$server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pid=$!; sleep 2; }
+serve
+web() { curl --noproxy '*' -sS --max-time 3 "http://${1:-10.99.0.1}/" | grep hello; }
+
+"$client" import "$tmp/smoke.dualguard"
+if "$client" up smoke --code 000000; then echo "FAILED: wrong code"; exit 1; fi
+"$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)"
+web
+if [[ $(uname) == Darwin ]]; then scutil --dns | grep -B3 -A3 10.99.0.1; fi
+echo "waiting for two key renewals"
+sleep 25
+web
+status=$("$client" status); grep -q "State: *connected" <<<"$status"
+"$client" down; sleep 1
+if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+
+echo "everything through the tunnel"
+cat >"$tmp/editor.sh" <<'EOF'
+file=$1
+[[ -n ${MSYSTEM:-} ]] && file=$(cygpath "$1")
+sed -i.bak 's|^#Routes.*|Routes=0.0.0.0/0|' "$file"
+EOF
+export EDITOR="bash $tmp/editor.sh" MSYS2_ENV_CONV_EXCL=EDITOR
+"$client" edit smoke
+kill $pid; wait $pid || true; serve # a new server accepts the code again
+"$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "0.0.0.0/0"
+web
+"$client" down; sleep 1
+"$client" status
+"$client" remove smoke
+
+echo "over TLS, because nobody answers over UDP"
+sed 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\
+WebListen = :8443/' "$DUALGUARD_CONFIG" >"$tmp/tls.conf"
+sed "s|^Endpoint.*|Endpoint = $address:9|; s|^#Routes.*|Routes = 0.0.0.0/0|" "$tmp/smoke.dualguard" >"$tmp/tls.dualguard"
+printf '\nFallback = https://%s:8443\n' "$address" >>"$tmp/tls.dualguard"
+kill $pid; wait $pid || true
+"$server" -config "$tmp/tls.conf" 2>>"$tmp/log" & pid=$!
+sleep 2
+"$client" import "$tmp/tls.dualguard" smoke-tls
+"$client" up smoke-tls --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "Server: *$address:8443 (TLS)"
+web
+sleep 12 # one renewal of the key
+web
+"$client" down; sleep 1
+if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+"$client" remove smoke-tls
+
+echo "a common WireGuard server"
+kill $pid; wait $pid || true
+(cd "$tmp" && exec "$server" -wireguard wg0.conf -endpoint "$address") 2>>"$tmp/wireguard.log" & pid=$!
+sleep 2
+"$client" import "$tmp/wg0.conf" smoke-wg | grep "ignored: PostUp"
+"$client" up smoke-wg | grep "Key exchange: *X25519 + PSK"
+web 10.98.0.1
+sleep 5
+web 10.98.0.1
+status=$("$client" status); grep -q "State: *connected" <<<"$status"
+"$client" down; sleep 1
+if web 10.98.0.1 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+"$client" remove smoke-wg
+if grep -q "refused.*wrong code" "$tmp/log" && grep -q "session ended (logout)" "$tmp/log"; then echo passed; else echo FAILED; exit 1; fi

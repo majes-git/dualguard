@@ -1,0 +1,103 @@
+import Foundation
+
+// The protocol of the privileged service, see internal/ipc.
+
+struct Request: Encodable {
+    var command: String
+    var name: String?
+    var code: String?
+    var profile: String?
+    var file: String?
+    var lang = language
+}
+
+struct ServiceError: Decodable, Error, Equatable {
+    var code: String
+    var message: String
+    var retryAfter: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case code, message
+        case retryAfter = "retry_after"
+    }
+
+    static let notRunning = ServiceError(code: "not_running", message: "", retryAfter: nil)
+}
+
+struct Status: Decodable, Equatable {
+    var state: String
+    var active: String?
+    var profiles: [String]
+    var wireguard: [String]?
+    var notice: ServiceError?
+    var loginURL: String?
+    var server: String?
+    var addresses: [String]?
+    var routes: [String]?
+    var dns: [String]?
+    var keyExchange: String?
+    var expires: Int64?
+    var register: Bool?
+    var lastHandshake: Int64?
+    var rx: UInt64
+    var tx: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case state, active, profiles, wireguard, notice, server, addresses, routes, dns, expires, register, rx, tx
+        case keyExchange = "key_exchange"
+        case loginURL = "login_url"
+        case lastHandshake = "last_handshake"
+    }
+}
+
+struct Response: Decodable {
+    var error: ServiceError?
+    var status: Status?
+    var profile: String?
+    var url: String?
+    var ignored: [String]?
+}
+
+enum Service {
+    static let socketPath = "/var/run/dualguard.sock"
+
+    /// Sends one request and waits for the response. Blocks the thread.
+    static func call(_ request: Request) throws -> Response {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw ServiceError.notRunning }
+        defer { close(fd) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var timeout = timeval(tv_sec: 120, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: socketPath.utf8) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connected == 0 else { throw ServiceError.notRunning }
+
+        var data = try JSONEncoder().encode(request)
+        data.append(10)
+        var sent = 0
+        while sent < data.count {
+            let n = data.withUnsafeBytes { write(fd, $0.baseAddress! + sent, data.count - sent) }
+            guard n > 0 else { throw ServiceError.notRunning }
+            sent += n
+        }
+        var answer = Data()
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            guard n >= 0 else { throw ServiceError.notRunning }
+            if n == 0 { break }
+            answer.append(contentsOf: buffer[0..<n])
+        }
+        guard !answer.isEmpty else { throw ServiceError.notRunning }
+        return try JSONDecoder().decode(Response.self, from: answer)
+    }
+}

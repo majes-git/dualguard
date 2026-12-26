@@ -1,0 +1,456 @@
+"use strict";
+
+// The language of the browser, unless the administrator has chosen one.
+const chosen = (() => {
+  try { return localStorage.getItem("language"); } catch { return null; } // storage can be blocked
+})();
+const german = (chosen || navigator.language || "").startsWith("de");
+const language = german ? "de" : "en";
+const locale = german ? "de-DE" : "en-GB";
+const tr = (english, deutsch) => (german ? deutsch : english);
+const $ = (id) => document.getElementById(id);
+
+const texts = {
+  setup: tr("There is no access yet. Set it up on the server with", "Es gibt noch keinen Zugang. Richte ihn auf dem Server ein mit"),
+  password: tr("Password", "Passwort"),
+  code: tr("Code from the authenticator app", "Code aus der Authenticator-App"),
+  login: tr("Log in", "Anmelden"),
+  logout: tr("Log out", "Abmelden"),
+  users: tr("Users", "Benutzer"),
+  add: tr("Add user", "Benutzer anlegen"),
+  name: tr("Name", "Name"),
+  address: tr("Address", "Adresse"),
+  status: tr("Status", "Status"),
+  traffic: tr("Received / sent", "Empfangen / gesendet"),
+  factor: tr("Second factor", "Zweiter Faktor"),
+  nameHint: tr("Every device needs its own user. Letters, digits and _ . @ - are allowed.", "Jedes Gerät braucht einen eigenen Benutzer. Erlaubt sind Buchstaben, Ziffern und _ . @ -"),
+  addressHint: tr("Leave this empty for the next free address.", "Leer lassen für die nächste freie Adresse."),
+  withTOTP: tr("Codes from an authenticator app (otherwise only passkeys)", "Codes aus einer Authenticator-App (sonst nur Passkeys)"),
+  withWireGuard: tr("For the common WireGuard app, without a second factor", "Für die normale WireGuard-App, ohne zweiten Faktor"),
+  wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer entfernst."),
+  cancel: tr("Cancel", "Abbrechen"),
+  create: tr("Add", "Anlegen"),
+  close: tr("Close", "Schließen"),
+  profile: tr("Profile", "Profil"),
+  download: tr("Download profile", "Profil herunterladen"),
+  newProfile: tr("New profile…", "Neues Profil…"),
+  totp: tr("Authenticator app", "Authenticator-App"),
+  secret: tr("Or type this secret:", "Oder dieses Geheimnis eintippen:"),
+  showQR: tr("Show QR code", "QR-Code anzeigen"),
+  newTOTP: tr("New secret…", "Neues Geheimnis…"),
+  linkHint: tr("The link works once, for 24 hours or until the server restarts. Send it over a secure channel.", "Der Link gilt einmal, 24 Stunden lang oder bis zum Neustart des Servers. Schicke ihn über einen sicheren Weg."),
+  passkeyLink: tr("Create link", "Link erzeugen"),
+  passkeyRemove: tr("Delete passkeys…", "Passkeys löschen…"),
+  kick: tr("End session", "Sitzung beenden"),
+  remove: tr("Remove user…", "Benutzer entfernen…"),
+};
+
+document.documentElement.lang = language;
+for (const button of document.querySelectorAll(".language")) {
+  button.textContent = tr("Deutsch", "English");
+  button.lang = tr("de", "en");
+  button.addEventListener("click", () => {
+    try { localStorage.setItem("language", tr("de", "en")); } catch { return; }
+    location.reload();
+  });
+}
+for (const element of document.querySelectorAll("[data-text]")) element.textContent = texts[element.dataset.text];
+$("search").placeholder = tr("Search", "Suchen");
+$("search").setAttribute("aria-label", $("search").placeholder);
+$("link-url").setAttribute("aria-label", "Link");
+$("profile-qr-image").alt = tr("QR code for the WireGuard app", "QR-Code für die WireGuard-App");
+$("qr-image").alt = tr("QR code for the authenticator app", "QR-Code für die Authenticator-App");
+
+let users = [];
+let passkeys = false; // the server offers them
+let selected = null; // name of the user in the dialog
+let timer = 0;
+
+class Failure extends Error {
+  constructor(status, body) {
+    super(body.error || String(status));
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function request(method, path, body) {
+  let response;
+  try {
+    response = await fetch(path, { method, body: body && JSON.stringify(body) });
+  } catch {
+    throw new Failure(0, { error: tr("The server does not answer.", "Der Server antwortet nicht.") });
+  }
+  const answer = response.status === 204 ? {} : await response.json().catch(() => ({}));
+  if (response.ok) return answer;
+  if (response.status === 401 && path !== "/session") showLogin();
+  throw new Failure(response.status, answer);
+}
+
+// explain translates the mistakes that an administrator can make.
+function explain(e) {
+  if (!german) return e.message;
+  for (const [pattern, text] of [
+    [/address (\S+) is used twice/, "Die Adresse $1 ist schon vergeben."],
+    [/address (\S+) is outside of the networks/, "Die Adresse $1 liegt außerhalb der Netze unter „Address“ in der Konfiguration."],
+    [/^no free address/, "Es ist keine Adresse mehr frei."],
+    [/^ParseAddr\("(.*?)"\)/, "„$1“ ist keine gültige Adresse."],
+  ]) {
+    const found = e.message.match(pattern);
+    if (found) return text.replace("$1", () => found[1]);
+  }
+  return e.message;
+}
+
+const userPath = (name, rest = "") => "/v1/users/" + encodeURIComponent(name) + rest;
+
+const profilePath = (name) => userPath(name, "/profile?language=" + language);
+
+// act runs a request of a dialog, shows its error there and blocks its buttons.
+async function act(dialog, action) {
+  const error = dialog.querySelector(".error");
+  const buttons = [...dialog.querySelectorAll("button:not(.close):not(:disabled)")];
+  error.textContent = "";
+  for (const b of buttons) b.disabled = true;
+  try {
+    await action();
+  } catch (e) {
+    if (!(e instanceof Failure)) console.error(e);
+    error.textContent = e.status === 404 ? tr("This user no longer exists.", "Diesen Benutzer gibt es nicht mehr.") : explain(e);
+  } finally {
+    for (const b of buttons) b.disabled = false;
+  }
+}
+
+function ask(title, text, button) {
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-yes").textContent = button;
+  const dialog = $("confirm");
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true }));
+}
+$("confirm-yes").addEventListener("click", () => $("confirm").close("yes"));
+
+for (const button of document.querySelectorAll("dialog .close")) {
+  button.addEventListener("click", () => button.closest("dialog").close());
+}
+
+// Login
+
+function showLogin() {
+  clearTimeout(timer);
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  users = [];
+  $("list").replaceChildren();
+  $("app").hidden = true;
+  $("login").hidden = false;
+  $("password").focus();
+}
+
+function explainLogin(e) {
+  const minutes = Math.ceil((e.body.retry_after || 0) / 60);
+  switch (e.body.error) {
+    case "wrong": return tr("The password or the code is wrong.", "Passwort oder Code ist falsch.");
+    case "reused": return tr("This code was already used. Wait for the next one.", "Dieser Code wurde schon benutzt. Warte auf den nächsten.");
+    case "locked": return tr(`Too many attempts. Try again in ${minutes} min.`, `Zu viele Versuche. Versuche es in ${minutes} Min. noch einmal.`);
+    case "setup": return texts.setup + " dualguard-server ui setup";
+  }
+  return e.message;
+}
+
+$("code").addEventListener("input", () => {
+  const field = $("code");
+  field.value = field.value.replace(/\D/g, "").slice(0, 6);
+  field.scrollLeft = 0;
+  if (field.value.length === 6 && $("password").value) $("login").requestSubmit();
+});
+
+$("login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("login").querySelector("button");
+  if (button.disabled) return;
+  button.disabled = true;
+  $("login-error").textContent = "";
+  try {
+    await request("POST", "/session", { password: $("password").value, code: $("code").value });
+    $("login").reset();
+    await start();
+  } catch (e) {
+    $("login-error").textContent = explainLogin(e);
+    $("code").value = "";
+    $(e.body.error === "wrong" ? "password" : "code").focus();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  await request("DELETE", "/session").catch(() => {});
+  showLogin();
+});
+
+// List
+
+function bytes(n) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  for (; n >= 1000 && i < units.length - 1; i++) n /= 1000;
+  return n.toLocaleString(locale, { maximumFractionDigits: i && n < 10 ? 1 : 0 }) + " " + units[i];
+}
+
+// WireGuard renews its keys every two minutes while both sides are there.
+function state(u) {
+  if (!u.connected) return { kind: "off", text: tr("Not connected", "Nicht verbunden") };
+  if (u.last_handshake && Date.now() - new Date(u.last_handshake) < 200_000) return { kind: "on", text: tr("Connected", "Verbunden") };
+  return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
+}
+
+function factor(u) {
+  if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");
+  const list = u.totp ? ["TOTP"] : [];
+  if (u.passkeys) list.push(u.passkeys === 1 ? "1 Passkey" : `${u.passkeys} Passkeys`);
+  return list.join(", ") || tr("none", "keiner");
+}
+
+function make(tag, text, className) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function render() {
+  const wanted = $("search").value.trim().toLowerCase();
+  const shown = users.filter((u) => [u.name, ...u.addresses].some((s) => s.toLowerCase().includes(wanted)));
+  const focused = document.activeElement?.dataset?.user;
+  $("list").replaceChildren(...shown.map((u) => {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    const button = make("button", u.name);
+    button.dataset.user = u.name;
+    name.append(button);
+    const s = state(u);
+    const status = document.createElement("td");
+    status.append(make("span", s.text, "state " + s.kind));
+    row.append(name, make("td", u.addresses.join(", ")), status,
+      make("td", u.connected ? `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}` : "–", "wide"),
+      make("td", factor(u), "wide"));
+    row.addEventListener("click", () => openUser(u.name));
+    if (u.name === focused) queueMicrotask(() => button.focus());
+    return row;
+  }));
+  const connected = users.filter((u) => state(u).kind === "on").length;
+  $("summary").textContent = tr(`${users.length} in total, ${connected} connected`, `${users.length} insgesamt, ${connected} verbunden`);
+  $("empty").hidden = shown.length > 0;
+  $("empty").textContent = users.length ? tr("No user matches the search.", "Kein Benutzer passt zur Suche.") : tr("There are no users yet.", "Es gibt noch keine Benutzer.");
+  if (selected) renderFacts();
+}
+$("search").addEventListener("input", render);
+
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    users = (await request("GET", "/v1/users")).users;
+    $("list-error").textContent = "";
+    render();
+  } catch (e) {
+    if (e.status === 401) return;
+    $("list-error").textContent = e.message;
+  }
+  clearTimeout(timer);
+  timer = setTimeout(refresh, 5000);
+}
+
+// One user
+
+function renderFacts() {
+  const u = users.find((user) => user.name === selected);
+  if (!u) return;
+  const time = (t) => new Date(t).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+  const facts = [[texts.status, state(u).text], [texts.address, u.addresses.join(", ")]];
+  if (u.connected) {
+    if (u.endpoint) facts.push([tr("Connects from", "Verbunden von"), u.endpoint]);
+    facts.push([texts.traffic, `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}`]);
+    if (u.session_ends) facts.push([tr("Session ends", "Sitzung endet"), time(u.session_ends)]);
+  }
+  $("facts").replaceChildren(...facts.flatMap(([key, value]) => [make("dt", key), make("dd", value)]));
+
+  $("download").hidden = !u.profile_stored;
+  $("show-profile-qr").hidden = !u.wireguard || !u.profile_stored || !$("profile-qr").hidden;
+  $("new-profile").classList.toggle("primary", !u.profile_stored);
+  $("profile-text").textContent = u.profile_stored && u.wireguard
+    ? tr("Scan the QR code with the WireGuard app or import the file there. ", "Scanne den QR-Code mit der WireGuard-App oder importiere dort die Datei. ") + texts.wireGuardHint
+    : u.profile_stored
+    ? tr("The user imports this file in DualGuard. Send it over a secure channel, and not together with the QR code.", "Der Benutzer importiert diese Datei in DualGuard. Schicke sie über einen sicheren Weg und nicht zusammen mit dem QR-Code.")
+    : tr("The server does not have the private key of this user, so it cannot show the profile. A new profile solves that.", "Der Server hat den privaten Schlüssel dieses Benutzers nicht und kann das Profil darum nicht anzeigen. Ein neues Profil löst das.");
+  $("totp-text").textContent = u.totp
+    ? tr("The user scans the QR code once with the authenticator app.", "Der Benutzer scannt den QR-Code einmal mit der Authenticator-App.")
+    : tr("This user can only log in with a passkey.", "Dieser Benutzer kann sich nur mit einem Passkey anmelden.");
+  $("totp").hidden = u.wireguard;
+  $("show-qr").hidden = !u.totp || !$("qr").hidden;
+  $("passkeys").hidden = !passkeys || u.wireguard;
+  $("passkey-text").textContent = u.passkeys
+    ? tr(`Passkeys: ${u.passkeys}.`, `Eingerichtete Passkeys: ${u.passkeys}.`)
+    : tr("No passkey yet. The link opens a page where the user adds one.", "Noch kein Passkey. Der Link öffnet eine Seite, auf der der Benutzer einen einrichtet.");
+  $("passkey-remove").hidden = !u.passkeys;
+  $("kick").hidden = !u.connected || u.wireguard;
+}
+
+function openUser(name) {
+  selected = name;
+  $("user-name").textContent = name;
+  $("user").querySelector(".error").textContent = "";
+  hideSecrets();
+  renderFacts();
+  $("user").showModal();
+}
+
+function hideSecrets() {
+  $("qr").hidden = $("profile-qr").hidden = $("link").hidden = true;
+  $("qr-image").removeAttribute("src");
+  $("profile-qr-image").removeAttribute("src");
+  $("qr-key").textContent = $("link-url").value = "";
+}
+
+$("user").addEventListener("close", () => {
+  selected = null;
+  hideSecrets();
+});
+
+function showQR(secrets) {
+  $("qr-image").src = "data:image/png;base64," + secrets.totp_qr;
+  $("qr-key").textContent = secrets.totp_key.replace(/(.{4})(?=.)/g, "$1 ");
+  $("qr").hidden = false;
+  $("show-qr").hidden = true;
+}
+
+function showProfileQR(secrets) {
+  $("profile-qr-image").src = "data:image/png;base64," + secrets.qr;
+  $("profile-qr").hidden = false;
+  $("show-profile-qr").hidden = true;
+}
+
+function download(secrets) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([secrets.profile], { type: "application/octet-stream" }));
+  link.download = secrets.file;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
+const onUser = (id, action) => $(id).addEventListener("click", () => act($("user"), () => action(selected)));
+
+onUser("download", async (name) => download(await request("GET", profilePath(name))));
+
+onUser("show-profile-qr", async (name) => showProfileQR(await request("GET", profilePath(name))));
+
+onUser("new-profile", async (name) => {
+  const device = users.find((u) => u.name === name)?.wireguard;
+  if (!await ask(
+    tr(`Create a new profile for ${name}?`, `Neues Profil für ${name} erstellen?`),
+    device ? tr("The old profile stops working at once. The device has to import the new one.", "Das alte Profil gilt sofort nicht mehr. Das Gerät muss das neue importieren.") : tr("The old profile stops working at once, the session ends and passkeys are deleted. The authenticator app stays as it is.", "Das alte Profil gilt sofort nicht mehr, die Sitzung endet und Passkeys werden gelöscht. Die Authenticator-App bleibt eingerichtet."),
+    tr("Create", "Erstellen"))) return;
+  const secrets = await request("POST", profilePath(name));
+  await refresh();
+  if (device) showProfileQR(secrets);
+  else download(secrets);
+});
+
+onUser("show-qr", async (name) => showQR(await request("GET", profilePath(name))));
+
+onUser("new-totp-secret", async (name) => {
+  if (!await ask(
+    tr(`Create a new secret for ${name}?`, `Neues Geheimnis für ${name} erstellen?`),
+    tr("The codes of the old one stop working at once and the session ends. The user has to scan the new QR code.", "Die Codes des alten gelten sofort nicht mehr und die Sitzung endet. Der Benutzer muss den neuen QR-Code scannen."),
+    tr("Create", "Erstellen"))) return;
+  await request("POST", userPath(name, "/totp"));
+  await refresh();
+  showQR(await request("GET", profilePath(name)));
+});
+
+onUser("passkey-link", async (name) => {
+  $("link-url").value = (await request("POST", userPath(name, "/passkey-link"))).url;
+  $("link").hidden = false;
+  $("link-url").select();
+});
+
+onUser("passkey-remove", async (name) => {
+  if (!await ask(
+    tr(`Delete the passkeys of ${name}?`, `Passkeys von ${name} löschen?`),
+    tr("The user can no longer log in with them.", "Der Benutzer kann sich damit nicht mehr anmelden."),
+    tr("Delete", "Löschen"))) return;
+  await request("DELETE", userPath(name, "/passkeys"));
+  await refresh();
+});
+
+onUser("kick", async (name) => {
+  await request("DELETE", userPath(name, "/session"));
+  await refresh();
+});
+
+onUser("remove", async (name) => {
+  if (!await ask(
+    tr(`Remove ${name}?`, `${name} entfernen?`),
+    tr("The session ends and the profile stops working. This cannot be undone.", "Die Sitzung endet und das Profil gilt nicht mehr. Das lässt sich nicht rückgängig machen."),
+    tr("Remove", "Entfernen"))) return;
+  await request("DELETE", userPath(name));
+  $("user").close();
+  await refresh();
+});
+
+// New user
+
+$("add").addEventListener("click", () => {
+  const dialog = $("create");
+  dialog.querySelector("form").reset();
+  dialog.querySelector(".error").textContent = "";
+  chooseKind();
+  dialog.showModal();
+});
+
+function chooseKind() {
+  const device = $("new-wireguard").checked;
+  $("wireguard-hint").hidden = !device;
+  $("totp-row").hidden = device || !passkeys;
+}
+$("new-wireguard").addEventListener("change", chooseKind);
+
+$("create").querySelector("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  act($("create"), async () => {
+    const name = $("new-name").value;
+    const addresses = $("new-address").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const wireguard = $("new-wireguard").checked;
+    const totp = !wireguard && $("new-totp").checked;
+    try {
+      await request("POST", "/v1/users", { name, addresses, totp, wireguard, language });
+    } catch (e) {
+      if (e.status === 409) e.message = tr("This name already exists.", "Diesen Namen gibt es schon.");
+      throw e;
+    }
+    await refresh();
+    $("create").close();
+    openUser(name);
+    if (totp || wireguard) act($("user"), async () => (totp ? showQR : showProfileQR)(await request("GET", profilePath(name))));
+  });
+});
+
+// Start
+
+async function start() {
+  const session = await request("GET", "/session");
+  $("setup").hidden = session.setup;
+  if (!session.valid) return showLogin();
+  passkeys = session.passkeys;
+  $("endpoint").textContent = session.endpoint;
+  $("login").hidden = true;
+  $("app").hidden = false;
+  await refresh();
+}
+
+start().catch((e) => {
+  showLogin();
+  $("login-error").textContent = e.message;
+});

@@ -1,0 +1,119 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VERSION: 0.1.${{ github.run_number }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go vet ./... && go test -race ./...
+      - run: sudo apt-get update && sudo apt-get install -y nftables tcpdump gcc-mingw-w64-x86-64 nsis rpm wireguard-tools
+      - run: go build -o bin/ ./cmd/dualguard ./cmd/dualguard-server
+      - name: End-to-end test with WireGuard in the kernel
+        run: sudo test/e2e.sh bin
+      - name: VPN over TLS where UDP is blocked
+        run: sudo test/fallback.sh bin && sudo DUALGUARD_USERSPACE=1 test/fallback.sh bin
+      - name: Common WireGuard servers
+        run: sudo test/wireguard.sh bin
+      - name: Common WireGuard client
+        run: sudo test/device.sh bin
+      - name: End-to-end test with wireguard-go
+        run: sudo DUALGUARD_USERSPACE=1 QUICK=1 test/e2e.sh bin
+      - name: Passkey test in Chrome
+        run: |
+          go build -o bin/ ./test/server
+          npm install --no-save --prefix /tmp/node playwright-core
+          sudo bin/dualguard service & sleep 2
+          sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/passkey.js bin
+          sudo pkill -x dualguard
+      - name: Management UI in Chrome
+        run: sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/ui.js bin
+      - run: |
+          packaging/linux/build.sh $VERSION amd64
+          packaging/linux/build.sh $VERSION arm64
+          packaging/windows/build.sh $VERSION
+      - name: rpm packages on EL9 and EL7
+        run: |
+          DIST=/tmp/next packaging/linux/build.sh 99.0.0 amd64
+          printf '%s\n' oraclelinux:9 almalinux:9 centos:7 | xargs -P3 -I{} sudo test/rpm.sh {} dist /tmp/next
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-and-windows
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.tar.gz
+            dist/*.exe
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, macos-26] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go vet ./cmd/dualguard ./internal/client && packaging/macos/build.sh $VERSION
+      - run: go build -o bin/ ./cmd/dualguard-server ./test/server
+      - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
+      - name: Smoke test of the installed service
+        run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
+      - name: Full tunnel
+        run: sudo "$(which go)" test -count=1 -v -run FullTunnel ./internal/client
+      - name: Screenshot
+        run: |
+          open "/Applications/DualGuard.app"; sleep 5
+          pgrep dualguard-ui
+          screencapture -x dist/screenshot.png || true
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'macos-15'
+        with:
+          name: macos
+          path: |
+            dist/*.pkg
+            dist/*.png
+
+  windows:
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-and-windows, path: dist }
+      - run: go vet ./cmd/dualguard ./cmd/dualguard-ui ./internal/... && go build -o bin/ ./cmd/dualguard-server ./test/server
+      - name: Install
+        shell: pwsh
+        run: |
+          $p = Start-Process -Wait -PassThru (Get-ChildItem dist\*.exe).FullName /S
+          Get-Service dualguard
+          exit $p.ExitCode
+      - name: Smoke test of the installed service
+        run: |
+          address=$(powershell -c "(Get-NetIPConfiguration | ? IPv4DefaultGateway | select -First 1).IPv4Address.IPAddress" | tr -d '\r')
+          netsh advfirewall set allprofiles state off
+          test/smoke.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe "$address" ||
+            { cat /c/ProgramData/dualguard/service.log; exit 1; }
+      - name: Local network beside a full tunnel
+        run: |
+          go build -o bin/ ./test/lan
+          test/lan.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe bin/lan.exe ||
+            { cat /c/ProgramData/dualguard/service.log; exit 1; }

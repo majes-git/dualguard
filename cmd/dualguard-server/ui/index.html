@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>DualGuard</title>
+<link rel="icon" href="/logo.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<form id="login" hidden>
+  <img src="/logo.svg" alt="" width="64" height="64">
+  <h1>DualGuard</h1>
+  <p id="setup" hidden><span data-text="setup"></span> <code>dualguard-server ui setup</code></p>
+  <input type="text" name="username" autocomplete="username" value="admin" hidden>
+  <label><span data-text="password"></span>
+    <input id="password" type="password" autocomplete="current-password" required></label>
+  <label><span data-text="code"></span>
+    <input id="code" class="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+  <p class="error" id="login-error" role="alert"></p>
+  <button class="primary" data-text="login"></button>
+  <button type="button" class="language"></button>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <img src="/logo.svg" alt="" width="32" height="32">
+    <strong>DualGuard</strong>
+    <span id="endpoint"></span>
+    <button class="language"></button>
+    <button id="logout" data-text="logout"></button>
+  </header>
+  <main>
+    <div class="toolbar">
+      <h1 data-text="users"></h1>
+      <span id="summary"></span>
+      <input id="search" type="search" autocomplete="off">
+      <button class="primary" id="add" data-text="add"></button>
+    </div>
+    <p class="error" id="list-error" role="alert"></p>
+    <table>
+      <thead><tr>
+        <th data-text="name"></th><th data-text="address"></th><th data-text="status"></th>
+        <th class="wide" data-text="traffic"></th><th class="wide" data-text="factor"></th>
+      </tr></thead>
+      <tbody id="list"></tbody>
+    </table>
+    <p id="empty" hidden></p>
+  </main>
+</div>
+
+<dialog id="create" aria-labelledby="create-title">
+  <form>
+    <h2 id="create-title" data-text="add"></h2>
+    <label><span data-text="name"></span>
+      <input id="new-name" required maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false"
+        pattern="[a-zA-Z0-9][a-zA-Z0-9_.@\-]*" placeholder="max-laptop" aria-describedby="name-hint"></label>
+    <p class="hint" id="name-hint" data-text="nameHint"></p>
+    <label><span data-text="address"></span>
+      <input id="new-address" autocomplete="off" aria-describedby="address-hint"></label>
+    <p class="hint" id="address-hint" data-text="addressHint"></p>
+    <label class="check"><input id="new-wireguard" type="checkbox" aria-describedby="wireguard-hint"> <span data-text="withWireGuard"></span></label>
+    <p class="hint" id="wireguard-hint" data-text="wireGuardHint" hidden></p>
+    <label class="check" id="totp-row"><input id="new-totp" type="checkbox" checked> <span data-text="withTOTP"></span></label>
+    <p class="error" role="alert"></p>
+    <div class="buttons">
+      <button type="button" class="close" data-text="cancel"></button>
+      <button class="primary" data-text="create"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="user" aria-labelledby="user-name">
+  <div class="title">
+    <h2 id="user-name"></h2>
+    <button type="button" class="close" data-text="close"></button>
+  </div>
+  <p class="error" role="alert"></p>
+  <dl id="facts"></dl>
+
+  <section>
+    <h3 data-text="profile"></h3>
+    <p id="profile-text"></p>
+    <div id="profile-qr" class="qr" hidden>
+      <img id="profile-qr-image" width="320" height="320">
+    </div>
+    <div class="buttons">
+      <button id="show-profile-qr" data-text="showQR"></button>
+      <button class="primary" id="download" data-text="download"></button>
+      <button id="new-profile" data-text="newProfile"></button>
+    </div>
+  </section>
+
+  <section id="totp">
+    <h3 data-text="totp"></h3>
+    <p id="totp-text"></p>
+    <div id="qr" class="qr" hidden>
+      <img id="qr-image" width="220" height="220">
+      <p data-text="secret"></p>
+      <code id="qr-key"></code>
+    </div>
+    <div class="buttons">
+      <button id="show-qr" data-text="showQR"></button>
+      <button id="new-totp-secret" data-text="newTOTP"></button>
+    </div>
+  </section>
+
+  <section id="passkeys">
+    <h3>Passkeys</h3>
+    <p id="passkey-text"></p>
+    <div id="link" hidden>
+      <p data-text="linkHint"></p>
+      <input id="link-url" readonly>
+    </div>
+    <div class="buttons">
+      <button id="passkey-link" data-text="passkeyLink"></button>
+      <button id="passkey-remove" data-text="passkeyRemove"></button>
+    </div>
+  </section>
+
+  <section class="buttons">
+    <button id="kick" data-text="kick"></button>
+    <button class="danger" id="remove" data-text="remove"></button>
+  </section>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="buttons">
+    <button type="button" class="close" data-text="cancel" autofocus></button>
+    <button type="button" class="danger" id="confirm-yes"></button>
+  </div>
+</dialog>
+
+</body>
+</html>

@@ -1,0 +1,149 @@
+package client
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// tunnelConfig is what the operating system needs to set up a tunnel, either
+// for a Session or for a common WireGuard server.
+type tunnelConfig struct {
+	PrivateKey    wgtypes.Key
+	ListenPort    uint16 // 0 for a random one
+	Addresses     []netip.Prefix
+	DNS           []netip.Addr
+	SearchDomains []string
+	MTU           int  // 0 for the default
+	LocalNetwork  bool // see conf.Profile
+	Peers         []*wg.Peer
+	Path          *path // nil if there is only UDP
+}
+
+// AllowedIPs returns everything that goes through the tunnel.
+func (c *tunnelConfig) AllowedIPs() []netip.Prefix {
+	var all []netip.Prefix
+	for _, p := range c.Peers {
+		for _, a := range p.AllowedIPs {
+			if !slices.Contains(all, a) {
+				all = append(all, a)
+			}
+		}
+	}
+	return all
+}
+
+// servers returns the addresses that receive the encrypted packets. These must
+// not go into the tunnel.
+func (c *tunnelConfig) servers() []netip.Addr {
+	var endpoints []netip.AddrPort
+	if c.Path != nil {
+		endpoints = append(endpoints, c.Path.Endpoint, c.Path.FallbackAddress)
+	} else {
+		for _, p := range c.Peers {
+			endpoints = append(endpoints, p.Endpoint)
+		}
+	}
+	var all []netip.Addr
+	for _, e := range endpoints {
+		if a := e.Addr(); a.IsValid() && !slices.Contains(all, a) {
+			all = append(all, a)
+		}
+	}
+	return all
+}
+
+// mtu returns the size for systems without a default.
+func (c *tunnelConfig) mtu() int {
+	if c.MTU == 0 {
+		return conf.DefaultMTU
+	}
+	return c.MTU
+}
+
+func (s *Session) config() *tunnelConfig {
+	c := &tunnelConfig{
+		PrivateKey: s.PrivateKey, Addresses: s.Addresses, DNS: s.DNS, MTU: s.MTU, LocalNetwork: s.LocalNetwork,
+		Peers: []*wg.Peer{{
+			PublicKey: s.ServerKey, PresharedKey: s.PresharedKey, Endpoint: s.Endpoint(),
+			AllowedIPs: s.AllowedIPs(), Keepalive: keepalive,
+		}},
+	}
+	if s.Path.FallbackURL != "" {
+		c.Path = &s.Path
+	}
+	return c
+}
+
+// wireGuardConfig looks up the servers of a WireGuard profile. All of them get
+// a keepalive, because that starts the handshake which proves that the server
+// answers. The peers in quiet have none in the profile, so it has to be turned
+// off afterwards.
+func wireGuardConfig(ctx context.Context, p *conf.Profile) (c *tunnelConfig, quiet []wgtypes.Key, err error) {
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	w := p.WireGuard
+	c = &tunnelConfig{
+		PrivateKey: p.PrivateKey, ListenPort: w.ListenPort, Addresses: w.Addresses, DNS: w.DNS,
+		SearchDomains: w.SearchDomains, MTU: w.MTU, LocalNetwork: p.LocalNetwork,
+	}
+	for _, from := range w.Peers {
+		peer := &wg.Peer{
+			PublicKey: from.PublicKey, PresharedKey: from.PresharedKey,
+			AllowedIPs: from.AllowedIPs, Keepalive: from.Keepalive,
+		}
+		if from.Endpoint != "" {
+			if peer.Endpoint, err = resolve(ctx, from.Endpoint); err != nil {
+				return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+			}
+			if peer.Keepalive == 0 {
+				peer.Keepalive = keepalive
+				quiet = append(quiet, peer.PublicKey)
+			}
+		}
+		c.Peers = append(c.Peers, peer)
+	}
+	return c, quiet, nil
+}
+
+// total adds up the statistics of all peers. The tunnel works if one of them
+// answers.
+func total(peers map[wgtypes.Key]wg.Stats) wg.Stats {
+	var sum wg.Stats
+	for _, s := range peers {
+		sum.Rx += s.Rx
+		sum.Tx += s.Tx
+		if s.LastHandshake.After(sum.LastHandshake) {
+			sum.LastHandshake = s.LastHandshake
+		}
+		if len(peers) == 1 {
+			sum.Endpoint = s.Endpoint
+		}
+	}
+	return sum
+}
+
+// idleCheck tells a WireGuard tunnel without traffic, whose handshake may be
+// old, from one whose packets get no answer.
+type idleCheck struct {
+	stale bool
+	tx    uint64 // when the handshake became stale
+}
+
+// waiting reports whether something was sent since the handshake is stale.
+func (i *idleCheck) waiting(stats wg.Stats, now time.Time) bool {
+	if now.Round(0).Sub(stats.LastHandshake) < staleAfter {
+		*i = idleCheck{}
+		return false
+	}
+	if !i.stale {
+		*i = idleCheck{true, stats.Tx}
+	}
+	return stats.Tx > i.tx
+}

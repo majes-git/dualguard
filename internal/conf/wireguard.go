@@ -1,0 +1,264 @@
+package conf
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// WireGuard is the content of a common WireGuard configuration, as wg-quick
+// and the official apps use it. Its server knows no second factor.
+type WireGuard struct {
+	Addresses     []netip.Prefix
+	DNS           []netip.Addr
+	SearchDomains []string
+	MTU           int // 0 leaves the choice to the client
+	ListenPort    uint16
+	Peers         []*WireGuardPeer
+}
+
+type WireGuardPeer struct {
+	PublicKey    wgtypes.Key
+	PresharedKey wgtypes.Key // zero if there is none
+	Endpoint     string      // empty if only the peer can connect
+	AllowedIPs   []netip.Prefix
+	Keepalive    time.Duration
+}
+
+// These settings of wg-quick are left out. The service runs as root, so it must
+// not run commands from a file that somebody sent.
+var ignoredSettings = map[string]string{
+	"preup": "PreUp", "postup": "PostUp", "predown": "PreDown", "postdown": "PostDown",
+	"saveconfig": "SaveConfig", "fwmark": "FwMark",
+}
+
+// These may be repeated, which adds to the list.
+var listSettings = []string{"address", "dns", "allowedips", "preup", "postup", "predown", "postdown"}
+
+var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_]([a-zA-Z0-9_.-]*[a-zA-Z0-9_])?\.?$`)
+
+func isWireGuard(sections []*section) bool {
+	return slices.ContainsFunc(sections, func(s *section) bool { return s.name == "interface" })
+}
+
+// parseWireGuard returns the names of ignored settings, too. Edited profiles
+// must not have any, because the user would miss that they do nothing.
+func parseWireGuard(sections []*section, old *Profile) (*Profile, []string, error) {
+	w := &WireGuard{}
+	p := &Profile{WireGuard: w}
+	var ignored []string
+	interfaces := 0
+	for _, s := range sections {
+		for key := range s.keys {
+			name, ok := ignoredSettings[key]
+			if !ok || s.name != "interface" {
+				continue
+			}
+			if old != nil {
+				return nil, nil, fmt.Errorf("%s is not supported", name)
+			}
+			ignored = append(ignored, name)
+			delete(s.keys, key)
+		}
+		var err error
+		switch s.name {
+		case "interface":
+			interfaces++
+			err = s.decode([]string{"privatekey", "address"}, map[string]func(string) error{
+				"name": func(s string) error { p.Name = s; return CheckName(s) },
+				"privatekey": func(s string) error {
+					if s == Hidden && old != nil {
+						p.PrivateKey = old.PrivateKey
+						return nil
+					}
+					return key(&p.PrivateKey)(s)
+				},
+				"address": list(&w.Addresses, address),
+				"dns": func(s string) error {
+					// Everything that is not an address is a search domain.
+					var items []string
+					list(&items, func(s string) (string, error) { return s, nil })(s)
+					for _, item := range items {
+						if a, err := netip.ParseAddr(item); err == nil {
+							w.DNS = append(w.DNS, a)
+						} else if domainPattern.MatchString(item) {
+							w.SearchDomains = append(w.SearchDomains, item)
+						} else {
+							return fmt.Errorf("%q is neither an address nor a domain", item)
+						}
+					}
+					return nil
+				},
+				"listenport": func(s string) error {
+					if s == "0" {
+						return nil
+					}
+					return port(&w.ListenPort)(s)
+				},
+				"mtu": func(s string) error {
+					n, err := strconv.Atoi(s)
+					if err != nil || n != 0 && (n < 576 || n > 65535) {
+						return errors.New("must be between 576 and 65535")
+					}
+					w.MTU = n
+					return nil
+				},
+				"table": func(s string) error {
+					if !strings.EqualFold(s, "auto") {
+						return errors.New("only auto is supported, AllowedIPs decides what goes through the tunnel")
+					}
+					return nil
+				},
+				"localnetwork": yesNo(&p.LocalNetwork),
+			})
+		case "peer":
+			peer := &WireGuardPeer{}
+			hidden := false
+			err = s.decode([]string{"publickey"}, map[string]func(string) error{
+				"publickey": key(&peer.PublicKey),
+				"presharedkey": func(s string) error {
+					if hidden = s == Hidden && old != nil; hidden {
+						return nil
+					}
+					return key(&peer.PresharedKey)(s)
+				},
+				"allowedips": list(&peer.AllowedIPs, route),
+				"endpoint":   endpoint(&peer.Endpoint),
+				"persistentkeepalive": func(s string) error {
+					n, err := strconv.ParseUint(s, 10, 16)
+					if err != nil && !strings.EqualFold(s, "off") {
+						return errors.New("must be off, or up to 65535 seconds")
+					}
+					peer.Keepalive = time.Duration(n) * time.Second
+					return nil
+				},
+			})
+			if err == nil && hidden {
+				if peer.PresharedKey, hidden = old.presharedKeyOf(peer.PublicKey); !hidden {
+					err = fmt.Errorf("[peer] line %d: enter the PresharedKey for the new PublicKey", s.first+1)
+				}
+			}
+			for _, other := range w.Peers {
+				if err == nil && other.PublicKey == peer.PublicKey {
+					err = fmt.Errorf("[peer] line %d: this PublicKey is used twice", s.first+1)
+				}
+			}
+			w.Peers = append(w.Peers, peer)
+		default:
+			err = fmt.Errorf("line %d: unknown section [%s]", s.first+1, s.name)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if interfaces != 1 {
+		return nil, nil, errors.New("there must be exactly one [Interface] section")
+	}
+	if len(w.Peers) == 0 {
+		return nil, nil, errors.New("the [Peer] section is missing")
+	}
+	slices.Sort(ignored)
+	return p, ignored, nil
+}
+
+func (p *Profile) presharedKeyOf(peer wgtypes.Key) (wgtypes.Key, bool) {
+	if p.WireGuard != nil {
+		for _, other := range p.WireGuard.Peers {
+			if other.PublicKey == peer {
+				return other.PresharedKey, true
+			}
+		}
+	}
+	return wgtypes.Key{}, false
+}
+
+// format writes a configuration that wg-quick understands except for Name and
+// LocalNetwork.
+func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
+	var b strings.Builder
+	line := func(present bool, name string, value any) {
+		if present {
+			fmt.Fprintf(&b, "%s = %v\n", name, value)
+		}
+	}
+	b.WriteString("[Interface]\n")
+	line(p.Name != "", "Name", p.Name)
+	line(true, "PrivateKey", secret(p.PrivateKey))
+	line(true, "Address", join(w.Addresses))
+	dns := append(texts(w.DNS), w.SearchDomains...)
+	line(len(dns) > 0, "DNS", strings.Join(dns, ", "))
+	line(w.MTU != 0, "MTU", w.MTU)
+	line(w.ListenPort != 0, "ListenPort", w.ListenPort)
+	if p.LocalNetwork {
+		b.WriteString("# Windows: Devices with private addresses stay reachable beside the tunnel.\nLocalNetwork = yes\n")
+	}
+	for _, peer := range w.Peers {
+		b.WriteString("\n[Peer]\n")
+		line(true, "PublicKey", peer.PublicKey)
+		if peer.PresharedKey != (wgtypes.Key{}) {
+			line(true, "PresharedKey", secret(peer.PresharedKey))
+		}
+		line(len(peer.AllowedIPs) > 0, "AllowedIPs", join(peer.AllowedIPs))
+		line(peer.Endpoint != "", "Endpoint", peer.Endpoint)
+		line(peer.Keepalive != 0, "PersistentKeepalive", int(peer.Keepalive.Seconds()))
+	}
+	return []byte(b.String())
+}
+
+// NameFromFile makes a valid profile name from the name of a file, because
+// WireGuard configurations have no name inside.
+func NameFromFile(file string) string {
+	name := filepath.Base(strings.ReplaceAll(file, `\`, "/"))
+	name = strings.TrimSuffix(name, filepath.Ext(name))
+	name = strings.Map(func(r rune) rune {
+		if r < 128 && namePattern.MatchString("x"+string(r)) {
+			return r
+		}
+		return '-'
+	}, name)
+	name = strings.Trim(name, "-._@")
+	if len(name) > 40 { // leaves space for a number
+		name = name[:40]
+	}
+	if CheckName(name) != nil {
+		return "wireguard"
+	}
+	return name
+}
+
+// DeviceProfile returns the configuration for the common WireGuard app of a
+// user with WireGuard set.
+func (c *Server) DeviceProfile(u *User, private wgtypes.Key) ([]byte, error) {
+	service := c.Addresses[0].Addr()
+	routes := slices.Clone(c.Routes)
+	if !slices.ContainsFunc(routes, func(r netip.Prefix) bool { return r.Contains(service) }) {
+		routes = append(routes, netip.PrefixFrom(service, service.BitLen()))
+	}
+	// No name, because the official apps refuse settings that they do not know.
+	p := &Profile{PrivateKey: private, WireGuard: &WireGuard{
+		Addresses: u.Addresses, DNS: c.DNS, MTU: c.MTU,
+		Peers: []*WireGuardPeer{{
+			PublicKey: c.TunnelKey.PublicKey(), PresharedKey: u.PresharedKey,
+			Endpoint: net.JoinHostPort(c.Endpoint, fmt.Sprint(c.Port)), AllowedIPs: routes,
+		}},
+	}}
+	data := p.format(wgtypes.Key.String) // short enough for a QR code
+	_, err := ParseProfile(data)
+	return data, err
+}
+
+// DeviceFile returns the name of the file for DeviceProfile. The official apps
+// name the tunnel after it, and most of them allow only 15 characters.
+func DeviceFile(name string) string {
+	name = strings.ReplaceAll(name, "@", "-")
+	return name[:min(len(name), 15)] + ".conf"
+}

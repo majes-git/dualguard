@@ -1,0 +1,377 @@
+# DualGuard
+
+**Deutsch** | [English](README.en.md)
+
+WireGuard-VPN mit Zwei-Faktor-Anmeldung (TOTP) und Post-Quanten-Schlüsseln.
+
+| Teil | Plattform | Bedienung |
+| --- | --- | --- |
+| `dualguard-server` | Linux | Kommandozeile, auf Wunsch auch im Browser |
+| `dualguard` | Linux | Kommandozeile |
+| DualGuard | Windows 10/11 | Symbol in der Taskleiste und Fenster, dazu `dualguard.exe` |
+| DualGuard | macOS 12 oder neuer | Symbol in der Menüleiste und Fenster, dazu `dualguard` |
+
+## Funktionsweise
+
+Das WireGuard-Protokoll bleibt unverändert. Auf der Leitung sind nur normale WireGuard-Pakete zu sehen.
+
+1. **Login-Tunnel** (UDP 51821): Er benutzt den privaten Schlüssel und den Pre-Shared Key aus dem Profil. Er endet im Serverprozess und nicht in einer Netzwerkkarte. Wer nur das Profil hat, erreicht darum nichts außer der Anmeldung.
+2. **Anmeldung:** Der Client schickt den TOTP-Code, einen neuen WireGuard-Schlüssel und einen neuen ML-KEM-1024-Schlüssel. Stimmt der Code, trägt der Server den Client für diese Sitzung ein.
+3. **Daten-Tunnel** (UDP 51820): Beide Seiten leiten aus ML-KEM den Pre-Shared Key dieses Tunnels ab. Er ist damit durch X25519 und ML-KEM-1024 geschützt. Alle zehn Minuten handeln sie einen neuen Schlüssel aus.
+
+Der Server nutzt WireGuard im Linux-Kernel, falls vorhanden, sonst wireguard-go. Windows nutzt den offiziellen Treiber WireGuardNT und den Tunnel-Code des offiziellen Clients, macOS nutzt wireguard-go.
+
+**Post-Quanten-Kryptografie:** Für WireGuard v2 gibt es noch keine Spezifikation (Stand Dezember 2026). Bis dahin ist der Pre-Shared Key der vorgesehene Platz für einen Post-Quanten-Schlüssel, und genau dort setzt DualGuard an. Das Protokoll trägt eine Versionsnummer, damit ein späterer Wechsel möglich ist.
+
+## Server einrichten
+
+```sh
+sudo apt install ./dualguard-server_*_amd64.deb
+sudo dualguard-server init --endpoint vpn.example.com --routes "0.0.0.0/0, ::/0" --dns 10.99.0.1
+sudo nano /etc/dualguard/server.conf        # PostUp und PostDown, siehe unten
+sudo systemctl restart dualguard-server
+sudo dualguard-server user add max          # schreibt max.dualguard und zeigt den QR-Code
+```
+
+Unter RHEL, AlmaLinux und Rocky Linux heißt der erste Schritt `sudo dnf install ./dualguard-server-*.x86_64.rpm`. rpm-Pakete starten den Dienst nicht von selbst, nach `init` folgt deshalb `sudo systemctl enable --now dualguard-server`. Für den Client gilt dasselbe mit `dualguard`. Das Server-Paket setzt das Kernelmodul `wireguard` voraus. Der Standard-Kernel von EL9 bringt es mit, auf Session Smart Routern liefert es das Paket `kmod-wireguard`.
+
+Die Firewall muss UDP 51820 und 51821 durchlassen, dazu TCP 51821 auf der Schnittstelle `dualguard0`. Für Passkeys und das [VPN über TLS](#vpn-über-tls) kommt TCP 443 dazu.
+
+Sollen Clients andere Netze erreichen, braucht der Server zwei Dinge:
+
+- `net.ipv4.ip_forward=1`
+- Firewall-Regeln in `PostUp` und `PostDown`. Die angelegte `server.conf` enthält sie auskommentiert. Ersetze darin `eth0` durch die Netzwerkkarte zu diesen Netzen und `10.99.0.0/24` durch dein VPN-Netz. Die erste Regel ist NAT. Die beiden anderen lassen den Verkehr durch, wenn die Kette `FORWARD` sonst alles verwirft. Das ist zum Beispiel so, wenn Docker auf dem Server läuft. Eine eigene nft-Tabelle mit `accept` hilft dann nicht, weil das Paket trotzdem an der Kette von Docker scheitert.
+
+Die Uhr des Servers muss stimmen, sonst lehnt er richtige Codes ab. In diesem Fall steht die Abweichung im Protokoll (`journalctl -u dualguard-server`).
+
+Schicke das Profil und den QR-Code auf getrennten Wegen. Das Profil enthält das TOTP-Geheimnis absichtlich nicht. Jedes Gerät braucht einen eigenen Benutzer, zum Beispiel `max-laptop`, denn eine neue Anmeldung beendet die alte Sitzung.
+
+Weitere Befehle: `status`, `kick NAME`, `user list`, `user remove NAME`, `reload`.
+
+| Einstellung in `[Server]` | Vorgabe | Bedeutung |
+| --- | --- | --- |
+| `SessionLifetime` | `12h` | Danach ist ein neuer Code nötig |
+| `KeyRenewal` | `10m` | Abstand der ML-KEM-Erneuerung |
+| `Port`, `LoginPort` | 51820, 51821 | UDP-Ports |
+| `Routes`, `DNS`, `MTU` | | Erhält der Client bei der Anmeldung. Ist `DNS` gesetzt, beantwortet es alle Anfragen |
+| `WebURL`, `WebListen`, `WebTLS` | | Siehe „Passkeys“ |
+| `Fallback` | `no` | Siehe „VPN über TLS“ |
+| `APIListen`, `APITLS` | | Siehe „REST-API“ |
+| `UIListen`, `UITLS` | | Siehe „Management-UI“ |
+| `PostUp`, `PostDown` | | Shell-Befehle, `%i` ist die Schnittstelle |
+
+`reload` übernimmt nur Benutzer, API-Tokens und den Zugang zur Management-UI. Andere Änderungen brauchen einen Neustart.
+
+**Neustart und Upgrade:** Bestehende Sitzungen laufen weiter, auch beim Einspielen eines neuen Pakets. Der neue Prozess übernimmt die Schlüssel der Sitzungen aus `/run/dualguard-server/sessions.json` und meldet sich von selbst bei den Clients. Diese merken nur eine kurze Unterbrechung. Neue `Routes`, `DNS` und `MTU` erhalten sie erst bei der nächsten Anmeldung. Neu anmelden muss man sich nach einem Neustart des Rechners, wenn sich `Port` oder die erste Adresse in `Address` ändert und wenn der eigene Eintrag geändert wurde. Einzelne Sitzungen beendet `kick NAME`, alle zusammen dieser Weg:
+
+```sh
+sudo systemctl stop dualguard-server
+sudo rm /run/dualguard-server/sessions.json
+sudo systemctl start dualguard-server
+```
+
+Für Session Smart Router gibt es [Salt States](salt/README.md).
+
+## Passkeys
+
+Statt eines TOTP-Codes kann ein Passkey die Anmeldung bestätigen, zum Beispiel per Touch ID, Windows Hello oder Handy. Dafür öffnet der Client eine Seite des Servers im Browser. Der Server braucht eine Domain mit TLS-Zertifikat:
+
+```ini
+[Server]
+WebURL = https://vpn.example.com
+```
+
+| Einstellung | Vorgabe | Bedeutung |
+| --- | --- | --- |
+| `WebURL` | | Öffentliche Adresse der Anmeldeseite. Ohne sie gibt es keine Passkeys |
+| `WebListen` | `:443` | Adresse und Port, auf denen der Server lauscht |
+| `WebTLS` | `auto` | `auto` holt ein Zertifikat von Let's Encrypt und stimmt deren Nutzungsbedingungen zu. Dafür muss TCP 443 der Domain zu diesem Server führen. `off` ist für einen Reverse Proxy auf demselben Rechner. Zwei Pfade stehen für Zertifikat und Schlüssel |
+
+Hinter einem Reverse Proxy sieht das so aus: `WebListen = 127.0.0.1:8443` und `WebTLS = off`.
+
+Danach braucht der Server einen Neustart. Die Benutzer richten ihre Passkeys selbst ein:
+
+1. Mit dem TOTP-Code verbinden.
+2. In der App „Passkey einrichten…“ wählen, unter Linux `dualguard passkey`.
+3. Mit einem neuen Code bestätigen. Der Code der Anmeldung gilt kein zweites Mal, also auf den nächsten warten.
+4. Der Browser öffnet die Seite des Servers, auf der man den Passkey anlegt. Der Link gilt zehn Minuten und nur einmal.
+
+| Passkey einrichten | Anmelden |
+| --- | --- |
+| ![Seite des Servers: Passkey einrichten](docs/passkey-register.png) | ![Seite des Servers: Am VPN anmelden](docs/passkey-login.png) |
+
+Für Benutzer ohne TOTP erzeugt der Administrator mit `sudo dualguard-server user passkey max` einen Link. Er gilt 24 Stunden und nur einmal. `--remove` löscht alle Passkeys des Benutzers. Wer die Zeile `TOTP` eines Benutzers aus der Konfiguration entfernt, lässt für ihn nur noch Passkeys zu.
+
+Ein Passkey gehört fest zur Domain. Ändert sie sich, müssen alle Benutzer neue Passkeys einrichten.
+
+## VPN über TLS
+
+Gastnetze und öffentliche WLANs sperren oft alles außer Webseiten. Für diesen Fall kann der Server das VPN zusätzlich über TCP 443 anbieten:
+
+```ini
+[Server]
+Fallback = yes
+```
+
+Danach braucht der Server einen Neustart. Der Weg teilt sich den Port mit der Passkey-Seite und benutzt deren Einstellungen `WebListen` und `WebTLS`. Eine Domain ist nicht nötig: Ohne `WebURL` gilt die Adresse aus `Endpoint`, und der Server erzeugt sich selbst ein Zertifikat.
+
+**UDP bleibt der Normalfall.** Der Client nimmt TLS nur, wenn der Server bei der Anmeldung vier Sekunden lang nicht über UDP antwortet oder wenn UDP während einer Sitzung ausfällt. Der Wechsel in einer laufenden Sitzung dauert etwa 20 Sekunden und braucht keinen neuen Code. Spätestens nach einigen Minuten prüft der Client, ob UDP wieder geht, und wechselt zurück. Ob TLS in Gebrauch ist, zeigt der Zusatz `(TLS)` hinter der Serveradresse, im Client und in `dualguard-server status`.
+
+**Profile:** Neue Profile enthalten die Adresse als `Fallback`. Bestehende Profile erhalten sie bei der nächsten Anmeldung über UDP. Clients vor dieser Funktion können neue Profile nicht importieren, bitte zuerst aktualisieren. `Fallback = off` im Profil schaltet den Weg für diesen Client ab.
+
+**Sicherheit:** In der TLS-Verbindung stecken dieselben WireGuard-Pakete wie sonst in UDP. Verschlüsselung und Prüfung des Servers bleiben Aufgabe von WireGuard. Deshalb prüft der Client das TLS-Zertifikat nicht. Der Server beantwortet Anfragen nur, wenn sie seinen öffentlichen Schlüssel aus dem Profil kennen.
+
+**Reverse Proxy:** Er muss WebSocket durchlassen und darf ruhige Verbindungen nicht vorzeitig beenden. Für nginx:
+
+```nginx
+location /tunnel/ {
+    proxy_pass http://127.0.0.1:8443;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 1h;
+}
+```
+
+**Grenzen:** TLS ist bei Paketverlust deutlich langsamer als UDP. In Netzen mit Anmeldeseite muss man sich dort zuerst anmelden. Netze, die nur einen eingetragenen HTTP-Proxy zulassen, funktionieren nicht.
+
+## WireGuard-App ohne zweiten Faktor
+
+Ein Smartphone oder ein anderes Gerät kann sich auch mit der normalen WireGuard-App verbinden. Dafür legt man es ausdrücklich als WireGuard-Gerät an:
+
+```sh
+sudo dualguard-server user add max-phone --wireguard    # schreibt max-phone.conf und zeigt den QR-Code
+```
+
+Den QR-Code scannt man mit der App, oder man importiert dort die `.conf`. In der Management-UI gibt es beim Anlegen dafür ein Kästchen, in der REST-API das Feld `wireguard`.
+
+- **Kein zweiter Faktor:** Wer die Datei, den QR-Code oder das entsperrte Gerät hat, kommt ins VPN. Das Gerät bleibt zugelassen, bis man es mit `user remove` entfernt. `kick`, TOTP und Passkeys gibt es dafür nicht. Alle anderen Benutzer brauchen weiterhin ihren zweiten Faktor.
+- **Schlüssel:** Der Pre-Shared Key ist fest. DualGuard handelt mit dem Gerät keinen neuen ML-KEM-Schlüssel aus. Wer die `.conf` kennt, kennt auch diesen Schlüssel, gegen Quantencomputer schützt er dann nicht mehr.
+- **`TunnelKey`:** Mit dem ersten Gerät bekommt der Daten-Tunnel einen dauerhaften Schlüssel in `server.conf`. Bestehende Sitzungen laufen dabei weiter. Wer die Zeile entfernt oder ändert, macht alle `.conf`-Dateien ungültig.
+- **Vorgaben des Servers:** `Endpoint`, `Port`, `Routes`, `DNS` und `MTU` stehen fest in der `.conf`. Ändern sie sich auf dem Server, muss man das im Gerät nachtragen. Ohne gespeicherten privaten Schlüssel legt man das Gerät dafür neu an.
+- **Standby-Server:** Die Geräte funktionieren dort ohne neue Einrichtung, sobald der Hostname auf ihn zeigt. Die App löst den Namen nur beim Verbinden auf, man muss also einmal aus- und wieder einschalten. Beide Server brauchen eine Version, die WireGuard-Geräte kennt.
+
+`status` zeigt für Geräte statt des Sitzungsendes `never (WireGuard device)`.
+
+## Management-UI
+
+Die Benutzer lassen sich auch im Browser verwalten: anlegen und entfernen, Profil herunterladen, QR-Code anzeigen, Link für einen Passkey erzeugen, Sitzung beenden. Die Management-UI ist aus, bis `UIListen` gesetzt ist:
+
+```ini
+[Server]
+UIListen = :8445
+UITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
+```
+
+```sh
+sudo dualguard-server ui setup                  # fragt nach einem Passwort und zeigt den QR-Code
+sudo systemctl restart dualguard-server         # nur nach Änderungen in [Server] nötig
+```
+
+Danach meldet man sich unter `https://vpn.example.com:8445` mit dem Passwort und einem Code aus der Authenticator-App an.
+
+| Befehl | Wirkung |
+| --- | --- |
+| `ui setup` | Setzt Passwort und TOTP-Geheimnis neu und zeigt den QR-Code. Bestehende Anmeldungen enden |
+| `ui totp` | Zeigt QR-Code und TOTP-Geheimnis noch einmal |
+| `ui remove` | Entfernt den Zugang und alle gespeicherten privaten Schlüssel |
+
+![Liste der Benutzer in der Management-UI](docs/ui-users.png)
+
+![Ein Benutzer mit Profil und QR-Code](docs/ui-user.png)
+
+**Sprache:** Die Seite ist auf Deutsch oder Englisch, je nach Browser. Der Knopf „English“ oder „Deutsch“ oben rechts schaltet um, und der Browser merkt sich die Wahl. In derselben Sprache stehen die Kommentare in den Profilen, die man dort herunterlädt. Die Kommandozeile des Servers ist englisch, auch in den Profilen von `user add`. Bei der REST-API entscheidet das Feld `language`.
+
+**Private Schlüssel:** Solange `UIListen` gesetzt ist, speichert der Server die privaten Schlüssel neuer Benutzer in `server.conf`, auch wenn sie über Kommandozeile oder REST-API angelegt werden. Nur so kann er ein Profil später noch einmal ausgeben. Wer den Server oder die UI übernimmt, hat damit auch die Zugänge aller dieser Benutzer. Für Benutzer aus der Zeit davor fehlt der Schlüssel. Bei ihnen erstellt „Neues Profil…“ einmalig neue Schlüssel. Das alte Profil und die Passkeys des Benutzers gelten dann nicht mehr, die Authenticator-App bleibt eingerichtet.
+
+**Erreichbarkeit:** `UITLS` hat dieselben Werte wie `WebTLS` und übernimmt dessen Einstellung, wenn es fehlt. Der Port sollte nicht aus dem ganzen Internet erreichbar sein. Mit der VPN-Adresse des Servers, zum Beispiel `UIListen = 10.99.0.1:8445`, ist die UI nur durch den Tunnel erreichbar. Mit `UIListen = 127.0.0.1:8445` und `UITLS = off` kommt man über einen SSH-Tunnel (`ssh -L 8445:127.0.0.1:8445 SERVER`) oder einen Reverse Proxy auf demselben Rechner heran. Der Proxy muss `X-Forwarded-For` und `X-Forwarded-Proto` setzen.
+
+Nach 30 Minuten ohne Eingabe, nach 12 Stunden und bei einem Neustart des Servers endet die Anmeldung. Nach fünf Fehlversuchen muss die Adresse, von der sie kamen, eine Minute warten, danach jedes Mal doppelt so lange bis zu einer Stunde.
+
+## REST-API
+
+Ein anderes Programm kann die Benutzer über HTTPS verwalten. Die API ist aus, bis `APIListen` gesetzt ist:
+
+```ini
+[Server]
+APIListen = :8444
+APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
+```
+
+`APITLS` hat dieselben Werte wie `WebTLS` und übernimmt dessen Einstellung, wenn es fehlt. Ohne TLS (`off`) lauscht die API nur auf `127.0.0.1`. Der Port sollte nur für das Verwaltungsprogramm und den Standby-Server offen sein.
+
+```sh
+sudo dualguard-server token add verwaltung      # zeigt das Token einmal an
+sudo systemctl restart dualguard-server         # nur nach Änderungen in [Server] nötig
+
+curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.example.com:8444/v1/users
+```
+
+| Anfrage | Wirkung |
+| --- | --- |
+| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys und Verbindung |
+| `GET /v1/users/NAME` | Ein Benutzer |
+| `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch |
+| `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
+| `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
+| `POST /v1/users/NAME/passkey-link` | Link zum Einrichten eines Passkeys, gilt 24 Stunden |
+| `DELETE /v1/users/NAME/passkeys` | Löscht alle Passkeys des Benutzers |
+| `DELETE /v1/users/NAME/session` | Beendet die Sitzung |
+
+Die Antwort beim Anlegen enthält unter `profile` den Inhalt der Profildatei, bei WireGuard-Geräten den der `.conf` und des QR-Codes, und unter `totp_url` den Inhalt des QR-Codes. Beides gibt die API nur dieses eine Mal heraus. Den privaten Schlüssel speichert der Server nur für die Management-UI. Fehler kommen mit passendem HTTP-Status als `{"error": "…"}`, zum Beispiel 409 für einen vorhandenen Namen.
+
+Änderungen gelten sofort und stehen in `server.conf`. Kommandozeile und API lassen sich darum gemischt verwenden. Weitere Befehle: `token list`, `token remove NAME`.
+
+## Standby-Server
+
+Ein zweiter Server holt sich jede Minute Konfiguration, Benutzer und Passkeys vom ersten. Er bleibt aus, bis er übernehmen soll. Weil er dieselben Schlüssel hat, gelten Profile, TOTP und Passkeys dort weiter, ebenso der Zugang zur Management-UI. Beide Server brauchen dieselbe Version von DualGuard.
+
+Auf dem ersten Server muss die REST-API laufen. Er braucht ein eigenes Token für den Standby-Server:
+
+```sh
+sudo dualguard-server token add standby --sync
+```
+
+Dieses Token gibt alle geheimen Schlüssel des Servers heraus, auch gespeicherte private Schlüssel der Benutzer. Behandle es wie ein Root-Passwort.
+
+Auf dem Standby-Server gehört das Token in `/etc/dualguard/local.conf`:
+
+```ini
+[Sync]
+From = https://vpn1.example.com:8444
+Token = …
+
+# Diese Werte ersetzen die aus der kopierten server.conf.
+[Server]
+PostUp = …
+```
+
+```sh
+sudo apt install ./dualguard-server_*_amd64.deb
+sudo systemctl disable --now dualguard-server
+sudo chmod 600 /etc/dualguard/local.conf
+sudo dualguard-server sync                                   # zur Probe
+sudo systemctl enable --now dualguard-server-sync.timer
+```
+
+`local.conf` wird nie kopiert. In den Abschnitt `[Server]` gehört, was sich zwischen den Servern unterscheidet, etwa `PostUp` mit einer anderen Netzwerkkarte. TLS-Zertifikate aus eigenen Dateien kopiert DualGuard nicht. Die Adresse in `From` muss der erste Server unter eigenem Namen haben, und sein Zertifikat muss dafür gelten.
+
+**Übernahme:** DualGuard schaltet nicht selbst um. Der erste Server muss aus sein. Dann leitet man den Hostnamen aus den Profilen oder dessen IP-Adresse auf den Standby-Server um und startet ihn:
+
+```sh
+sudo systemctl disable --now dualguard-server-sync.timer
+sudo systemctl enable --now dualguard-server
+```
+
+Alle Benutzer melden sich danach einmal neu an, nur WireGuard-Geräte nicht. Bis zu einer Minute an Änderungen kann fehlen.
+
+**Zurück:** Der alte Server hat jetzt den älteren Stand. Richte ihn zuerst selbst als Standby-Server ein und tausche dann die Rollen.
+
+## Client unter Linux
+
+```sh
+sudo apt install ./dualguard_*_amd64.deb
+sudo dualguard import max.dualguard
+sudo dualguard up          # fragt nach dem Code
+sudo dualguard up --passkey  # zeigt einen Link für den Browser auf diesem Rechner
+sudo dualguard passkey       # richtet einen Passkey ein, wenn man verbunden ist
+sudo dualguard status
+sudo dualguard down
+```
+
+Mitglieder der Gruppe `dualguard` können den Client ohne `sudo` bedienen, wenn es die Gruppe beim Start des Dienstes gibt.
+
+## Client unter Windows und macOS
+
+Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) über das Symbol. Beim Verbinden fragt die App nach dem Code oder öffnet den Browser für den Passkey.
+
+**macOS**
+
+![Fenster unter macOS mit bestehender Verbindung](docs/macos-connected.png)
+
+| Menüleiste | Verbinden | Passkey einrichten |
+| --- | --- | --- |
+| ![Menü in der Menüleiste](docs/macos-menu.png) | ![Abfrage des Codes unter macOS](docs/macos-code.png) | ![Bestätigung mit einem neuen Code unter macOS](docs/macos-register.png) |
+
+**Windows**
+
+![Fenster unter Windows mit bestehender Verbindung](docs/windows-connected.png)
+
+![Abfrage des Codes unter Windows](docs/windows-code.png)
+
+„Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
+
+## Sprache
+
+Alle Clients sprechen Deutsch und Englisch. Die Apps richten sich nach der Systemsprache, der Kommandozeilen-Client unter Linux nach der Locale (`LC_ALL`, `LC_MESSAGES`, `LANG`). Befehle, Optionen und die Namen der Einstellungen sind immer englisch. Skripte, die Ausgaben auswerten, setzen am besten `LC_ALL=C`. Die Kommandozeile des Servers ist englisch, seine Webseiten folgen der Sprache des Browsers.
+
+## Profile bearbeiten
+
+In der App geht das über „Bearbeiten…“, unter Linux mit `dualguard edit NAME`. Die geheimen Schlüssel erscheinen als `(hidden)` und bleiben erhalten, solange man diese Zeilen nicht ändert. Diese Einstellungen ergänzen oder ersetzen die Vorgaben des Servers:
+
+| Einstellung in `[Profile]` | Bedeutung |
+| --- | --- |
+| `Routes` | Nur diese Netze gehen durch den Tunnel |
+| `DNS` | Eigene DNS-Server. `none` behält die DNS-Server des Computers |
+| `Fallback` | Adresse für das VPN über TLS. Sie kommt vom Server, `off` schaltet den Weg ab |
+
+Änderungen gelten ab der nächsten Verbindung.
+
+### Lokales Netz unter Windows
+
+Geht der gesamte Verkehr durch den Tunnel, sperrt Windows alles andere, auch das lokale Netz. Drucker, Netzlaufwerke und RDP von einem Rechner nebenan funktionieren dann nicht. Das Kästchen „Lokales Netz erlauben“ in der App hebt die Sperre für private Adressen auf (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`). Es wirkt sofort, auch bei bestehender Verbindung, und steht im Profil als `LocalNetwork = yes`.
+
+Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN einen eigenen DNS-Server vorgibt. Erreichbar sind nur Geräte im selben Subnetz, denn die übrigen privaten Adressen gehen durch den Tunnel. In einem fremden WLAN sollte das Kästchen aus sein.
+
+![Profil bearbeiten unter macOS](docs/macos-editor.png)
+
+![Profil bearbeiten unter Windows](docs/windows-editor.png)
+
+Die Pakete sind noch nicht signiert. Windows SmartScreen und macOS Gatekeeper warnen deshalb. Zum Signieren unter macOS setzt man `APP_IDENTITY` und `PKG_IDENTITY` für `packaging/macos/build.sh`.
+
+## Herkömmliche WireGuard-Server
+
+Der Client verbindet sich auch mit normalen WireGuard-Servern. Importiere dazu deren Konfiguration (`.conf`) wie ein anderes Profil, unter Linux mit `dualguard import wg0.conf [NAME]`. Ohne `NAME` heißt das Profil wie die Datei. Beim Verbinden fragt der Client nach keinem Code, denn diese Server kennen **keine zweite Anmeldung** und auch keinen Post-Quanten-Schlüssel von DualGuard. Es ist immer nur ein Profil verbunden.
+
+| Einstellung | Verhalten |
+| --- | --- |
+| `PrivateKey`, `Address`, `DNS`, `MTU`, `ListenPort` | Wie bei WireGuard, auch mit Suchdomains in `DNS` |
+| `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive` | Wie bei WireGuard, auch mit mehreren `[Peer]` |
+| `PreUp`, `PostUp`, `PreDown`, `PostDown` | Werden beim Import entfernt. Der Dienst läuft mit Systemrechten und führt keine Befehle aus fremden Dateien aus |
+| `SaveConfig`, `FwMark` | Werden beim Import entfernt |
+| `Table` | Nur `auto`, sonst lehnt der Client die Datei ab |
+| `Name`, `LocalNetwork` | Ergänzungen von DualGuard, erscheinen beim Bearbeiten |
+
+Der Client meldet eine Verbindung erst, wenn ein Server geantwortet hat. Hostnamen löst er nur beim Verbinden auf. Bekommt der Server eine neue Adresse, muss man sich neu verbinden. Den Leckschutz unter Windows gibt es wie beim offiziellen Client nur mit einem einzigen `[Peer]` und `0.0.0.0/0` oder `::/0`.
+
+## Verhalten bei Unterbrechungen
+
+Bricht die Verbindung ab oder läuft die Sitzung ab, bleibt der Tunnel bestehen, bis man sich neu anmeldet oder trennt. So verlässt kein Verkehr unbemerkt das VPN. Nach einem Netzwechsel oder dem Aufwachen verbindet sich WireGuard innerhalb der Sitzung von selbst. Sperrt das neue Netz UDP, wechselt der Client zu TLS, wenn der Server das anbietet.
+
+## Grenzen
+
+- Wer ein Profil stiehlt, kann die Anmeldung dieses Benutzers durch falsche Codes bis zu einer Stunde sperren. Nach fünf falschen Codes dauert die Sperre eine Minute und verdoppelt sich danach.
+- Sitzungen und Sperren liegen nur im Speicher des Servers.
+- Unter Windows und macOS dürfen alle lokal angemeldeten Benutzer den Client bedienen.
+- Es hat noch keine unabhängige Sicherheitsprüfung stattgefunden.
+
+## Entwicklung
+
+```sh
+go test ./...
+go build -o bin/ ./cmd/dualguard ./cmd/dualguard-server
+sudo test/e2e.sh bin                    # Client, Server und LAN in Netzwerk-Namespaces
+sudo test/fallback.sh bin               # VPN über TLS, wenn UDP gesperrt ist
+sudo test/wireguard.sh bin              # Client mit normalen WireGuard-Servern
+sudo test/device.sh bin                 # Server mit einem normalen WireGuard-Client
+packaging/linux/build.sh 0.1.0 amd64
+packaging/windows/build.sh 0.1.0        # auf Linux, braucht mingw-w64 und nsis
+packaging/macos/build.sh 0.1.0          # auf einem Mac
+```
+
+„WireGuard“ ist eine eingetragene Marke von Jason A. Donenfeld. Dieses Projekt gehört nicht dazu.
+
+## Lizenz
+
+[MIT](LICENSE)

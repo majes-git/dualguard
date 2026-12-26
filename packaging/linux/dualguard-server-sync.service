@@ -1,0 +1,9 @@
+[Unit]
+Description=Copy users and configuration to this DualGuard standby server
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/dualguard/local.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/dualguard-server sync

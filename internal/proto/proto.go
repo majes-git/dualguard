@@ -1,0 +1,174 @@
+// Package proto is the login protocol between client and server.
+//
+// The protocol does not change WireGuard. It runs inside standard WireGuard
+// tunnels and only produces the keys for another standard WireGuard tunnel:
+//
+//  1. The login tunnel uses the long-term key and the pre-shared key from the
+//     profile of the user. It ends in the server process, not in a network
+//     interface, so it leads nowhere but to the login service.
+//  2. In it the client sends the TOTP code, a fresh WireGuard public key and a
+//     fresh ML-KEM-1024 encapsulation key.
+//  3. If the code is right, the server encapsulates to that key. Both sides
+//     derive the pre-shared key of the data tunnel from the result.
+//
+// The data tunnel is therefore protected by X25519 and by ML-KEM-1024. While
+// it is up, the client renews its pre-shared key regularly through the data
+// tunnel itself.
+package proto
+
+import (
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+const (
+	Version        = 1
+	Port           = 51821 // TCP port of the service inside the tunnels
+	MaxMessageSize = 16 << 10
+	Timeout        = 10 * time.Second
+	LoginMTU       = 1280
+
+	KeyExchange = "X25519 + ML-KEM-1024"
+)
+
+const (
+	TypeLogin   = "login"
+	TypePasskey = "passkey" // asks for a login page
+	TypeRenew   = "renew"
+	TypeLogout  = "logout"
+
+	// TypeRegister asks for a page that adds a passkey. It needs a session and
+	// a new code.
+	TypeRegister = "register"
+)
+
+// Error codes of a Response.
+const (
+	ErrWrongCode   = "wrong_code"
+	ErrCodeReused  = "code_reused"
+	ErrLocked      = "locked"
+	ErrNoPasskey   = "no_passkey"
+	ErrNoCode      = "no_code" // the user can only use a passkey
+	ErrNoSession   = "no_session"
+	ErrBadRequest  = "bad_request"
+	ErrVersion     = "version"
+	ErrServerFault = "server_fault"
+)
+
+type Request struct {
+	Version          int    `json:"version"`
+	Type             string `json:"type"`
+	Code             string `json:"code,omitempty"`              // login, register
+	Proof            []byte `json:"proof,omitempty"`             // login with a passkey, instead of the code
+	Callback         string `json:"callback,omitempty"`          // passkey, port and path of the client on 127.0.0.1
+	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
+	Token            []byte `json:"token,omitempty"`             // renew, logout, register
+	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
+}
+
+type Response struct {
+	Error      string   `json:"error,omitempty"`
+	RetryAfter int      `json:"retry_after,omitempty"` // seconds
+	Time       int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
+	Ciphertext []byte   `json:"ciphertext,omitempty"`  // ML-KEM
+	URL        string   `json:"url,omitempty"`         // passkey, register; page for the browser
+	Session    *Session `json:"session,omitempty"`     // login
+}
+
+// Session is what the client needs to configure the data tunnel, except for
+// the host of the endpoint and the pre-shared key.
+type Session struct {
+	Token      []byte         `json:"token"`
+	PublicKey  []byte         `json:"public_key"`
+	Port       uint16         `json:"port"`
+	Service    netip.Addr     `json:"service"` // address for requests through the tunnel
+	Addresses  []netip.Prefix `json:"addresses"`
+	Routes     []netip.Prefix `json:"routes"`
+	DNS        []netip.Addr   `json:"dns,omitempty"`
+	MTU        int            `json:"mtu"`
+	Lifetime   int            `json:"lifetime"`           // seconds
+	RenewEvery int            `json:"renew_every"`        // seconds
+	Register   bool           `json:"register,omitempty"` // the user can add passkeys
+	Fallback   string         `json:"fallback,omitempty"` // address of the VPN over TLS
+}
+
+func WriteMessage(w io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+func ReadMessage(r io.Reader, v any) error {
+	return json.NewDecoder(io.LimitReader(r, MaxMessageSize)).Decode(v)
+}
+
+// Do sends a request over a new connection and waits for the response.
+func Do(conn net.Conn, req *Request) (*Response, error) {
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(Timeout))
+	req.Version = Version
+	if err := WriteMessage(conn, req); err != nil {
+		return nil, err
+	}
+	var resp Response
+	if err := ReadMessage(conn, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+var loginPrefix = [6]byte{0xfd, 0x77, 0x67, 0x32, 0x66, 0x61}
+
+// LoginServerAddr is the address of the server in every login tunnel.
+var LoginServerAddr = netip.AddrFrom16([16]byte{0xfd, 0x77, 0x67, 0x32, 0x66, 0x61, 15: 1})
+
+// LoginAddr is the address of a user in the login tunnel. It follows from the
+// public key, so it needs no configuration.
+func LoginAddr(publicKey wgtypes.Key) netip.Addr {
+	sum := sha256.Sum256(append([]byte("dualguard login address"), publicKey[:]...))
+	var a [16]byte
+	copy(a[:], sum[:])
+	copy(a[:], loginPrefix[:])
+	return netip.AddrFrom16(a)
+}
+
+// PresharedKey derives the pre-shared key of the data tunnel from the ML-KEM
+// shared secret and binds it to the whole exchange.
+func PresharedKey(sharedSecret []byte, client, server wgtypes.Key, encapsulationKey, ciphertext, token []byte) (wgtypes.Key, error) {
+	transcript := sha256.New()
+	for _, part := range [][]byte{client[:], server[:], encapsulationKey, ciphertext, token} {
+		sum := sha256.Sum256(part)
+		transcript.Write(sum[:])
+	}
+	b, err := hkdf.Key(sha256.New, sharedSecret, transcript.Sum(nil), "dualguard v1 preshared key", wgtypes.KeyLen)
+	if err != nil {
+		return wgtypes.Key{}, err
+	}
+	return wgtypes.NewKey(b)
+}
+
+// Key converts a key from a message.
+func Key(b []byte) (wgtypes.Key, error) {
+	k, err := wgtypes.NewKey(b)
+	if err == nil && k == (wgtypes.Key{}) {
+		err = errors.New("key is zero")
+	}
+	return k, err
+}
+
+// Valid checks what the client is about to configure.
+func (s *Session) Valid() bool {
+	return len(s.Token) > 0 && s.Port != 0 && s.Service.IsValid() && len(s.Addresses) > 0 && len(s.Routes) > 0 &&
+		s.MTU >= 576 && s.MTU <= 9000 && s.Lifetime > 0 && s.RenewEvery > 0
+}

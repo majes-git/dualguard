@@ -1,0 +1,93 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/server"
+)
+
+// fakeVPN remembers the users of the last reload.
+type fakeVPN struct{ users []*conf.User }
+
+func (f *fakeVPN) Reload(c *conf.Server) error                 { f.users = c.Users; return nil }
+func (f *fakeVPN) Status() ([]server.UserStatus, error)        { return nil, nil }
+func (f *fakeVPN) Kick(name string) error                      { return server.ErrNotConnected }
+func (f *fakeVPN) Passkey(name string, _ bool) (string, error) { return "", server.ErrNoWebURL }
+
+func TestAPIChangesUsersConcurrently(t *testing.T) {
+	dir := t.TempDir()
+	configPath, stateDir, runtimeDir, socketPath = filepath.Join(dir, "server.conf"), dir, dir, filepath.Join(dir, "none")
+	if err := initialize([]string{"--endpoint", "vpn.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeConfig(func(data []byte) ([]byte, error) {
+		return append(data, conf.FormatToken("tool", "secret", conf.RoleUsers)...), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vpn := &fakeVPN{}
+	handler := newDaemon(vpn, c).api()
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Go(func() {
+			if w := request("POST", "/v1/users", `{"name": "`+name+`"}`); w.Code != http.StatusCreated {
+				t.Errorf("%s: %d %s", name, w.Code, w.Body)
+			}
+		})
+	}
+	wg.Wait()
+	var list struct{ Users []apiUser }
+	if err := json.Unmarshal(request("GET", "/v1/users", "").Body.Bytes(), &list); err != nil || len(list.Users) != len(names) {
+		t.Errorf("users: %+v, %v", list, err)
+	}
+	if len(vpn.users) != len(names) {
+		t.Errorf("the server has %d users", len(vpn.users))
+	}
+
+	w := request("POST", "/v1/users", `{"name": "passkey", "totp": false}`)
+	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "totp_url") {
+		t.Errorf("user without TOTP: %d %s", w.Code, w.Body)
+	}
+	w = request("POST", "/v1/users", `{"name": "phone", "wireguard": true}`)
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"profile":"[Interface]`) ||
+		!strings.Contains(w.Body.String(), `"wireguard":true,"totp":false`) || strings.Contains(w.Body.String(), "totp_url") {
+		t.Errorf("WireGuard device: %d %s", w.Code, w.Body)
+	}
+	for _, test := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"POST", "/v1/users", `{"name": "x", "unknown": 1}`, http.StatusBadRequest},
+		{"POST", "/v1/users", `{"name": "x", "wireguard": true, "totp": true}`, http.StatusBadRequest},
+		{"POST", "/v1/users/phone/totp", "", http.StatusConflict},
+		{"POST", "/v1/users/a/totp", "", http.StatusOK},
+		{"POST", "/v1/users/nobody/totp", "", http.StatusNotFound},
+		{"DELETE", "/v1/users/a", "", http.StatusNoContent},
+		{"DELETE", "/v1/users/a", "", http.StatusNotFound},
+		{"GET", "/v1/users/a", "", http.StatusNotFound},
+	} {
+		if w := request(test.method, test.path, test.body); w.Code != test.status {
+			t.Errorf("%s %s: %d %s", test.method, test.path, w.Code, w.Body)
+		}
+	}
+}

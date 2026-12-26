@@ -1,0 +1,584 @@
+// Package server is the VPN server: it lets users log in and gives them a
+// WireGuard session.
+package server
+
+import (
+	"crypto/mlkem"
+	"crypto/rand"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/netip"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/passkey"
+	"github.com/majes-git/dualguard/internal/proto"
+	"github.com/majes-git/dualguard/internal/relay"
+	"github.com/majes-git/dualguard/internal/totp"
+	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+const maxConnections = 64
+
+var (
+	ErrNoWebURL     = errors.New("passkeys need WebURL in the configuration and a restart of the server")
+	ErrNotConnected = errors.New("not connected")
+	ErrDevice       = errors.New("this is a WireGuard device, which has no login and no second factor. It stays admitted until you remove it")
+)
+
+type user struct {
+	*conf.User
+	verifier *totp.Verifier
+	session  *session // of a WireGuard device it exists all the time
+	busy     bool     // a request is in progress
+}
+
+type session struct {
+	token        []byte
+	publicKey    wgtypes.Key
+	presharedKey wgtypes.Key
+	endpoint     netip.AddrPort // of the client, may be outdated
+	started      time.Time
+	expires      time.Time
+}
+
+type Server struct {
+	Relay *relay.Server // may be nil; only used to show where clients are
+
+	mu                    sync.Mutex
+	conf                  *conf.Server
+	users                 map[wgtypes.Key]*user
+	dev                   wg.Device
+	login                 *wg.Netstack
+	file                  string // for the sessions, may be empty
+	closing               bool
+	answered              time.Time        // last answer to a client
+	checked               time.Time        // last look at the endpoints
+	privateKey, publicKey wgtypes.Key      // of dev
+	passkeys              *passkey.Service // may be nil
+	slots                 chan struct{}
+	closed                chan struct{}
+}
+
+// New starts serving on an interface that has its addresses but no
+// WireGuard configuration yet. Without passkeys, users need TOTP codes. The
+// sessions continue after a restart if there is a file for them.
+func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, sessions string) (*Server, error) {
+	key, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		return nil, err
+	}
+	state := loadState(sessions, c)
+	if state != nil {
+		key = state.PrivateKey
+	} else if c.TunnelKey != (wgtypes.Key{}) {
+		key = c.TunnelKey
+	}
+	if err := dev.Configure(key, c.Port, 0); err != nil {
+		return nil, err
+	}
+	login, err := wg.NewNetstack(proto.LoginServerAddr, proto.LoginMTU, c.PrivateKey, c.LoginPort)
+	if err != nil {
+		return nil, fmt.Errorf("login port: %w", err)
+	}
+	s := &Server{
+		passkeys: passkeys, conf: c, dev: dev, login: login, file: sessions,
+		privateKey: key, publicKey: key.PublicKey(),
+		users: map[wgtypes.Key]*user{}, slots: make(chan struct{}, maxConnections),
+		closed: make(chan struct{}),
+	}
+	l, err := login.Listen(proto.Port)
+	if err == nil {
+		err = s.setUsers(c.Users)
+	}
+	if err != nil {
+		login.Close()
+		return nil, err
+	}
+	if state != nil {
+		s.resume(state, time.Now())
+	}
+	go s.serve(l, s.userByLoginAddr, true)
+	return s, nil
+}
+
+// ServeTunnel answers the requests of connected users. The
+// listener must be bound to an address of the data interface.
+func (s *Server) ServeTunnel(l net.Listener) { s.serve(l, s.userByAddr, false) }
+
+// Close stops the server, but the sessions continue in the next one.
+func (s *Server) Close() {
+	s.drain()
+	close(s.closed)
+	s.login.Close()
+}
+
+// Expire ends the sessions that have reached their lifetime. Call it often.
+func (s *Server) Expire(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.session != nil && !u.WireGuard && !now.Before(u.session.expires) {
+			s.endSession(u, "expired")
+		}
+	}
+	if now.Sub(s.checked) >= endpointInterval {
+		s.checked = now
+		if s.updateEndpoints() {
+			s.save()
+		}
+	}
+}
+
+func (s *Server) endSession(u *user, reason string) {
+	if u.session == nil {
+		return
+	}
+	if err := s.dev.RemovePeer(u.session.publicKey); err != nil {
+		log.Printf("%s: removing peer: %v", u.Name, err)
+	}
+	u.session = nil
+	s.save()
+	log.Printf("%s: session ended (%s)", u.Name, reason)
+}
+
+// Reload applies a new list of users. Sessions of unchanged users continue.
+func (s *Server) Reload(c *conf.Server) error {
+	if err := s.setTunnelKey(c.TunnelKey); err != nil {
+		return err
+	}
+	return s.setUsers(c.Users)
+}
+
+// setTunnelKey changes the key of the data tunnel. The first WireGuard device
+// keeps the one that is in use, so this only ends sessions if somebody replaces
+// the key in the configuration.
+func (s *Server) setTunnelKey(key wgtypes.Key) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key == (wgtypes.Key{}) || key == s.privateKey {
+		return nil
+	}
+	for _, u := range s.users {
+		s.endSession(u, "new TunnelKey")
+	}
+	if err := s.dev.Configure(key, s.conf.Port, 0); err != nil {
+		return err
+	}
+	s.privateKey, s.publicKey = key, key.PublicKey()
+	return nil
+}
+
+func (s *Server) setUsers(users []*conf.User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := map[wgtypes.Key]*user{}
+	for _, cu := range users {
+		u := &user{User: cu, verifier: totp.NewVerifier(cu.TOTP)}
+		if old := s.users[cu.PublicKey]; old != nil && old.same(cu) {
+			u = old
+		} else if old != nil {
+			s.endSession(old, "user changed")
+		}
+		next[cu.PublicKey] = u
+	}
+	if s.passkeys != nil {
+		people := slices.DeleteFunc(slices.Clone(users), func(u *conf.User) bool { return u.WireGuard })
+		if err := s.passkeys.SetUsers(people); err != nil {
+			return fmt.Errorf("passkeys: %w", err)
+		}
+	}
+	for key, old := range s.users {
+		if next[key] == nil {
+			s.endSession(old, "user removed")
+			if err := s.login.RemovePeer(key); err != nil {
+				return err
+			}
+		}
+	}
+	s.users = next
+	for key, u := range next {
+		if u.WireGuard {
+			if err := s.admit(u); err != nil {
+				return err
+			}
+			continue
+		}
+		addr := proto.LoginAddr(key)
+		if err := s.login.SetPeer(&wg.Peer{
+			PublicKey: key, PresharedKey: u.PresharedKey,
+			AllowedIPs: []netip.Prefix{netip.PrefixFrom(addr, addr.BitLen())},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// admit lets a WireGuard device into the data tunnel. It can never log in. The
+// caller holds the lock.
+func (s *Server) admit(u *user) error {
+	if u.session != nil {
+		return nil
+	}
+	if err := s.login.RemovePeer(u.PublicKey); err != nil { // of an earlier kind of user
+		return err
+	}
+	device := &session{publicKey: u.PublicKey, presharedKey: u.PresharedKey}
+	if err := s.dev.SetPeer(device.peer(u, 0)); err != nil {
+		return fmt.Errorf("%s: %w", u.Name, err)
+	}
+	u.session = device
+	return nil
+}
+
+func (u *user) same(c *conf.User) bool {
+	if u.WireGuard != c.WireGuard || u.Name != c.Name || u.PresharedKey != c.PresharedKey || string(u.TOTP) != string(c.TOTP) || len(u.Addresses) != len(c.Addresses) {
+		return false
+	}
+	for i := range u.Addresses {
+		if u.Addresses[i] != c.Addresses[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) userByLoginAddr(a netip.Addr) *user {
+	for key, u := range s.users {
+		if !u.WireGuard && proto.LoginAddr(key) == a {
+			return u
+		}
+	}
+	return nil
+}
+
+func (s *Server) userByAddr(a netip.Addr) *user {
+	for _, u := range s.users {
+		if u.WireGuard { // has nothing to ask for
+			continue
+		}
+		for _, p := range u.Addresses {
+			if p.Addr() == a {
+				return u
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) serve(l net.Listener, lookup func(netip.Addr) *user, loginTunnel bool) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			select {
+			case <-s.closed: // the network stack of the login tunnel has its own error
+				return
+			case <-time.After(time.Second):
+			}
+			log.Printf("accept: %v", err)
+			continue
+		}
+		select {
+		case s.slots <- struct{}{}:
+			go func() {
+				defer func() { <-s.slots }()
+				s.handle(c, lookup, loginTunnel)
+			}()
+		default:
+			c.Close()
+		}
+	}
+}
+
+// handle serves one request. WireGuard has authenticated the source address
+// of the connection in both tunnels.
+func (s *Server) handle(c net.Conn, lookup func(netip.Addr) *user, loginTunnel bool) {
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(proto.Timeout))
+	remote, err := netip.ParseAddrPort(c.RemoteAddr().String())
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	u := lookup(remote.Addr().Unmap())
+	if u == nil || u.busy || s.closing {
+		s.mu.Unlock()
+		return
+	}
+	u.busy = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		u.busy, s.answered = false, time.Now()
+		s.mu.Unlock()
+	}()
+
+	var req proto.Request
+	if err := proto.ReadMessage(c, &req); err != nil {
+		return
+	}
+	proto.WriteMessage(c, s.answer(u, &req, loginTunnel))
+}
+
+func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Response {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.users[u.PublicKey] != u { // removed or changed in the meantime
+		return &proto.Response{Error: proto.ErrNoSession}
+	}
+	if req.Version != proto.Version {
+		return &proto.Response{Error: proto.ErrVersion}
+	}
+	switch {
+	case req.Type == proto.TypeLogin && loginTunnel:
+		return s.logIn(u, req, time.Now())
+	case req.Type == proto.TypePasskey && loginTunnel:
+		if s.passkeys == nil {
+			return &proto.Response{Error: proto.ErrNoPasskey}
+		}
+		url, err := s.passkeys.StartLogin(u.User, req.Callback)
+		if errors.Is(err, passkey.ErrNone) {
+			return &proto.Response{Error: proto.ErrNoPasskey}
+		} else if err != nil {
+			return &proto.Response{Error: proto.ErrBadRequest}
+		}
+		return &proto.Response{URL: url}
+	case req.Type == proto.TypeRegister && !loginTunnel:
+		return s.register(u, req, time.Now())
+	case req.Type == proto.TypeRenew && !loginTunnel:
+		if !u.owns(req.Token) {
+			return &proto.Response{Error: proto.ErrNoSession}
+		}
+		psk, ciphertext, err := s.encapsulate(req.EncapsulationKey, u.session.publicKey, u.session.token)
+		if err != nil {
+			return &proto.Response{Error: proto.ErrBadRequest}
+		}
+		if err := s.dev.SetPresharedKey(u.session.publicKey, psk); err != nil {
+			log.Printf("%s: renewing key: %v", u.Name, err)
+			return &proto.Response{Error: proto.ErrServerFault}
+		}
+		u.session.presharedKey = psk
+		s.save()
+		return &proto.Response{Ciphertext: ciphertext}
+	case req.Type == proto.TypeLogout:
+		if u.owns(req.Token) {
+			// let the response leave through the tunnel first
+			ended := u.session
+			time.AfterFunc(500*time.Millisecond, func() {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if u.session == ended {
+					s.endSession(u, "logout")
+				}
+			})
+		}
+		return &proto.Response{}
+	}
+	return &proto.Response{Error: proto.ErrBadRequest}
+}
+
+func (u *user) owns(token []byte) bool {
+	return u.session != nil && time.Now().Before(u.session.expires) &&
+		subtle.ConstantTimeCompare(u.session.token, token) == 1
+}
+
+// checkCode uses up a TOTP code. It returns nil if the code is right.
+func (u *user) checkCode(code string, now time.Time, purpose string) *proto.Response {
+	if u.TOTP == nil {
+		return &proto.Response{Error: proto.ErrNoCode}
+	}
+	err := u.verifier.Verify(code, now)
+	if err == nil {
+		return nil
+	}
+	log.Printf("%s: %s refused: %v", u.Name, purpose, err)
+	var locked *totp.LockedError
+	switch {
+	case errors.As(err, &locked):
+		return &proto.Response{Error: proto.ErrLocked, RetryAfter: int(locked.RetryAfter.Seconds()) + 1}
+	case errors.Is(err, totp.ErrReused):
+		return &proto.Response{Error: proto.ErrCodeReused}
+	}
+	if offset, found := u.verifier.FindOffset(code, now); found {
+		log.Printf("%s: the code is right for a clock that differs by %v, check the time of this server and of the authenticator", u.Name, offset)
+	}
+	return &proto.Response{Error: proto.ErrWrongCode, Time: now.Unix()}
+}
+
+// register lets a connected user add a passkey. A new code makes sure that it
+// is the user and not somebody else at an unlocked computer.
+func (s *Server) register(u *user, req *proto.Request, now time.Time) *proto.Response {
+	if !u.owns(req.Token) {
+		return &proto.Response{Error: proto.ErrNoSession}
+	}
+	if s.passkeys == nil {
+		return &proto.Response{Error: proto.ErrNoPasskey}
+	}
+	if refused := u.checkCode(req.Code, now, "new passkey"); refused != nil {
+		return refused
+	}
+	log.Printf("%s: may add a passkey", u.Name)
+	return &proto.Response{URL: s.passkeys.Register(u.User, passkey.RegistrationTimeout)}
+}
+
+func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Response {
+	// Check everything else first, so that a broken request does not use up
+	// the code.
+	clientKey, err := proto.Key(req.PublicKey)
+	if err != nil {
+		return &proto.Response{Error: proto.ErrBadRequest}
+	}
+	token := make([]byte, 32)
+	rand.Read(token)
+	psk, ciphertext, err := s.encapsulate(req.EncapsulationKey, clientKey, token)
+	if err != nil {
+		return &proto.Response{Error: proto.ErrBadRequest}
+	}
+	for _, other := range s.users {
+		if other.session != nil && other.session.publicKey == clientKey {
+			return &proto.Response{Error: proto.ErrBadRequest}
+		}
+	}
+
+	if len(req.Proof) > 0 {
+		if s.passkeys == nil || !s.passkeys.Redeem(u.PublicKey, req.Proof) {
+			log.Printf("%s: login refused: invalid proof of the passkey", u.Name)
+			return &proto.Response{Error: proto.ErrNoPasskey}
+		}
+	} else if refused := u.checkCode(req.Code, now, "login"); refused != nil {
+		return refused
+	}
+
+	s.endSession(u, "new login")
+	if err := s.dev.SetPeer(&wg.Peer{PublicKey: clientKey, PresharedKey: psk, AllowedIPs: u.Addresses}); err != nil {
+		log.Printf("%s: adding peer: %v", u.Name, err)
+		return &proto.Response{Error: proto.ErrServerFault}
+	}
+	u.session = &session{token: token, publicKey: clientKey, presharedKey: psk, started: now, expires: now.Add(s.conf.Lifetime)}
+	s.save()
+	log.Printf("%s: logged in, session ends %s", u.Name, u.session.expires.Format(time.DateTime))
+	return &proto.Response{
+		Ciphertext: ciphertext,
+		Session: &proto.Session{
+			Token: token, PublicKey: s.publicKey[:], Port: s.conf.Port,
+			Service: s.conf.Addresses[0].Addr(), Addresses: u.Addresses,
+			Routes: s.conf.Routes, DNS: s.conf.DNS, MTU: s.conf.MTU,
+			Lifetime: int(s.conf.Lifetime.Seconds()), RenewEvery: int(s.conf.KeyRenewal.Seconds()),
+			Register: s.passkeys != nil && u.TOTP != nil, Fallback: s.conf.FallbackURL(),
+		},
+	}
+}
+
+func (s *Server) encapsulate(encapsulationKey []byte, clientKey wgtypes.Key, token []byte) (psk wgtypes.Key, ciphertext []byte, err error) {
+	ek, err := mlkem.NewEncapsulationKey1024(encapsulationKey)
+	if err != nil {
+		return psk, nil, err
+	}
+	secret, ciphertext := ek.Encapsulate()
+	psk, err = proto.PresharedKey(secret, clientKey, s.publicKey, encapsulationKey, ciphertext, token)
+	return psk, ciphertext, err
+}
+
+// UserStatus describes a user for the administrator.
+type UserStatus struct {
+	Name          string
+	Address       string
+	WireGuard     bool // a device without a login
+	TOTP          bool
+	Passkeys      int
+	Connected     bool // of a WireGuard device: it was there a moment ago
+	Expires       time.Time
+	Endpoint      string
+	LastHandshake time.Time
+	Rx, Tx        uint64
+}
+
+// WireGuard renews the handshake every two minutes while there is traffic, and
+// gives up on old keys after three.
+const deviceTimeout = 200 * time.Second
+
+func (s *Server) Status() ([]UserStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stats, err := s.dev.Stats()
+	if err != nil {
+		return nil, err
+	}
+	var list []UserStatus
+	for _, u := range s.users {
+		st := UserStatus{Name: u.Name, Address: u.Addresses[0].Addr().String(), TOTP: u.TOTP != nil, WireGuard: u.WireGuard}
+		if s.passkeys != nil && !u.WireGuard {
+			st.Passkeys = s.passkeys.Count(u.PublicKey)
+		}
+		if u.session != nil {
+			peer := stats[u.session.publicKey]
+			st.Connected, st.Expires = true, u.session.expires
+			st.LastHandshake, st.Rx, st.Tx = peer.LastHandshake, peer.Rx, peer.Tx
+			if u.WireGuard {
+				st.Connected = time.Since(peer.LastHandshake) < deviceTimeout
+			}
+			if peer.Endpoint.IsValid() {
+				st.Endpoint = peer.Endpoint.String()
+				if s.Relay != nil {
+					st.Endpoint = s.Relay.Endpoint(peer.Endpoint)
+				}
+			}
+		}
+		list = append(list, st)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	return list, nil
+}
+
+// Passkey changes the passkeys of a user. It returns the address of the page
+// that adds one, or deletes all of them.
+func (s *Server) Passkey(name string, remove bool) (string, error) {
+	if s.passkeys == nil {
+		return "", ErrNoWebURL
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.Name != name {
+			continue
+		}
+		if u.WireGuard {
+			return "", fmt.Errorf("user %q: %w", name, ErrDevice)
+		}
+		if remove {
+			return "", s.passkeys.Remove(u.PublicKey)
+		}
+		return s.passkeys.Register(u.User, passkey.AdminRegistrationTimeout), nil
+	}
+	return "", fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+}
+
+// Kick ends the session of a user.
+func (s *Server) Kick(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if u.Name == name {
+			if u.WireGuard {
+				return fmt.Errorf("user %q: %w", name, ErrDevice)
+			}
+			if u.session == nil {
+				return fmt.Errorf("user %q: %w", name, ErrNotConnected)
+			}
+			s.endSession(u, "ended by administrator")
+			return nil
+		}
+	}
+	return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+}

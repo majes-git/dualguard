@@ -1,0 +1,596 @@
+// Command dualguard-ui is the user interface for Windows: an icon in the taskbar
+// and a window to manage the profiles.
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/lxn/walk"
+	. "github.com/lxn/walk/declarative"
+	"github.com/lxn/win"
+	"github.com/majes-git/dualguard/internal/ipc"
+	"golang.org/x/sys/windows"
+)
+
+const title = "DualGuard"
+
+type app struct {
+	window  *walk.MainWindow
+	tray    *walk.NotifyIcon
+	list    *walk.ListBox
+	state   *walk.Label
+	details *walk.Composite
+	fields  []*walk.Label
+	notice  *walk.Label
+	connect *walk.PushButton
+	edit    *walk.PushButton
+	passkey *walk.PushButton
+	remove  *walk.PushButton
+	local   *walk.CheckBox
+	icons   map[string]*walk.Icon
+	about   *walk.Dialog // nil unless it is open
+
+	status   *ipc.Status // nil if the service does not respond
+	busy     bool
+	menu     string // what the tray menu shows
+	lastSeen string // last state that the tray reported
+}
+
+func main() {
+	// A second start only shows the window of the first one.
+	name, _ := windows.UTF16PtrFromString(`Local\dualguard-ui`)
+	event, err := windows.CreateEvent(nil, 0, 0, name)
+	if err == windows.ERROR_ALREADY_EXISTS {
+		windows.SetEvent(event)
+		return
+	}
+	a := &app{icons: map[string]*walk.Icon{}}
+	if err := a.create(); err != nil {
+		walk.MsgBox(nil, title, err.Error(), walk.MsgBoxIconError)
+		os.Exit(1)
+	}
+	defer a.tray.Dispose()
+	go func() {
+		for {
+			if s, err := windows.WaitForSingleObject(event, windows.INFINITE); err != nil || s != windows.WAIT_OBJECT_0 {
+				return
+			}
+			a.window.Synchronize(a.show)
+		}
+	}()
+	go func() {
+		for {
+			st, _ := ipc.Call(&ipc.Request{Command: ipc.CmdStatus})
+			a.window.Synchronize(func() { a.update(st) })
+			time.Sleep(time.Second)
+		}
+	}()
+	if !slices.Contains(os.Args[1:], "/background") {
+		a.show()
+	}
+	a.window.Run()
+}
+
+func (a *app) create() error {
+	for state, id := range map[string]int{"app": 1, ipc.Disconnected: 2, ipc.Connected: 3, ipc.LoginRequired: 4} {
+		icon, err := walk.NewIconFromResourceId(id)
+		if err != nil {
+			return err
+		}
+		a.icons[state] = icon
+	}
+	a.icons[ipc.Connecting] = a.icons[ipc.LoginRequired]
+	a.icons[ipc.Browser] = a.icons[ipc.LoginRequired]
+	a.icons[ipc.Interrupted] = a.icons[ipc.LoginRequired]
+	a.icons[""] = a.icons[ipc.Disconnected]
+
+	var rows []Widget
+	a.fields = make([]*walk.Label, 7)
+	for i, name := range []string{
+		tr("Profile:", "Profil:"), "Server:", tr("Address:", "Adresse:"), tr("Routes:", "Netze:"),
+		tr("Key exchange:", "Schlüsseltausch:"), tr("Transfer:", "Übertragen:"), tr("Session ends:", "Sitzung endet:"),
+	} {
+		rows = append(rows, Label{Text: name, TextColor: walk.RGB(90, 90, 90), MinSize: Size{Width: 110}}, Label{AssignTo: &a.fields[i], EllipsisMode: EllipsisEnd, MinSize: Size{Width: 230}})
+	}
+	err := MainWindow{
+		AssignTo: &a.window, Title: title, Icon: a.icons["app"], Visible: false,
+		MinSize: Size{Width: 620, Height: 360}, Size: Size{Width: 660, Height: 400},
+		Font:   Font{Family: "Segoe UI", PointSize: 9},
+		Layout: HBox{},
+		Children: []Widget{
+			Composite{
+				MaxSize: Size{Width: 210}, Layout: VBox{MarginsZero: true},
+				Children: []Widget{
+					ListBox{AssignTo: &a.list, OnCurrentIndexChanged: a.refresh, OnItemActivated: a.toggle},
+					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+						PushButton{Text: tr("Import…", "Importieren…"), OnClicked: a.importProfile},
+						PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
+					}},
+				},
+			},
+			Composite{
+				Layout: VBox{MarginsZero: true},
+				Children: []Widget{
+					Label{AssignTo: &a.state, Font: Font{Family: "Segoe UI", PointSize: 14}},
+					Label{AssignTo: &a.notice, TextColor: walk.RGB(170, 70, 0), EllipsisMode: EllipsisEnd},
+					Composite{AssignTo: &a.details, Visible: false, Layout: Grid{Columns: 2, MarginsZero: true, Spacing: 8}, Children: rows},
+					VSpacer{},
+					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+						CheckBox{
+							AssignTo: &a.local, Text: tr("Allow the local network", "Lokales Netz erlauben"), OnClicked: a.allowLocalNetwork,
+							ToolTipText: tr("Devices with private addresses stay reachable, even if all traffic goes through the tunnel.",
+								"Geräte mit privaten Adressen bleiben erreichbar, auch wenn der gesamte Verkehr durch den Tunnel geht."),
+						},
+						HSpacer{},
+					}},
+					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+						PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
+						PushButton{AssignTo: &a.passkey, Text: tr("Add passkey…", "Passkey einrichten…"), OnClicked: func() { a.addPasskey("") }, Visible: false, MinSize: Size{Width: 130, Height: 30}},
+						HSpacer{},
+						PushButton{AssignTo: &a.connect, OnClicked: a.toggle, MinSize: Size{Width: 130, Height: 30}},
+					}},
+				},
+			},
+		},
+	}.Create()
+	if err != nil {
+		return err
+	}
+	a.window.StatusBar().SetVisible(false)
+	// Closing hides the window, the icon in the taskbar stays.
+	a.window.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
+		*canceled = true
+		a.window.Hide()
+	})
+
+	if a.tray, err = walk.NewNotifyIcon(a.window); err != nil {
+		return err
+	}
+	a.tray.MouseDown().Attach(func(_, _ int, button walk.MouseButton) {
+		if button == walk.LeftButton {
+			a.show()
+		}
+	})
+	a.tray.MessageClicked().Attach(a.show)
+	a.menu = "-"
+	a.update(nil)
+	return a.tray.SetVisible(true)
+}
+
+func (a *app) show() {
+	a.window.Show()
+	win.ShowWindow(a.window.Handle(), win.SW_RESTORE)
+	win.SetForegroundWindow(a.window.Handle())
+}
+
+func (a *app) stateName() string {
+	if a.status == nil {
+		return ""
+	}
+	return a.status.State
+}
+
+// up reports whether there is a tunnel, usable or not.
+func (a *app) up() bool { return a.status != nil && a.status.Active != "" }
+
+func (a *app) selected() string {
+	if i := a.list.CurrentIndex(); a.status != nil && i >= 0 && i < len(a.status.Profiles) {
+		return a.status.Profiles[i]
+	}
+	return ""
+}
+
+func (a *app) update(st *ipc.Status) {
+	var old []string
+	selected := a.selected()
+	if a.status != nil {
+		old = a.status.Profiles
+	}
+	a.status = st
+	var profiles []string
+	if st != nil {
+		profiles = st.Profiles
+	}
+	if !slices.Equal(old, profiles) {
+		a.list.SetModel(profiles)
+		i := slices.Index(profiles, selected)
+		if i < 0 && len(profiles) > 0 {
+			i = 0
+		}
+		a.list.SetCurrentIndex(i)
+	}
+	a.refresh()
+
+	state := a.stateName()
+	a.tray.SetIcon(a.icons[state])
+	tip := title + ": " + stateText(state)
+	if a.up() {
+		tip += " (" + st.Active + ")"
+	}
+	a.tray.SetToolTip(tip)
+	if state == ipc.LoginRequired && a.lastSeen == ipc.Connected && st.Notice != nil {
+		a.tray.ShowWarning(title, errorText(st.Notice)+" "+tr("Click here to log in again.", "Klicke hier, um dich neu anzumelden."))
+	}
+	if state == ipc.Disconnected && (a.lastSeen == ipc.Browser || a.lastSeen == ipc.Connecting) && st.Notice != nil {
+		// Only a login in the browser fails without an answer to a request.
+		a.tray.ShowWarning(title, errorText(st.Notice))
+	}
+	a.lastSeen = state
+	a.updateMenu(tip)
+}
+
+func (a *app) refresh() {
+	if a.connect == nil {
+		return
+	}
+	a.state.SetText(stateText(a.stateName()))
+	values := make([]string, len(a.fields))
+	notice := ""
+	if a.status == nil {
+		notice = tr("Reinstall DualGuard or start the service “dualguard”.", "Installiere DualGuard neu oder starte den Dienst „dualguard“.")
+	} else {
+		st := a.status
+		if st.Notice != nil {
+			notice = errorText(st.Notice)
+		} else if len(st.Profiles) == 0 {
+			notice = tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf).")
+		}
+		if st.Server != "" {
+			values = []string{
+				st.Active, st.Server, strings.Join(st.Addresses, ", "), strings.Join(st.Routes, ", "), st.KeyExchange,
+				"↓ " + bytesText(st.Rx) + "   ↑ " + bytesText(st.Tx),
+				tr("never", "nie"),
+			}
+			if st.Expires > 0 {
+				values[len(values)-1] = time.Unix(st.Expires, 0).Format(tr("Jan 2, 15:04", "02.01., 15:04"))
+			}
+		}
+	}
+	for i, v := range values {
+		a.fields[i].SetText(v)
+	}
+	a.details.SetVisible(a.status != nil && a.status.Server != "")
+	a.notice.SetText(notice)
+
+	text := tr("Connect…", "Verbinden…")
+	if a.needsNoLogin(a.selected()) {
+		text = tr("Connect", "Verbinden") // no question follows
+	}
+	if a.up() && a.selected() == a.status.Active {
+		text = tr("Disconnect", "Trennen")
+		if a.status.State == ipc.LoginRequired {
+			text = tr("Log in again…", "Neu anmelden…")
+		} else if a.status.State == ipc.Browser {
+			text = tr("Cancel", "Abbrechen")
+		}
+	}
+	a.connect.SetText(text)
+	a.connect.SetEnabled(!a.busy && a.selected() != "" && a.stateName() != ipc.Connecting)
+	a.local.SetChecked(a.status != nil && slices.Contains(a.status.LocalNetwork, a.selected()))
+	a.local.SetEnabled(!a.busy && a.selected() != "")
+	a.edit.SetEnabled(!a.busy && a.selected() != "")
+	a.passkey.SetVisible(a.status != nil && a.status.Register && a.selected() == a.status.Active)
+	a.passkey.SetEnabled(!a.busy)
+	a.remove.SetEnabled(!a.busy && a.selected() != "")
+}
+
+func (a *app) updateMenu(tip string) {
+	var profiles []string
+	active := ""
+	if a.status != nil {
+		profiles, active = a.status.Profiles, a.status.Active
+	}
+	key := strings.Join(append([]string{tip, a.stateName()}, profiles...), "\n")
+	if key == a.menu {
+		return
+	}
+	a.menu = key
+	actions := a.tray.ContextMenu().Actions()
+	actions.Clear()
+	add := func(text string, enabled bool, f func()) *walk.Action {
+		action := walk.NewAction()
+		action.SetText(strings.ReplaceAll(text, "&", "&&"))
+		action.SetEnabled(enabled)
+		if f != nil {
+			action.Triggered().Attach(f)
+		}
+		actions.Add(action)
+		return action
+	}
+	add(tip, false, nil)
+	actions.Add(walk.NewSeparatorAction())
+	for _, name := range profiles {
+		action := add(name, a.stateName() != ipc.Connecting, func() { a.toggleProfile(name) })
+		action.SetCheckable(true)
+		action.SetChecked(name == active)
+	}
+	if a.stateName() == ipc.LoginRequired {
+		add(tr("Disconnect", "Trennen"), true, a.disconnect)
+	}
+	if len(profiles) > 0 {
+		actions.Add(walk.NewSeparatorAction())
+	}
+	add(tr("Manage profiles…", "Profile verwalten…"), true, a.show).SetDefault(true)
+	add(tr("Import profile…", "Profil importieren…"), a.status != nil, a.importProfile)
+	actions.Add(walk.NewSeparatorAction())
+	add(tr("About DualGuard…", "Über DualGuard…"), true, a.showAbout)
+	add(tr("Quit", "Beenden"), true, func() { walk.App().Exit(0) })
+}
+
+// do sends a request without blocking the window.
+func (a *app) do(req *ipc.Request, done func(error)) {
+	a.busy = true
+	a.refresh()
+	go func() {
+		st, err := ipc.Call(req)
+		a.window.Synchronize(func() {
+			a.busy = false
+			if st == nil {
+				st = a.status
+			}
+			a.update(st)
+			done(err)
+		})
+	}()
+}
+
+func (a *app) report(err error) {
+	if err == nil {
+		return
+	}
+	text := err.Error()
+	if a.status == nil {
+		text = tr("The service is not running", "Der Dienst läuft nicht") + ": " + text
+	}
+	var reported *ipc.Error
+	if errors.As(err, &reported) {
+		text = errorText(reported)
+	}
+	walk.MsgBox(a.window, title, text, walk.MsgBoxIconWarning)
+}
+
+func (a *app) toggle() {
+	if name := a.selected(); name != "" && a.connect.Enabled() {
+		a.toggleProfile(name)
+	}
+}
+
+func (a *app) toggleProfile(name string) {
+	if a.busy || a.status == nil {
+		return
+	}
+	if a.status.Active == name && a.status.State != ipc.LoginRequired {
+		a.disconnect()
+		return
+	}
+	if a.needsNoLogin(name) {
+		a.do(&ipc.Request{Command: ipc.CmdConnect, Name: name}, a.report)
+		return
+	}
+	a.logIn(name, "")
+}
+
+// needsNoLogin reports whether the profile is for a common WireGuard server.
+func (a *app) needsNoLogin(name string) bool {
+	return a.status != nil && slices.Contains(a.status.WireGuard, name)
+}
+
+func (a *app) disconnect() { a.do(&ipc.Request{Command: ipc.CmdDisconnect}, a.report) }
+
+// logIn asks for the code until it is right or the user gives up.
+func (a *app) logIn(name, problem string) {
+	code, passkey, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, true)
+	if !ok {
+		return
+	}
+	if passkey {
+		a.do(&ipc.Request{Command: ipc.CmdPasskey, Name: name}, func(err error) {
+			a.report(err)
+			if err == nil && a.status.LoginURL != "" {
+				openBrowser(a.status.LoginURL)
+			}
+		})
+		return
+	}
+	a.do(&ipc.Request{Command: ipc.CmdConnect, Name: name, Code: code}, func(err error) {
+		var reported *ipc.Error
+		if errors.As(err, &reported) && (reported.Code == "wrong_code" || reported.Code == "code_reused") {
+			a.logIn(name, errorText(reported))
+			return
+		}
+		a.report(err)
+	})
+}
+
+// addPasskey asks for a new code until it is right or the user gives up.
+func (a *app) addPasskey(problem string) {
+	code, _, ok := a.askCode(tr("New code from the authenticator app:", "Neuer Code aus der Authenticator-App:"), tr("Continue", "Weiter"), problem, false)
+	if !ok {
+		return
+	}
+	a.busy = true
+	a.refresh()
+	go func() {
+		page, err := ipc.Register(code)
+		a.window.Synchronize(func() {
+			a.busy = false
+			a.refresh()
+			var reported *ipc.Error
+			if errors.As(err, &reported) && (reported.Code == "wrong_code" || reported.Code == "code_reused") {
+				a.addPasskey(errorText(reported))
+				return
+			}
+			a.report(err)
+			if err == nil {
+				openBrowser(page)
+			}
+		})
+	}()
+}
+
+func openBrowser(url string) {
+	verb, _ := windows.UTF16PtrFromString("open")
+	if file, err := windows.UTF16PtrFromString(url); err == nil {
+		windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL)
+	}
+}
+
+// askCode returns the code or, if that is offered, whether to use the passkey.
+func (a *app) askCode(question, action, problem string, offerPasskey bool) (code string, passkey, ok bool) {
+	var dialog *walk.Dialog
+	var connect, cancel *walk.PushButton
+	input := &codeField{}
+	input.onChange = func() {
+		code = input.code()
+		connect.SetEnabled(len(code) == 6)
+	}
+	children := []Widget{Label{Text: question}, input.widget()}
+	if problem != "" {
+		children = append(children, Label{Text: problem, TextColor: walk.RGB(180, 30, 30)})
+	}
+	children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+		PushButton{Text: tr("Use passkey", "Passkey verwenden"), MinSize: Size{Width: 130}, Visible: offerPasskey, OnClicked: func() {
+			passkey = true
+			dialog.Accept()
+		}},
+		HSpacer{},
+		PushButton{AssignTo: &connect, Text: action, Enabled: false, OnClicked: func() {
+			if len(code) == 6 { // Enter also gets here while the button is disabled
+				dialog.Accept()
+			}
+		}},
+		PushButton{AssignTo: &cancel, Text: tr("Cancel", "Abbrechen"), OnClicked: func() { dialog.Cancel() }},
+	}})
+	var owner walk.Form
+	if a.window.Visible() {
+		owner = a.window
+	}
+	err := Dialog{
+		AssignTo: &dialog, Title: title, Icon: a.icons["app"], FixedSize: true,
+		DefaultButton: &connect, CancelButton: &cancel,
+		MinSize: Size{Width: 340, Height: 150}, Font: Font{Family: "Segoe UI", PointSize: 9},
+		Layout: VBox{}, Children: children,
+	}.Create(owner)
+	if err != nil {
+		a.report(err)
+		return "", false, false
+	}
+	dialog.Starting().Attach(func() {
+		win.SetForegroundWindow(dialog.Handle())
+		input.focus(0)
+	})
+	ok = dialog.Run() == walk.DlgCmdOK && (passkey || len(code) == 6)
+	return code, passkey, ok
+}
+
+func (a *app) importProfile() {
+	dialog := walk.FileDialog{
+		Title:  tr("Import profile", "Profil importieren"),
+		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf)|*.dualguard;*.conf",
+	}
+	if ok, err := dialog.ShowOpen(a.window); err != nil || !ok {
+		a.report(err)
+		return
+	}
+	data, err := os.ReadFile(dialog.FilePath)
+	if err != nil {
+		a.report(err)
+		return
+	}
+	a.busy = true
+	a.refresh()
+	go func() {
+		resp, err := ipc.Import(filepath.Base(dialog.FilePath), "", string(data))
+		a.window.Synchronize(func() {
+			a.busy = false
+			if resp != nil {
+				a.update(resp.Status)
+			}
+			a.refresh()
+			a.report(err)
+			if err == nil && len(resp.Ignored) > 0 {
+				text := tr("These settings from the file are ignored: ", "Diese Einstellungen aus der Datei werden ignoriert: ") + strings.Join(resp.Ignored, ", ") +
+					tr(". DualGuard runs no commands from profiles.", ". DualGuard führt keine Befehle aus Profilen aus.")
+				walk.MsgBox(a.window, title, text, walk.MsgBoxIconInformation)
+			}
+		})
+	}()
+}
+
+func (a *app) editProfile() {
+	name := a.selected()
+	text, err := ipc.Profile(name)
+	if err != nil {
+		a.report(err)
+		return
+	}
+	a.editText(name, text, "")
+}
+
+// editText shows the editor until the profile is valid or the user gives up.
+func (a *app) editText(name, text, problem string) {
+	var dialog *walk.Dialog
+	var input *walk.TextEdit
+	var save, cancel *walk.PushButton
+	hint := tr("Changes apply the next time you connect.", "Änderungen gelten ab der nächsten Verbindung.")
+	color := walk.RGB(90, 90, 90)
+	if problem != "" {
+		hint, color = problem, walk.RGB(180, 30, 30)
+	}
+	err := Dialog{
+		AssignTo: &dialog, Title: tr("Edit profile", "Profil bearbeiten"), Icon: a.icons["app"],
+		CancelButton: &cancel, // Enter starts a new line
+		MinSize:      Size{Width: 560, Height: 360}, Font: Font{Family: "Segoe UI", PointSize: 9},
+		Layout: VBox{}, Children: []Widget{
+			TextEdit{
+				AssignTo: &input, Text: strings.ReplaceAll(text, "\n", "\r\n"),
+				Font: Font{Family: "Consolas", PointSize: 10}, HScroll: true, VScroll: true,
+			},
+			Label{Text: hint, TextColor: color, EllipsisMode: EllipsisEnd},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				HSpacer{},
+				PushButton{AssignTo: &save, Text: tr("Save", "Speichern"), OnClicked: func() {
+					text = strings.ReplaceAll(input.Text(), "\r\n", "\n")
+					dialog.Accept()
+				}},
+				PushButton{AssignTo: &cancel, Text: tr("Cancel", "Abbrechen"), OnClicked: func() { dialog.Cancel() }},
+			}},
+		},
+	}.Create(a.window)
+	if err != nil {
+		a.report(err)
+		return
+	}
+	dialog.Starting().Attach(func() {
+		input.SetFocus()
+		input.SetTextSelection(0, 0)
+	})
+	if dialog.Run() != walk.DlgCmdOK {
+		return
+	}
+	a.do(&ipc.Request{Command: ipc.CmdEdit, Name: name, Profile: text}, func(err error) {
+		var reported *ipc.Error
+		if errors.As(err, &reported) {
+			a.editText(name, text, errorText(reported))
+			return
+		}
+		a.report(err)
+	})
+}
+
+func (a *app) allowLocalNetwork() {
+	a.do(&ipc.Request{Command: ipc.CmdLocal, Name: a.selected(), Allow: a.local.Checked()}, a.report)
+}
+
+func (a *app) removeProfile() {
+	name := a.selected()
+	question := tr("Remove the profile “", "Profil „") + name + tr("”? You need its file to add it again.", "“ entfernen? Zum erneuten Hinzufügen brauchst du die Datei des Profils.")
+	if walk.MsgBox(a.window, title, question, walk.MsgBoxYesNo|walk.MsgBoxIconQuestion|walk.MsgBoxDefButton2) == walk.DlgCmdYes {
+		a.do(&ipc.Request{Command: ipc.CmdRemove, Name: name}, a.report)
+	}
+}

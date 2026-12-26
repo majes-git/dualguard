@@ -1,0 +1,4 @@
+#!/bin/sh
+launchctl bootout system/io.github.majes-git.dualguard 2>/dev/null
+killall dualguard-ui 2>/dev/null
+exit 0

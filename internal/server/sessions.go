@@ -1,0 +1,235 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/netip"
+	"os"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// Sessions survive a restart of the server, for example for an upgrade. The
+// next process continues with the same keys and starts the handshakes, so
+// clients only notice a short interruption. The file holds secrets and belongs
+// on a file system in memory.
+
+const (
+	// The new process sends keepalives for this long to trigger a handshake
+	// with everyone who is still there.
+	resumeTime = 30 * time.Second
+	// An answer needs this long to leave through the tunnel.
+	lingerTime = 600 * time.Millisecond
+	// Endpoints of clients can change at any time.
+	endpointInterval = 10 * time.Second
+)
+
+type savedState struct {
+	PrivateKey wgtypes.Key
+	Port       uint16
+	Service    netip.Addr
+	Sessions   []savedSession
+}
+
+type savedSession struct {
+	User         wgtypes.Key
+	Fingerprint  []byte // of the user, whose session ends with any change
+	Token        []byte
+	PublicKey    wgtypes.Key
+	PresharedKey wgtypes.Key
+	Endpoint     netip.AddrPort
+	Started      time.Time
+	Expires      time.Time
+}
+
+func fingerprint(u *conf.User) []byte {
+	text := fmt.Appendf(nil, "%q %s %x %v", u.Name, u.PresharedKey, u.TOTP, u.Addresses)
+	if u.WireGuard {
+		text = append(text, " WireGuard"...)
+	}
+	sum := sha256.Sum256(text)
+	return sum[:]
+}
+
+// loadState returns the sessions of the previous process, if clients can
+// still use them.
+func loadState(file string, c *conf.Server) *savedState {
+	state := readState(file)
+	if state == nil || state.Port != c.Port || state.Service != c.Addresses[0].Addr() ||
+		c.TunnelKey != (wgtypes.Key{}) && c.TunnelKey != state.PrivateKey {
+		return nil
+	}
+	return state
+}
+
+// SavedKey returns the key of the data tunnel that the sessions in the file
+// use, or zero.
+func SavedKey(file string) wgtypes.Key {
+	if state := readState(file); state != nil {
+		return state.PrivateKey
+	}
+	return wgtypes.Key{}
+}
+
+func readState(file string) *savedState {
+	if file == "" {
+		return nil
+	}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var state savedState
+	if err == nil {
+		err = json.Unmarshal(data, &state)
+	}
+	if err != nil {
+		log.Printf("sessions are lost: %v", err)
+		return nil
+	}
+	if state.PrivateKey == (wgtypes.Key{}) {
+		return nil
+	}
+	return &state
+}
+
+// resume continues the sessions of the previous process.
+func (s *Server) resume(state *savedState, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var resumed []*session
+	for _, old := range state.Sessions {
+		u := s.users[old.User]
+		if u == nil || string(fingerprint(u.User)) != string(old.Fingerprint) {
+			continue
+		}
+		if u.WireGuard {
+			// It is admitted already. Only its address is news.
+			if old.Endpoint.IsValid() {
+				u.session.endpoint = old.Endpoint
+				if err := s.dev.SetPeer(u.session.peer(u, time.Second)); err != nil {
+					log.Printf("%s: %v", u.Name, err)
+				}
+				resumed = append(resumed, u.session)
+			}
+			continue
+		}
+		expires := old.Expires
+		if limit := old.Started.Add(s.conf.Lifetime); limit.Before(expires) {
+			expires = limit
+		}
+		if !now.Before(expires) {
+			continue
+		}
+		next := &session{
+			token: old.Token, publicKey: old.PublicKey, presharedKey: old.PresharedKey, endpoint: old.Endpoint,
+			started: old.Started, expires: expires,
+		}
+		if err := s.dev.SetPeer(next.peer(u, time.Second)); err != nil {
+			log.Printf("%s: resuming the session: %v", u.Name, err)
+			continue
+		}
+		u.session = next
+		resumed = append(resumed, next)
+	}
+	s.save()
+	if len(resumed) == 0 {
+		return
+	}
+	log.Printf("resumed %d sessions", len(resumed))
+	time.AfterFunc(resumeTime, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closing {
+			return
+		}
+		s.updateEndpoints()
+		for _, u := range s.users {
+			for _, r := range resumed {
+				if u.session != r {
+					continue
+				}
+				if err := s.dev.SetPeer(r.peer(u, 0)); err != nil {
+					log.Printf("%s: %v", u.Name, err)
+				}
+			}
+		}
+	})
+}
+
+func (s *session) peer(u *user, keepalive time.Duration) *wg.Peer {
+	return &wg.Peer{
+		PublicKey: s.publicKey, PresharedKey: s.presharedKey, Endpoint: s.endpoint,
+		AllowedIPs: u.Addresses, Keepalive: keepalive,
+	}
+}
+
+// updateEndpoints reports whether a client has moved. The caller holds the lock.
+func (s *Server) updateEndpoints() bool {
+	stats, err := s.dev.Stats()
+	if err != nil {
+		return false
+	}
+	changed := false
+	for _, u := range s.users {
+		if u.session == nil {
+			continue
+		}
+		if e := stats[u.session.publicKey].Endpoint; e.IsValid() && e != u.session.endpoint {
+			u.session.endpoint, changed = e, true
+		}
+	}
+	return changed
+}
+
+// save writes the sessions for the next process. The caller holds the lock.
+func (s *Server) save() {
+	if s.file == "" {
+		return
+	}
+	state := savedState{PrivateKey: s.privateKey, Port: s.conf.Port, Service: s.conf.Addresses[0].Addr()}
+	for key, u := range s.users {
+		if n := u.session; n != nil {
+			state.Sessions = append(state.Sessions, savedSession{
+				User: key, Fingerprint: fingerprint(u.User), Token: n.token,
+				PublicKey: n.publicKey, PresharedKey: n.presharedKey, Endpoint: n.endpoint,
+				Started: n.started, Expires: n.expires,
+			})
+		}
+	}
+	data, err := json.Marshal(state)
+	if err == nil {
+		err = conf.WriteFile(s.file, data)
+	}
+	if err != nil {
+		log.Printf("saving the sessions: %v", err)
+	}
+}
+
+// drain waits until all answers have reached their clients. Otherwise a client
+// could miss the new key that the next process expects.
+func (s *Server) drain() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closing = true
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		busy := time.Since(s.answered) < lingerTime
+		for _, u := range s.users {
+			busy = busy || u.busy
+		}
+		if !busy {
+			break
+		}
+		s.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		s.mu.Lock()
+	}
+	s.updateEndpoints()
+	s.save()
+}

@@ -1,0 +1,198 @@
+// Test of the management UI in Chromium, with the real server.
+// Usage: node test/ui.js BINDIR, as root. BINDIR has dualguard-server.
+// Needs the npm package playwright or playwright-core, and optionally CHROME.
+// SHOTS is a directory for screenshots.
+"use strict";
+const { execFileSync, spawn } = require("child_process");
+const assert = require("assert");
+const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+let playwright;
+try { playwright = require("playwright"); } catch { playwright = require("playwright-core"); }
+
+const bin = path.resolve(process.argv[2], "dualguard-server");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dualguard-"));
+const config = path.join(tmp, "server.conf");
+const env = {
+  ...process.env, DUALGUARD_CONFIG: config, DUALGUARD_SOCKET: path.join(tmp, "socket"),
+  DUALGUARD_STATE: path.join(tmp, "state"), DUALGUARD_RUNTIME: path.join(tmp, "run"),
+};
+const run = (args, input = "") => execFileSync(bin, args, { cwd: tmp, encoding: "utf8", env, input, stdio: ["pipe", "pipe", "pipe"] });
+const password = "correct horse battery";
+const url = "http://localhost:18445/";
+
+// totp computes the current code.
+function totp(secret) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret].map((c) => alphabet.indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const sum = crypto.createHmac("sha1", key).update(step).digest();
+  return String((sum.readUInt32BE(sum[19] & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
+}
+
+async function main() {
+  run(["init", "--endpoint", "vpn.example.com"]);
+  run(["user", "add", "anna-laptop"]);
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8")
+    .replace(/^#WebURL.*/m, "WebURL = http://localhost:18080\nWebListen = 127.0.0.1:18080\nWebTLS = off\nUIListen = 127.0.0.1:18445"));
+  assert.throws(() => run(["ui", "totp"]), /no access yet/);
+  assert.throws(() => run(["ui", "setup"], "short\n"), /at least 12/);
+  const secret = run(["ui", "setup"], password + "\n").match(/Secret: (\S+)/)[1];
+  assert.ok(run(["ui", "totp"]).includes(secret));
+
+  const server = spawn(bin, ["run"], { cwd: tmp, env });
+  let log = "";
+  await new Promise((resolve, reject) => {
+    server.stderr.on("data", (data) => { log += data; if (log.includes("ready:")) resolve(); });
+    server.on("exit", () => reject(new Error(log)));
+  });
+  const browser = await playwright.chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox", "--no-proxy-server"] });
+  try {
+    const context = await browser.newContext({ locale: "de-DE", acceptDownloads: true, viewport: { width: 1100, height: 760 } });
+    const page = await context.newPage();
+    const problems = [];
+    page.on("pageerror", (error) => problems.push(error.message));
+    page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("status of 4")) problems.push(m.text()); });
+    const shot = async (name) => { if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, name + ".png") }); };
+    const see = (text, where = "body") => page.locator(where).getByText(text).first().waitFor();
+    const downloaded = async (button) => {
+      const [file] = await Promise.all([page.waitForEvent("download"), page.click(button)]);
+      return { name: file.suggestedFilename(), text: fs.readFileSync(await file.path(), "utf8") };
+    };
+
+    console.log("login");
+    await page.goto(url);
+    await page.fill("#password", "wrong password");
+    await page.fill("#code", totp(secret));
+    await see("ist falsch", "#login");
+    await page.fill("#password", password);
+    await page.fill("#code", "123 45");
+    await shot("ui-login");
+    await page.fill("#code", totp(secret)); // logs in without a click
+    await see("anna-laptop", "#list");
+
+    console.log("new user");
+    await page.click("#add");
+    await page.fill("#new-name", "max-laptop");
+    await page.click("#create button.primary");
+    await see("max-laptop", "#user-name");
+    await page.waitForSelector("#qr:not([hidden])");
+    assert.ok(await page.$eval("#qr-image", async (i) => { await i.decode(); return i.naturalWidth > 200; }));
+    await shot("ui-user");
+    const profile = await downloaded("#download");
+    assert.equal(profile.name, "max-laptop.dualguard");
+    assert.match(profile.text, /geheim halten/);
+    const privateKey = profile.text.match(/^PrivateKey = (\S+)/m)[1];
+    assert.ok(fs.readFileSync(config, "utf8").includes(privateKey));
+    await page.click("#passkey-link");
+    await page.waitForFunction(() => /\/register\//.test(document.getElementById("link-url").value));
+    await page.click("#user .close");
+
+    console.log("a user from before the UI needs a new profile");
+    await page.click("[data-user=anna-laptop]");
+    assert.equal(await page.isVisible("#download"), false);
+    await page.click("#new-profile");
+    const fresh = await Promise.all([page.waitForEvent("download"), page.click("#confirm-yes")]);
+    assert.equal(fresh[0].suggestedFilename(), "anna-laptop.dualguard");
+    await page.waitForSelector("#download:not([hidden]):enabled");
+    await page.click("#show-qr");
+    await page.waitForSelector("#qr:not([hidden])");
+    const key = await page.innerText("#qr-key");
+    await page.click("#new-totp-secret");
+    await page.click("#confirm-yes");
+    await page.waitForFunction((old) => document.getElementById("qr-key").innerText !== old, key);
+    await page.click("#user .close");
+
+    console.log("a device with the common WireGuard app");
+    await page.click("#add");
+    await page.fill("#new-name", "max@phone-with-long-name");
+    await page.check("#new-wireguard");
+    await see("bis du den Benutzer entfernst", "#create");
+    assert.equal(await page.isVisible("#totp-row"), false);
+    await shot("ui-device-new");
+    await page.click("#create button.primary");
+    await page.waitForSelector("#profile-qr:not([hidden])");
+    assert.ok(await page.$eval("#profile-qr-image", async (i) => { await i.decode(); return i.naturalWidth > 300; }));
+    for (const id of ["#totp", "#passkeys", "#kick"]) assert.equal(await page.isVisible(id), false);
+    await shot("ui-device");
+    const device = await downloaded("#download");
+    assert.equal(device.name, "max-phone-with-.conf");
+    assert.match(device.text, /^\[Interface\]\nPrivateKey = /);
+    if (process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, "device.conf"), device.text);
+    await page.click("#new-profile");
+    await page.click("#confirm-yes");
+    await page.waitForFunction((old) => { const i = document.getElementById("profile-qr-image"); return i.src && i.src !== old; }, await page.getAttribute("#profile-qr-image", "src"));
+    await page.click("#user .close");
+
+    console.log("the other language");
+    await page.click("header .language");
+    await see("Add user", "#add");
+    await page.reload(); // the choice stays
+    await see("Not connected", "#list");
+    await page.click("[data-user=max-laptop]");
+    assert.match((await downloaded("#download")).text, /Keep this file secret/);
+    await page.click("#user .close");
+    await page.click("header .language");
+    await see("Benutzer anlegen", "#add");
+
+    console.log("mistakes");
+    await page.click("#add");
+    await page.fill("#new-name", "max-laptop");
+    await page.click("#create button.primary");
+    await see("gibt es schon", "#create");
+    await page.fill("#new-name", "other");
+    await page.fill("#new-address", "192.0.2.1");
+    await page.click("#create button.primary");
+    await see("liegt außerhalb der Netze", "#create");
+    await page.click("#create .close");
+
+    console.log("the command line and the UI see the same users");
+    run(["user", "add", "from-cli"]);
+    await see("from-cli", "#list"); // appears by itself
+    await shot("ui-users");
+    await page.fill("#search", "anna");
+    assert.equal(await page.locator("#list tr").count(), 1);
+    await page.fill("#search", "");
+    await page.click("[data-user=from-cli]");
+    await page.click("#remove");
+    await page.click("#confirm-yes");
+    await page.waitForSelector("[data-user=from-cli]", { state: "detached" });
+    assert.ok(!run(["user", "list"]).includes("from-cli"));
+
+    if (process.env.SHOTS) {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.setViewportSize({ width: 390, height: 760 });
+      await shot("ui-narrow");
+      await page.click("[data-user=max-laptop]");
+      await shot("ui-narrow-user");
+      await page.click("#user .close");
+    }
+
+    console.log("without access everything is gone");
+    run(["ui", "remove"]);
+    assert.ok(!fs.readFileSync(config, "utf8").includes(privateKey));
+    await page.waitForSelector("#login:not([hidden])", { timeout: 10000 });
+    await page.reload();
+    await see("dualguard-server ui setup", "#setup");
+    assert.deepEqual(problems, []);
+    console.log("passed");
+  } catch (error) {
+    console.log(log);
+    throw error;
+  } finally {
+    await browser.close();
+    const exited = new Promise((resolve) => server.on("exit", resolve));
+    server.kill();
+    await exited; // it writes its sessions at the end
+    fs.rmSync(tmp, { recursive: true });
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

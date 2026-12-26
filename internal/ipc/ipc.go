@@ -1,0 +1,191 @@
+// Package ipc connects the user interfaces to the privileged client service.
+// Every connection carries one JSON request and one JSON response.
+package ipc
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"log"
+	"net"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/lang"
+)
+
+const (
+	CmdStatus     = "status"
+	CmdImport     = "import"
+	CmdProfile    = "profile" // returns a profile for editing
+	CmdEdit       = "edit"    // replaces and possibly renames a profile
+	CmdRemove     = "remove"
+	CmdConnect    = "connect"
+	CmdPasskey    = "passkey"  // starts a login in the browser, see State
+	CmdRegister   = "register" // returns a page that adds a passkey, needs a connection and a new code
+	CmdDisconnect = "disconnect"
+	CmdLocal      = "local-network" // allows or blocks the local network beside a full tunnel on Windows
+)
+
+// States of the client.
+const (
+	Disconnected  = "disconnected"
+	Connecting    = "connecting"
+	Browser       = "browser" // waits for the login on the page LoginURL
+	Connected     = "connected"
+	LoginRequired = "login_required" // the tunnel exists but carries nothing
+	Interrupted   = "interrupted"    // the same with a WireGuard profile, where a login does not help
+)
+
+// Error codes in addition to those of the login protocol.
+const (
+	ErrUnreachable = "unreachable"
+	ErrExpired     = "expired"
+	ErrTimeout     = "timeout" // of a login in the browser
+	ErrInterrupted = "interrupted"
+	ErrOther       = "other"
+)
+
+type Request struct {
+	Command string `json:"command"`
+	Name    string `json:"name,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	File    string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
+	Allow   bool   `json:"allow,omitempty"`
+	Lang    string `json:"lang,omitempty"` // for messages, "de" or English
+}
+
+type Error struct {
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	RetryAfter int    `json:"retry_after,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+type Status struct {
+	State         string   `json:"state"`
+	Active        string   `json:"active,omitempty"`
+	Profiles      []string `json:"profiles"`
+	LocalNetwork  []string `json:"local_network,omitempty"` // profiles that allow it
+	WireGuard     []string `json:"wireguard,omitempty"`     // profiles that connect without a login
+	Notice        *Error   `json:"notice,omitempty"`        // why there is no connection
+	LoginURL      string   `json:"login_url,omitempty"`
+	Server        string   `json:"server,omitempty"`
+	Addresses     []string `json:"addresses,omitempty"`
+	Routes        []string `json:"routes,omitempty"`
+	DNS           []string `json:"dns,omitempty"`
+	KeyExchange   string   `json:"key_exchange,omitempty"`
+	Expires       int64    `json:"expires,omitempty"`
+	Register      bool     `json:"register,omitempty"` // CmdRegister works
+	LastHandshake int64    `json:"last_handshake,omitempty"`
+	Rx            uint64   `json:"rx"`
+	Tx            uint64   `json:"tx"`
+}
+
+type Response struct {
+	Error   *Error  `json:"error,omitempty"`
+	Status  *Status `json:"status"`
+	Profile string  `json:"profile,omitempty"`
+	URL     string  `json:"url,omitempty"`
+
+	// Of an import: the name of the new profile, and the settings that are
+	// ignored.
+	Name    string   `json:"name,omitempty"`
+	Ignored []string `json:"ignored,omitempty"`
+}
+
+const maxMessage = 64 << 10
+
+// newDecoder reads a whole message at once. A pipe on Windows has no buffer: the
+// other side waits until everything is read, but a json.Decoder leaves the line
+// break after the message if the message ends where its own buffer does.
+func newDecoder(r io.Reader) *json.Decoder {
+	return json.NewDecoder(bufio.NewReaderSize(r, maxMessage))
+}
+
+// Serve answers requests until the listener is closed.
+func Serve(l net.Listener, handle func(*Request) *Response) error {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return err
+		}
+		go func() {
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(5 * time.Second))
+			var req Request
+			if err := newDecoder(io.LimitReader(c, maxMessage)).Decode(&req); err != nil {
+				return
+			}
+			c.SetDeadline(time.Now().Add(2 * time.Minute))
+			if err := json.NewEncoder(c).Encode(handle(&req)); err != nil {
+				log.Printf("ipc: %v", err)
+			}
+		}()
+	}
+}
+
+// Call sends a request to the service. The status is valid even if the
+// service reports an error.
+func Call(req *Request) (*Status, error) {
+	resp, err := exchange(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Error != nil {
+		return resp.Status, resp.Error
+	}
+	return resp.Status, nil
+}
+
+// Import adds a profile. An empty name leaves the choice to the service.
+func Import(file, name, text string) (*Response, error) {
+	resp, err := exchange(&Request{Command: CmdImport, File: file, Name: name, Profile: text})
+	if err == nil && resp.Error != nil {
+		err = resp.Error
+	}
+	return resp, err
+}
+
+// Profile returns the text of a profile without its secrets.
+func Profile(name string) (string, error) {
+	resp, err := exchange(&Request{Command: CmdProfile, Name: name})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != nil {
+		return "", resp.Error
+	}
+	return resp.Profile, nil
+}
+
+// Register returns the address of a page that adds a passkey.
+func Register(code string) (string, error) {
+	resp, err := exchange(&Request{Command: CmdRegister, Code: code})
+	if err != nil {
+		return "", err
+	}
+	if resp.Error != nil {
+		return "", resp.Error
+	}
+	return resp.URL, nil
+}
+
+func exchange(req *Request) (*Response, error) {
+	c, err := dial()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(2 * time.Minute))
+	req.Lang = lang.Current()
+	if err := json.NewEncoder(c).Encode(req); err != nil {
+		return nil, err
+	}
+	var resp Response
+	if err := newDecoder(c).Decode(&resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}

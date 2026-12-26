@@ -1,0 +1,928 @@
+// Package conf reads and writes the configuration of the server and the
+// profiles of the users. Both use the INI style of WireGuard.
+package conf
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/totp"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+const (
+	DefaultPort      = 51820
+	DefaultLoginPort = 51821
+	DefaultMTU       = 1420
+	DefaultLifetime  = 12 * time.Hour
+	DefaultRenewal   = 10 * time.Minute
+	DefaultInterface = "dualguard0"
+)
+
+type section struct {
+	name        string
+	first, last int // line numbers, last is exclusive
+	keys        map[string]string
+}
+
+// parseSections splits a file. Keys in lists may be repeated, which joins their
+// values with a comma.
+func parseSections(data []byte, lists ...string) ([]*section, error) {
+	var sections []*section
+	var cur *section
+	n := 0
+	sc := bufio.NewScanner(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff"))))
+	for ; sc.Scan(); n++ {
+		line, _, _ := strings.Cut(sc.Text(), "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			cur = &section{name: strings.ToLower(line[1 : len(line)-1]), first: n, keys: map[string]string{}}
+			sections = append(sections, cur)
+		} else if key, value, ok := strings.Cut(line, "="); ok && cur != nil {
+			key = strings.ToLower(strings.TrimSpace(key))
+			value = strings.TrimSpace(value)
+			if first, dup := cur.keys[key]; dup && slices.Contains(lists, key) {
+				value = first + ", " + value
+			} else if dup {
+				return nil, fmt.Errorf("line %d: %s is set twice", n+1, key)
+			}
+			cur.keys[key] = value
+		} else {
+			return nil, fmt.Errorf("line %d: expected a [Section] or Key = Value", n+1)
+		}
+		cur.last = n + 1
+	}
+	return sections, sc.Err()
+}
+
+// decode calls the parser of every key. Unknown and missing keys are errors.
+func (s *section) decode(required []string, parsers map[string]func(string) error) error {
+	for key, value := range s.keys {
+		parse, ok := parsers[key]
+		if !ok {
+			return fmt.Errorf("[%s] line %d: unknown key %q", s.name, s.first+1, key)
+		}
+		if err := parse(value); err != nil {
+			return fmt.Errorf("[%s] line %d: %s: %w", s.name, s.first+1, key, err)
+		}
+	}
+	for _, key := range required {
+		if s.keys[key] == "" {
+			return fmt.Errorf("[%s] line %d: %s is missing", s.name, s.first+1, key)
+		}
+	}
+	return nil
+}
+
+func str(dst *string) func(string) error {
+	return func(s string) error { *dst = s; return nil }
+}
+
+func key(dst *wgtypes.Key) func(string) error {
+	return func(s string) (err error) { *dst, err = wgtypes.ParseKey(s); return }
+}
+
+func port(dst *uint16) func(string) error {
+	return func(s string) error {
+		n, err := strconv.ParseUint(s, 10, 16)
+		if err != nil || n == 0 {
+			return errors.New("invalid port")
+		}
+		*dst = uint16(n)
+		return nil
+	}
+}
+
+// endpoint accepts host:port.
+func endpoint(dst *string) func(string) error {
+	return func(s string) error {
+		*dst = s
+		host, portNumber, err := net.SplitHostPort(s)
+		var n uint16
+		if err != nil || !hostPattern.MatchString(host) || port(&n)(portNumber) != nil {
+			return errors.New("must be host:port")
+		}
+		return nil
+	}
+}
+
+func yesNo(dst *bool) func(string) error {
+	return func(s string) error {
+		switch strings.ToLower(s) {
+		case "yes", "on":
+			*dst = true
+		case "no", "off":
+			*dst = false
+		default:
+			return errors.New("must be yes or no")
+		}
+		return nil
+	}
+}
+
+func duration(dst *time.Duration, min time.Duration) func(string) error {
+	return func(s string) error {
+		d, err := time.ParseDuration(s)
+		if err != nil || d < min {
+			return fmt.Errorf("must be a duration of at least %v", min)
+		}
+		*dst = d
+		return nil
+	}
+}
+
+func list[T any](dst *[]T, parse func(string) (T, error)) func(string) error {
+	return func(s string) error {
+		*dst = nil
+		for _, item := range strings.Split(s, ",") {
+			if item = strings.TrimSpace(item); item == "" {
+				continue
+			}
+			v, err := parse(item)
+			if err != nil {
+				return err
+			}
+			*dst = append(*dst, v)
+		}
+		return nil
+	}
+}
+
+func route(s string) (netip.Prefix, error) {
+	p, err := address(s)
+	return p.Masked(), err
+}
+
+// address parses an address with an optional prefix length.
+func address(s string) (netip.Prefix, error) {
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	return netip.ParsePrefix(s)
+}
+
+type User struct {
+	Name         string
+	PublicKey    wgtypes.Key
+	PresharedKey wgtypes.Key // of the login tunnel
+	PrivateKey   wgtypes.Key // zero, unless the management UI may show the profile
+	Addresses    []netip.Prefix
+	TOTP         []byte // nil allows only passkeys
+	WireGuard    bool   // a device with a common WireGuard app and no second factor
+}
+
+type Server struct {
+	PrivateKey wgtypes.Key // of the login tunnel
+	TunnelKey  wgtypes.Key // of the data tunnel, zero without WireGuard devices
+	Interface  string
+	Endpoint   string // public host name, for new profiles
+	Issuer     string // shown in authenticator apps
+	Port       uint16
+	LoginPort  uint16
+	Addresses  []netip.Prefix
+	Routes     []netip.Prefix
+	DNS        []netip.Addr
+	MTU        int
+	Lifetime   time.Duration
+	KeyRenewal time.Duration // interval of the ML-KEM exchange in a session
+	PostUp     string
+	PostDown   string
+	WebURL     string // public address of the web server for passkeys
+	WebListen  string
+	WebTLS     string // "auto", "off", or the files with certificate and key
+	Fallback   bool   // offer the VPN over TLS on WebListen
+	APIListen  string // empty without the REST API
+	APITLS     string // like WebTLS, which is the default
+	UIListen   string // empty without the management UI
+	UITLS      string // like APITLS
+	Admin      *Admin // nil until "ui setup"
+	Tokens     []*Token
+	Users      []*User
+}
+
+// Admin is the access to the management UI.
+type Admin struct {
+	Password string // from HashPassword
+	TOTP     []byte
+}
+
+// Token gives access to the REST API. Only its hash is stored.
+type Token struct {
+	Name string
+	Hash [sha256.Size]byte
+	Role string
+}
+
+// Roles of a Token.
+const (
+	RoleUsers = "users" // manage the users
+	RoleSync  = "sync"  // read everything, including the secrets
+)
+
+// Sync tells a standby server where to get the configuration.
+type Sync struct {
+	From  string // address of the REST API
+	Token string
+}
+
+// checkWebURL accepts what browsers accept for passkeys: https with a domain,
+// or localhost for tests.
+func checkWebURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Scheme+"://"+u.Host != s {
+		return errors.New("must be like https://vpn.example.com")
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return errors.New("needs a domain, not an address")
+	}
+	if u.Scheme != "https" && u.Hostname() != "localhost" {
+		return errors.New("must start with https://")
+	}
+	return nil
+}
+
+func ParseServer(data []byte) (*Server, error) { return ParseServerWithLocal(data, nil) }
+
+// ParseServerWithLocal parses a configuration and the settings of this
+// computer, which replace those in the [Server] section.
+func ParseServerWithLocal(data, local []byte) (*Server, error) {
+	sections, err := parseSections(data)
+	if err != nil {
+		return nil, err
+	}
+	replacements, _, err := parseLocal(local)
+	if err != nil {
+		return nil, fmt.Errorf("local settings: %w", err)
+	}
+	c := &Server{
+		Interface: DefaultInterface, Port: DefaultPort, LoginPort: DefaultLoginPort,
+		MTU: DefaultMTU, Lifetime: DefaultLifetime, KeyRenewal: DefaultRenewal, Issuer: "VPN",
+		WebListen: ":443", WebTLS: "auto",
+	}
+	tlsMode := func(dst *string) func(string) error {
+		return func(s string) error {
+			*dst = s
+			if s != "auto" && s != "off" && len(strings.Fields(s)) != 2 {
+				return errors.New("must be auto, off, or CERTIFICATE KEY")
+			}
+			return nil
+		}
+	}
+	listen := func(dst *string) func(string) error {
+		return func(s string) error {
+			*dst = s
+			_, _, err := net.SplitHostPort(s)
+			return err
+		}
+	}
+	servers := 0
+	for _, s := range sections {
+		switch s.name {
+		case "server":
+			servers++
+			maps.Copy(s.keys, replacements)
+			err = s.decode([]string{"privatekey", "address", "routes"}, map[string]func(string) error{
+				"privatekey": key(&c.PrivateKey),
+				"tunnelkey":  key(&c.TunnelKey),
+				"interface":  str(&c.Interface),
+				"endpoint":   str(&c.Endpoint),
+				"issuer":     str(&c.Issuer),
+				"port":       port(&c.Port),
+				"loginport":  port(&c.LoginPort),
+				"address":    list(&c.Addresses, address),
+				"routes":     list(&c.Routes, route),
+				"dns":        list(&c.DNS, netip.ParseAddr),
+				"mtu": func(s string) error {
+					n, err := strconv.Atoi(s)
+					if err != nil || n < 576 || n > 9000 {
+						return errors.New("must be between 576 and 9000")
+					}
+					c.MTU = n
+					return nil
+				},
+				"sessionlifetime": duration(&c.Lifetime, time.Minute),
+				"keyrenewal":      duration(&c.KeyRenewal, 10*time.Second),
+				"postup":          str(&c.PostUp),
+				"postdown":        str(&c.PostDown),
+				"weburl": func(s string) error {
+					c.WebURL = strings.TrimSuffix(s, "/")
+					return checkWebURL(c.WebURL)
+				},
+				"weblisten": listen(&c.WebListen),
+				"webtls":    tlsMode(&c.WebTLS),
+				"fallback":  yesNo(&c.Fallback),
+				"apilisten": listen(&c.APIListen),
+				"apitls":    tlsMode(&c.APITLS),
+				"uilisten":  listen(&c.UIListen),
+				"uitls":     tlsMode(&c.UITLS),
+			})
+		case "admin":
+			if c.Admin != nil {
+				return nil, errors.New("there must be only one [Admin] section")
+			}
+			c.Admin = &Admin{}
+			err = s.decode([]string{"password", "totp"}, map[string]func(string) error{
+				"password": func(s string) error { c.Admin.Password = s; return checkPasswordHash(s) },
+				"totp":     func(s string) (err error) { c.Admin.TOTP, err = totp.ParseSecret(s); return },
+			})
+		case "token":
+			t := &Token{}
+			err = s.decode([]string{"name", "hash", "role"}, map[string]func(string) error{
+				"name": func(s string) error { t.Name = s; return CheckName(s) },
+				"hash": func(s string) error {
+					b, err := hex.DecodeString(s)
+					if err != nil || copy(t.Hash[:], b) != len(t.Hash) || len(b) != len(t.Hash) {
+						return errors.New("must be a SHA-256 hash")
+					}
+					return nil
+				},
+				"role": func(s string) error {
+					t.Role = s
+					if s != RoleUsers && s != RoleSync {
+						return errors.New("must be users or sync")
+					}
+					return nil
+				},
+			})
+			c.Tokens = append(c.Tokens, t)
+		case "user":
+			u := &User{}
+			err = s.decode([]string{"name", "publickey", "presharedkey", "address"}, map[string]func(string) error{
+				"name":         str(&u.Name),
+				"publickey":    key(&u.PublicKey),
+				"presharedkey": key(&u.PresharedKey),
+				"address": func(s string) error {
+					if err := list(&u.Addresses, address)(s); err != nil {
+						return err
+					}
+					for _, a := range u.Addresses {
+						if !a.IsSingleIP() {
+							return errors.New("must be single addresses")
+						}
+					}
+					return nil
+				},
+				"totp":       func(s string) (err error) { u.TOTP, err = totp.ParseSecret(s); return },
+				"privatekey": key(&u.PrivateKey),
+				"wireguard":  yesNo(&u.WireGuard),
+			})
+			if err == nil && u.WireGuard && u.TOTP != nil {
+				err = fmt.Errorf("user %s: WireGuard devices have no TOTP", u.Name)
+			}
+			if err == nil && u.PrivateKey != (wgtypes.Key{}) && u.PrivateKey.PublicKey() != u.PublicKey {
+				err = fmt.Errorf("user %s: PrivateKey and PublicKey do not belong together", u.Name)
+			}
+			c.Users = append(c.Users, u)
+		default:
+			err = fmt.Errorf("line %d: unknown section [%s]", s.first+1, s.name)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if servers != 1 {
+		return nil, errors.New("there must be exactly one [Server] section")
+	}
+	if c.Port == c.LoginPort {
+		return nil, errors.New("Port and LoginPort must differ")
+	}
+	if err := c.checkAPI(); err != nil {
+		return nil, err
+	}
+	if c.Fallback && c.FallbackURL() == "" {
+		return nil, errors.New("Fallback needs WebURL or Endpoint")
+	}
+	if err := c.checkDevices(); err != nil {
+		return nil, err
+	}
+	return c, c.checkUnique()
+}
+
+// ParseSync returns the [Sync] section of the local settings.
+func ParseSync(local []byte) (*Sync, error) {
+	_, sync, err := parseLocal(local)
+	if err == nil && sync == nil {
+		err = errors.New("the [Sync] section is missing")
+	}
+	return sync, err
+}
+
+func parseLocal(data []byte) (map[string]string, *Sync, error) {
+	sections, err := parseSections(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	var server map[string]string
+	var sync *Sync
+	for _, s := range sections {
+		switch {
+		case s.name == "server" && server == nil:
+			server = s.keys
+		case s.name == "sync" && sync == nil:
+			sync = &Sync{}
+			if err := s.decode([]string{"from", "token"}, map[string]func(string) error{
+				"from": func(s string) error {
+					u, err := url.Parse(s)
+					if err != nil || u.Host == "" || u.Scheme+"://"+u.Host != strings.TrimSuffix(s, "/") {
+						return errors.New("must be like https://vpn1.example.com:8444")
+					}
+					if u.Scheme != "https" && !isLoopback(u.Hostname()) {
+						return errors.New("must start with https://")
+					}
+					sync.From = strings.TrimSuffix(s, "/")
+					return nil
+				},
+				"token": str(&sync.Token),
+			}); err != nil {
+				return nil, nil, err
+			}
+		default:
+			return nil, nil, fmt.Errorf("line %d: unexpected section [%s]", s.first+1, s.name)
+		}
+	}
+	return server, sync, nil
+}
+
+func isLoopback(host string) bool {
+	a, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && a.IsLoopback()
+}
+
+func (c *Server) checkAPI() error {
+	names := map[string]bool{}
+	for _, t := range c.Tokens {
+		if names[t.Name] {
+			return fmt.Errorf("token %s: name is used twice", t.Name)
+		}
+		names[t.Name] = true
+	}
+	if err := c.checkListener("API", c.APIListen, &c.APITLS); err != nil {
+		return err
+	}
+	return c.checkListener("UI", c.UIListen, &c.UITLS)
+}
+
+// checkListener makes sure that secrets only travel encrypted.
+func (c *Server) checkListener(name, listen string, tls *string) error {
+	if listen == "" {
+		return nil
+	}
+	if *tls == "" {
+		*tls = c.WebTLS
+	}
+	if *tls == "auto" && c.WebURL == "" {
+		return fmt.Errorf("the %s needs %[1]sTLS with a certificate, or WebURL", name)
+	}
+	host, _, _ := net.SplitHostPort(listen)
+	if *tls == "off" && !isLoopback(host) {
+		return fmt.Errorf("without TLS, %sListen must be on 127.0.0.1", name)
+	}
+	return nil
+}
+
+// FallbackURL is where clients reach the VPN over TLS. It is empty if that is
+// off.
+func (c *Server) FallbackURL() string {
+	switch {
+	case !c.Fallback:
+		return ""
+	case c.WebURL != "" || c.Endpoint == "":
+		return c.WebURL
+	}
+	host := c.Endpoint
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	// A reverse proxy has the usual port, whatever this server listens on.
+	if _, port, _ := net.SplitHostPort(c.WebListen); port != "443" && c.WebTLS != "off" {
+		host += ":" + port
+	}
+	return "https://" + host
+}
+
+// CheckFallback checks an address from FallbackURL.
+func CheckFallback(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || !hostPattern.MatchString(u.Hostname()) || "https://"+u.Host != s {
+		return errors.New("must be like https://vpn.example.com")
+	}
+	return nil
+}
+
+func (c *Server) checkUnique() error {
+	names, keys, addrs := map[string]bool{}, map[wgtypes.Key]bool{}, map[netip.Addr]bool{}
+	for _, a := range c.Addresses {
+		addrs[a.Addr()] = true
+	}
+	for _, u := range c.Users {
+		if err := CheckName(u.Name); err != nil {
+			return err
+		}
+		if names[u.Name] || keys[u.PublicKey] {
+			return fmt.Errorf("user %s: name or public key is used twice", u.Name)
+		}
+		names[u.Name], keys[u.PublicKey] = true, true
+		for _, a := range u.Addresses {
+			if addrs[a.Addr()] {
+				return fmt.Errorf("user %s: address %s is used twice", u.Name, a.Addr())
+			}
+			addrs[a.Addr()] = true
+			if !c.contains(a.Addr()) {
+				return fmt.Errorf("user %s: address %s is outside of the networks in Address", u.Name, a.Addr())
+			}
+		}
+	}
+	return nil
+}
+
+// checkDevices makes sure that the profiles of WireGuard devices stay valid.
+func (c *Server) checkDevices() error {
+	if c.TunnelKey == c.PrivateKey {
+		return errors.New("TunnelKey and PrivateKey must differ")
+	}
+	for _, u := range c.Users {
+		if u.WireGuard && c.TunnelKey == (wgtypes.Key{}) {
+			return fmt.Errorf("user %s: WireGuard devices need TunnelKey in [Server]", u.Name)
+		}
+	}
+	return nil
+}
+
+func (c *Server) contains(a netip.Addr) bool {
+	for _, n := range c.Addresses {
+		if n.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// FreeAddress returns the first unused IPv4 address in the network of the
+// server.
+func (c *Server) FreeAddress() (netip.Addr, error) {
+	used := map[netip.Addr]bool{}
+	for _, u := range c.Users {
+		for _, a := range u.Addresses {
+			used[a.Addr()] = true
+		}
+	}
+	for _, network := range c.Addresses {
+		if !network.Addr().Is4() {
+			continue
+		}
+		used[network.Addr()] = true
+		for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
+			if !used[a] {
+				return a, nil
+			}
+		}
+	}
+	return netip.Addr{}, errors.New("no free address, specify one")
+}
+
+func texts[T fmt.Stringer](items []T) []string {
+	var s []string
+	for _, item := range items {
+		s = append(s, item.String())
+	}
+	return s
+}
+
+func join[T fmt.Stringer](items []T) string { return strings.Join(texts(items), ", ") }
+
+// FormatUser returns the [User] section of a new user. Without a secret, the
+// user needs a passkey, unless it is a WireGuard device.
+func FormatUser(u *User, secret string) string {
+	text := fmt.Sprintf("\n[User]\nName = %s\nPublicKey = %s\nPresharedKey = %s\nAddress = %s\n",
+		u.Name, u.PublicKey, u.PresharedKey, join(u.Addresses))
+	if secret != "" {
+		text += "TOTP = " + secret + "\n"
+	}
+	if u.WireGuard {
+		text += "WireGuard = yes\n"
+	}
+	if u.PrivateKey != (wgtypes.Key{}) {
+		text += "PrivateKey = " + u.PrivateKey.String() + "\n"
+	}
+	return text
+}
+
+// FormatToken returns the [Token] section of a new token.
+func FormatToken(name, token, role string) string {
+	return fmt.Sprintf("\n[Token]\nName = %s\nHash = %x\nRole = %s\n", name, sha256.Sum256([]byte(token)), role)
+}
+
+// ErrNotFound means that there is no user or token with the name.
+var ErrNotFound = errors.New("not found")
+
+// SetAdmin replaces the access to the management UI.
+func SetAdmin(data []byte, passwordHash, secret string) ([]byte, error) {
+	if rest, err := removeSection(data, "admin", ""); err == nil {
+		data = rest
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	return fmt.Appendf(data, "\n[Admin]\nPassword = %s\nTOTP = %s\n", passwordHash, secret), nil
+}
+
+// RemoveAdmin removes the access to the management UI and the private keys
+// that are stored for it.
+func RemoveAdmin(data []byte) ([]byte, error) {
+	if rest, err := removeSection(data, "admin", ""); err == nil {
+		data = rest
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	sections, err := parseSections(data)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	for _, s := range sections {
+		for i := s.first; i < s.last && s.name == "user"; i++ {
+			if key, _, _ := strings.Cut(lines[i], "="); strings.EqualFold(strings.TrimSpace(key), "privatekey") {
+				lines[i] = ""
+			}
+		}
+	}
+	return []byte(strings.Join(lines, "")), nil
+}
+
+// SetUserKey replaces or adds one line of a user.
+func SetUserKey(data []byte, name, key, value string) ([]byte, error) {
+	return setKey(data, "user", name, key, value)
+}
+
+// SetServerKey does the same in the [Server] section.
+func SetServerKey(data []byte, key, value string) ([]byte, error) {
+	return setKey(data, "server", "", key, value)
+}
+
+func setKey(data []byte, kind, name, key, value string) ([]byte, error) {
+	sections, err := parseSections(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sections {
+		if s.name != kind || s.keys["name"] != name {
+			continue
+		}
+		lines := strings.Split(string(data), "\n")
+		line, found := key+" = "+value, false
+		for i := s.first; i < s.last; i++ {
+			if k, _, _ := strings.Cut(lines[i], "="); strings.EqualFold(strings.TrimSpace(k), key) {
+				lines[i], found = line, true
+			}
+		}
+		if !found {
+			lines = slices.Insert(lines, s.last, line)
+		}
+		return []byte(strings.Join(lines, "\n")), nil
+	}
+	return nil, fmt.Errorf("%s %q: %w", kind, name, ErrNotFound)
+}
+
+// RemoveUser cuts the section of a user out of a server configuration and
+// leaves the rest as it is.
+func RemoveUser(data []byte, name string) ([]byte, error) { return removeSection(data, "user", name) }
+
+// RemoveToken does the same for a token.
+func RemoveToken(data []byte, name string) ([]byte, error) {
+	return removeSection(data, "token", name)
+}
+
+func removeSection(data []byte, kind, name string) ([]byte, error) {
+	sections, err := parseSections(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sections {
+		if s.name == kind && s.keys["name"] == name {
+			lines := strings.SplitAfter(string(data), "\n")
+			first := s.first
+			if first > 0 && strings.TrimSpace(lines[first-1]) == "" {
+				first--
+			}
+			return []byte(strings.Join(lines[:first], "") + strings.Join(lines[s.last:], "")), nil
+		}
+	}
+	return nil, fmt.Errorf("%s %q: %w", kind, name, ErrNotFound)
+}
+
+// Profile is what a client needs to log in. It does not contain the TOTP
+// secret, because that belongs on another device. With WireGuard set, it is for
+// a common WireGuard server without a login, and only Name, PrivateKey and
+// LocalNetwork are in use besides.
+type Profile struct {
+	Name         string
+	PrivateKey   wgtypes.Key
+	PresharedKey wgtypes.Key
+	ServerKey    wgtypes.Key
+	Endpoint     string // host:port of the login tunnel
+
+	// Fallback is the address for the VPN over TLS. The server sends it with
+	// every login, so it follows changes there.
+	Fallback   string
+	NoFallback bool // never use it
+
+	// These replace the values from the server if they are set.
+	Routes []netip.Prefix
+	DNS    []netip.Addr
+	NoDNS  bool // keep the DNS servers of the computer
+
+	// LocalNetwork allows the local network beside a full tunnel on Windows.
+	// The other systems never block it.
+	LocalNetwork bool
+
+	German bool // language of the comments
+
+	WireGuard *WireGuard
+}
+
+// Hidden stands for the secrets of a profile while a user edits it.
+const Hidden = "(hidden)"
+
+func ParseProfile(data []byte) (*Profile, error) {
+	p, _, err := ParseImported(data)
+	return p, err
+}
+
+// ParseImported also returns the names of the settings that are ignored.
+// WireGuard configurations may lack a name.
+func ParseImported(data []byte) (p *Profile, ignored []string, err error) {
+	return parseProfile(data, nil)
+}
+
+// ParseEdited parses an edited profile and takes hidden secrets from the old
+// one.
+func ParseEdited(data []byte, old *Profile) (*Profile, error) {
+	p, _, err := parseProfile(data, old)
+	if err == nil && p.Name == "" {
+		err = errors.New("Name is missing")
+	}
+	return p, err
+}
+
+func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
+	sections, err := parseSections(data, listSettings...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if isWireGuard(sections) {
+		return parseWireGuard(sections, old)
+	}
+	if len(sections) != 1 || sections[0].name != "profile" {
+		return nil, nil, errors.New("neither a DualGuard profile nor a WireGuard configuration")
+	}
+	// The comments tell the language, so it stays when the client stores the file.
+	p := &Profile{German: bytes.Contains(data, []byte(profileComments[true].server))}
+	secret := func(dst *wgtypes.Key, get func(*Profile) wgtypes.Key) func(string) error {
+		return func(s string) error {
+			if s == Hidden && old != nil {
+				*dst = get(old)
+				return nil
+			}
+			return key(dst)(s)
+		}
+	}
+	err = sections[0].decode([]string{"name", "privatekey", "presharedkey", "serverkey", "endpoint"}, map[string]func(string) error{
+		"name":         func(s string) error { p.Name = s; return CheckName(s) },
+		"privatekey":   secret(&p.PrivateKey, func(old *Profile) wgtypes.Key { return old.PrivateKey }),
+		"presharedkey": secret(&p.PresharedKey, func(old *Profile) wgtypes.Key { return old.PresharedKey }),
+		"serverkey":    key(&p.ServerKey),
+		"routes":       list(&p.Routes, route),
+		"localnetwork": yesNo(&p.LocalNetwork),
+		"fallback": func(s string) error {
+			if p.NoFallback = strings.EqualFold(s, "off"); p.NoFallback {
+				return nil
+			}
+			p.Fallback = strings.TrimSuffix(s, "/")
+			return CheckFallback(p.Fallback)
+		},
+		"dns": func(s string) error {
+			if p.NoDNS = strings.EqualFold(s, "none"); p.NoDNS {
+				return nil
+			}
+			return list(&p.DNS, netip.ParseAddr)(s)
+		},
+		"endpoint": endpoint(&p.Endpoint),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, nil, nil
+}
+
+func (p *Profile) Format() []byte {
+	return append([]byte(profileComments[p.German].secret+"\n"), p.format(wgtypes.Key.String)...)
+}
+
+// profileComments are the comments in English and German.
+var profileComments = map[bool]struct{ secret, server, fallback, local string }{
+	false: {
+		"# Keep this file secret.",
+		`# These replace the values from the server. "DNS = none" keeps the DNS servers of this computer.`,
+		`# For networks that block the VPN. It comes from the server, "off" disables it.`,
+		"# Windows: Devices with private addresses stay reachable beside the tunnel.",
+	},
+	true: {
+		"# Diese Datei geheim halten.",
+		`# Diese Werte ersetzen die vom Server. "DNS = none" behält die DNS-Server dieses Computers.`,
+		`# Für Netze, die das VPN blockieren. Der Wert kommt vom Server, "off" schaltet es ab.`,
+		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar.",
+	},
+}
+
+// FormatEditable returns the profile without its secrets, for ParseEdited.
+func (p *Profile) FormatEditable() []byte {
+	return p.format(func(wgtypes.Key) string { return Hidden })
+}
+
+func (p *Profile) format(secret func(wgtypes.Key) string) []byte {
+	if p.WireGuard != nil {
+		return p.WireGuard.format(p, secret)
+	}
+	routes, dns := "#Routes = 10.0.0.0/8, 192.168.0.0/16", "#DNS = 10.0.0.53"
+	if len(p.Routes) > 0 {
+		routes = "Routes = " + join(p.Routes)
+	}
+	if p.NoDNS {
+		dns = "DNS = none"
+	} else if len(p.DNS) > 0 {
+		dns = "DNS = " + join(p.DNS)
+	}
+	fallback := ""
+	if p.NoFallback {
+		fallback = "off"
+	} else if p.Fallback != "" {
+		fallback = p.Fallback
+	}
+	if fallback != "" {
+		fallback = "\n" + profileComments[p.German].fallback + "\nFallback = " + fallback + "\n"
+	}
+	local := ""
+	if p.LocalNetwork {
+		local = "\n" + profileComments[p.German].local + "\nLocalNetwork = yes\n"
+	}
+	return fmt.Appendf(nil, `[Profile]
+Name = %s
+PrivateKey = %s
+PresharedKey = %s
+ServerKey = %s
+Endpoint = %s
+
+%s
+%s
+%s
+%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, fallback, local)
+}
+
+var (
+	namePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,47}$`)
+	hostPattern = regexp.MustCompile(`^[a-zA-Z0-9._:-]+$`)
+)
+
+// CheckName makes sure that a name is also a harmless file name.
+func CheckName(name string) error {
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("invalid name %q: use up to 48 letters, digits and _.@-", name)
+	}
+	return nil
+}
+
+// WriteFile replaces a file with secret content atomically.
+func WriteFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".dualguard-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if err2 := f.Close(); err == nil {
+		err = err2
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}

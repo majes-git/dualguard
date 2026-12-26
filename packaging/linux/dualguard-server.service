@@ -1,0 +1,14 @@
+[Unit]
+Description=DualGuard VPN server
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/dualguard/server.conf
+
+[Service]
+ExecStart=/usr/bin/dualguard-server run
+ExecReload=/usr/bin/dualguard-server reload
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

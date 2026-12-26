@@ -1,0 +1,168 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/majes-git/dualguard/internal/passkey"
+	"github.com/majes-git/dualguard/internal/proto"
+	"github.com/majes-git/dualguard/internal/relay"
+	"github.com/majes-git/dualguard/internal/server"
+	"github.com/majes-git/dualguard/internal/wg"
+)
+
+func sh(args ...string) error {
+	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func serve() error {
+	if os.Getenv("JOURNAL_STREAM") != "" {
+		log.SetFlags(0)
+	}
+	if info, err := os.Stat(configPath); err == nil && info.Mode()&0o077 != 0 {
+		log.Printf("warning: %s contains keys, but others can read it", configPath)
+	}
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	exec.Command("ip", "link", "del", c.Interface).Run() // of a killed server
+	dev, err := wg.New(c.Interface, c.MTU, os.Getenv("DUALGUARD_USERSPACE") != "")
+	if err != nil {
+		return err
+	}
+	defer dev.Close()
+	for _, a := range c.Addresses {
+		if err := sh("ip", "address", "add", a.String(), "dev", c.Interface); err != nil {
+			return err
+		}
+	}
+	if err := sh("ip", "link", "set", c.Interface, "up"); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	var passkeys *passkey.Service
+	if c.WebURL != "" {
+		if passkeys, err = passkey.New(c.WebURL, c.Issuer, passkeysPath()); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+		return err
+	}
+	var fallback *relay.Server
+	if c.Fallback {
+		fallback = relay.NewServer(c.PrivateKey.PublicKey(), c.LoginPort, c.Port, c.WebTLS == "off")
+		// Only after the server has closed: its last answers go through the relay.
+		defer fallback.Close()
+	}
+	s, err := server.New(c, dev, passkeys, sessionsPath())
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	s.Relay = fallback
+	l, err := net.Listen("tcp", netip.AddrPortFrom(c.Addresses[0].Addr(), proto.Port).String())
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	go s.ServeTunnel(l)
+
+	if passkeys != nil || fallback != nil {
+		handler := http.NotFoundHandler()
+		if passkeys != nil {
+			handler = passkeys.Handler()
+		}
+		if fallback != nil {
+			handler = fallback.Handler(handler)
+		}
+		if web, err := startWeb(c.WebListen, c.WebTLS, c.WebURL, handler); err != nil {
+			log.Printf("passkeys and the VPN over TLS do not work: %v", err) // UDP and codes still do
+		} else {
+			defer web.Close()
+			if passkeys != nil {
+				log.Printf("passkeys: %s, listening on %s", c.WebURL, c.WebListen)
+			}
+			if fallback != nil {
+				log.Printf("VPN over TLS: %s, listening on %s", c.FallbackURL(), c.WebListen)
+			}
+		}
+	}
+	d := newDaemon(s, c)
+	if c.APIListen != "" {
+		if web, err := startWeb(c.APIListen, c.APITLS, c.WebURL, d.api()); err != nil {
+			log.Printf("the API does not work: %v", err)
+		} else {
+			defer web.Close()
+			log.Printf("API: listening on %s, %d tokens", c.APIListen, len(c.Tokens))
+		}
+	}
+
+	if c.UIListen != "" {
+		if web, err := startWeb(c.UIListen, c.UITLS, c.WebURL, d.ui(c)); err != nil {
+			log.Printf("the management UI does not work: %v", err)
+		} else {
+			defer web.Close()
+			log.Printf("management UI: listening on %s", c.UIListen)
+			if c.Admin == nil {
+				log.Print(`management UI: nobody can log in before "dualguard-server ui setup"`)
+			}
+		}
+	}
+
+	os.Remove(socketPath)
+	syscall.Umask(0o077)
+	a, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	go serveAdmin(a, d)
+
+	if c.PostUp != "" {
+		if err := sh("sh", "-c", strings.ReplaceAll(c.PostUp, "%i", c.Interface)); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if c.PostDown != "" {
+			if err := sh("sh", "-c", strings.ReplaceAll(c.PostDown, "%i", c.Interface)); err != nil {
+				log.Print(err)
+			}
+		}
+	}()
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	tick := time.NewTicker(time.Second)
+	log.Printf("ready: %s uses %s, VPN on UDP port %d, login on UDP port %d, %d users", c.Interface, dev.Kind(), c.Port, c.LoginPort, len(c.Users))
+	for {
+		select {
+		case now := <-tick.C:
+			s.Expire(now)
+		case sig := <-signals:
+			if sig != syscall.SIGHUP {
+				log.Print("stopping")
+				return nil
+			}
+			if err := d.reload(); err != nil {
+				log.Printf("reload: %v", err)
+			}
+		}
+	}
+}
