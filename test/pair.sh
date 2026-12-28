@@ -39,6 +39,9 @@ on() { # NUMBER COMMAND... with the files of this server
 manage() { local n=$1; shift; (cd "$tmp" && on $n "$bin/dualguard-server" "$@"); }
 start() { on $1 ip netns exec pair-$1 "$bin/dualguard-server" run 2>>"$tmp/$1.log" & server[$1]=$!; }
 stop() { kill -$2 ${server[$1]}; wait ${server[$1]} || true; }
+# A failed node. Without the process alone, WireGuard in the kernel goes on, and
+# its handshakes keep the client from starting one with the other server.
+crash() { stop $1 KILL; ip -n pair-$1 link del dualguard0 2>/dev/null || true; }
 has() { grep -q "$2" "$tmp/$1.log"; }
 reach() { client ping -c 1 -W 1 10.77.0.1; }
 use() { client ip route replace 203.0.113.1 dev c$1 src 203.0.113.9; }
@@ -138,7 +141,7 @@ use 1
 wait_for 90 "no way back" reach
 
 step "the server fails"
-stop 1 KILL
+crash 1
 use 2
 failed=$SECONDS
 wait_for 90 "no connection through the other server" reach
@@ -150,7 +153,6 @@ reach >/dev/null || fail "not reachable after a renewal"
 step "changes while it is away"
 manage 2 user add alone >/dev/null
 manage 2 user remove api >/dev/null
-ip netns exec pair-1 ip link del dualguard0 2>/dev/null || true
 rm -rf "$tmp/1/run" # like a reboot
 : >"$tmp/1.log"
 start 1
@@ -169,7 +171,7 @@ before=$(keys)
 renewed() { [[ $(keys) != "$before" ]]; }
 wait_for 30 "no renewal" renewed
 sleep 1 # until the other server knows
-stop 1 KILL
+crash 1
 use 2
 wait_for 90 "no connection with the previous key" reach
 ip netns exec pair-1 iptables -D OUTPUT -o dualguard0 -p tcp --tcp-flags PSH PSH -j DROP
