@@ -73,6 +73,29 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"wireguard":true,"totp":false`) || strings.Contains(w.Body.String(), "totp_url") {
 		t.Errorf("WireGuard device: %d %s", w.Code, w.Body)
 	}
+	secrets := func() (key conf.User) {
+		c, err := load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range c.Users {
+			if u.Name == "b" {
+				key = *u
+			}
+		}
+		return key
+	}
+	before := secrets()
+	for _, enabled := range []string{"false", "false", "true"} {
+		w = request("PATCH", "/v1/users/b", `{"enabled": `+enabled+`}`)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"enabled":`+enabled) {
+			t.Errorf("enabled %s: %d %s", enabled, w.Code, w.Body)
+		}
+		u := secrets()
+		if u.Disabled != (enabled == "false") || u.PublicKey != before.PublicKey || string(u.TOTP) != string(before.TOTP) {
+			t.Errorf("enabled %s: %+v", enabled, u)
+		}
+	}
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -82,6 +105,9 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		{"POST", "/v1/users/phone/totp", "", http.StatusConflict},
 		{"POST", "/v1/users/a/totp", "", http.StatusOK},
 		{"POST", "/v1/users/nobody/totp", "", http.StatusNotFound},
+		{"PATCH", "/v1/users/a", `{}`, http.StatusBadRequest},
+		{"PATCH", "/v1/users/a", `{"enabled": true, "name": "z"}`, http.StatusBadRequest},
+		{"PATCH", "/v1/users/nobody", `{"enabled": true}`, http.StatusNotFound},
 		{"DELETE", "/v1/users/a", "", http.StatusNoContent},
 		{"DELETE", "/v1/users/a", "", http.StatusNotFound},
 		{"GET", "/v1/users/a", "", http.StatusNotFound},

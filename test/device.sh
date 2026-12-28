@@ -92,7 +92,7 @@ server status | grep -q "^phone .*203.0.113.6:.*never (WireGuard device)" || fai
 
 step "a device has no session to end and no second factor"
 if out=$(server kick phone 2>&1); then fail "kicked a device"; fi
-[[ $out == *"until you remove it"* ]] || fail "unexpected error: $out"
+[[ $out == *"until you disable or remove it"* ]] || fail "unexpected error: $out"
 
 step "the device and the session survive a restart"
 stop_server; start_server
@@ -113,6 +113,13 @@ export DUALGUARD_CONFIG=$tmp/standby/server.conf DUALGUARD_STATE=$tmp/standby/st
 start_server
 connect "$tmp/phone.conf"
 reach dev-phone || fail "the device is not connected"
+
+step "a disabled device is out, and its profile works again later"
+server user disable phone
+reach dev-phone 8 && fail "the device is still connected"
+server user enable phone
+connect "$tmp/phone.conf"
+reach dev-phone 30 || fail "the device is not connected again"
 
 step "a removed device is out"
 server user remove phone

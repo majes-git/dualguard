@@ -30,9 +30,13 @@ const usage = `Usage: dualguard-server COMMAND
                          add a user, write the profile and show the QR code
   user add NAME --wireguard [--address IP] [--out FILE]
                          add a device with the common WireGuard app. It has no
-                         second factor and stays admitted until you remove it
+                         second factor and stays admitted until you disable or
+                         remove it
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
+  user disable NAME      end the session and refuse new ones. The profile and
+                         the second factors stay
+  user enable NAME       let the user in again
   user remove NAME       remove a user and end the session
   user list              list the users
   status [--json]        show who is connected
@@ -99,12 +103,18 @@ func command(name string, args []string) error {
 				if u.WireGuard {
 					kind = "\tWireGuard device"
 				}
+				if u.Disabled {
+					kind += "\tdisabled"
+				}
 				fmt.Printf("%s\t%s%s\n", u.Name, u.Addresses[0].Addr(), kind)
 			}
 			return nil
 		}
 		if len(args) == 2 && args[0] == "remove" {
 			return removeUser(args[1])
+		}
+		if len(args) == 2 && (args[0] == "disable" || args[0] == "enable") {
+			return enableUser(args[1], args[0] == "enable")
 		}
 		if len(args) >= 2 && args[0] == "passkey" && (len(args) == 2 || len(args) == 3 && args[2] == "--remove") {
 			return passkeys(args[1], len(args) == 3)
@@ -266,7 +276,7 @@ func addUser(name string, args []string) error {
 		}
 		fmt.Printf("Added the WireGuard device %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
 		fmt.Printf("Scan this with the WireGuard app, or import %s there.\n\n%s\n", *out, qr.ToSmallString(false))
-		fmt.Printf("There is no second factor: whoever has this code or the file gets into the VPN,\nuntil \"dualguard-server user remove %s\".\n", name)
+		fmt.Printf("There is no second factor: whoever has this code or the file gets into the VPN,\nuntil \"dualguard-server user disable %s\".\n", name)
 		return reloadIfRunning()
 	}
 	qr, err := qrcode.New(u.totpURL, qrcode.Medium)
@@ -310,6 +320,18 @@ func removeUser(name string) error {
 		return err
 	}
 	fmt.Printf("Removed %s.\n", name)
+	return reloadIfRunning()
+}
+
+func enableUser(name string, enabled bool) error {
+	if err := setEnabled(name, enabled); err != nil {
+		return err
+	}
+	if enabled {
+		fmt.Printf("Enabled %s.\n", name)
+	} else {
+		fmt.Printf("Disabled %s.\n", name)
+	}
 	return reloadIfRunning()
 }
 
@@ -365,6 +387,10 @@ func status() error {
 	fmt.Fprintln(w, "USER\tADDRESS\tENDPOINT\tHANDSHAKE\tRECEIVED\tSENT\tSESSION ENDS")
 	for _, u := range resp.Users {
 		ends := u.Expires.Local().Format(time.DateTime)
+		if u.Disabled {
+			fmt.Fprintf(w, "%s\t%s\t-\t-\t-\t-\tdisabled\n", u.Name, u.Address)
+			continue
+		}
 		if u.WireGuard {
 			ends = "never (WireGuard device)"
 			if u.Endpoint == "" {

@@ -111,7 +111,7 @@ async function main() {
     await page.click("#add");
     await page.fill("#new-name", "max@phone-with-long-name");
     await page.check("#new-wireguard");
-    await see("bis du den Benutzer entfernst", "#create");
+    await see("bis du den Benutzer sperrst oder entfernst", "#create");
     assert.equal(await page.isVisible("#totp-row"), false);
     await shot("ui-device-new");
     await page.click("#create button.primary");
@@ -158,6 +158,14 @@ async function main() {
     assert.equal(await page.locator("#list tr").count(), 1);
     await page.fill("#search", "");
     await page.click("[data-user=from-cli]");
+    await page.click("#disable");
+    await page.click("#confirm-yes");
+    await see("Gesperrt", "#facts");
+    assert.match(run(["user", "list"]), /from-cli\t\S+\tdisabled/);
+    await shot("ui-disabled");
+    await page.click("#enable");
+    await see("Nicht verbunden", "#facts");
+    assert.ok(!run(["user", "list"]).includes("disabled"));
     await page.click("#remove");
     await page.click("#confirm-yes");
     await page.waitForSelector("[data-user=from-cli]", { state: "detached" });

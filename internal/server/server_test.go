@@ -273,6 +273,74 @@ func TestLoginOverTLS(t *testing.T) {
 	}
 }
 
+func TestDisabledUser(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42070)
+	private, psk := key(t), key(t)
+	next := *e.conf
+	reload := func(disabled bool) {
+		alice := *e.conf.Users[0]
+		alice.Disabled = disabled
+		next.Users = []*conf.User{&alice, {
+			Name: "phone", PublicKey: private.PublicKey(), PresharedKey: psk, WireGuard: true, Disabled: disabled,
+			Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.3/32")},
+		}}
+		if err := e.server.Reload(&next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The server only answers a device if it is admitted to the data tunnel.
+	admitted := func() bool {
+		stats, err := e.data.Device().Stats()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ok := stats[private.PublicKey()]
+		return ok
+	}
+	reload(false)
+	s := e.login()
+	n := e.tunnel(s, s.PresharedKey)
+	if _, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew, Token: make([]byte, 32)}); err != nil {
+		t.Fatal(err)
+	}
+	if !admitted() {
+		t.Error("the device is not admitted")
+	}
+
+	reload(true)
+	if admitted() {
+		t.Error("the disabled device is still admitted")
+	}
+	if _, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew, Token: s.Token}); err == nil {
+		t.Error("the session of the disabled user continues")
+	}
+	login := func(code string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		_, err := client.Login(ctx, &e.profile, client.Credential{Code: code})
+		return err
+	}
+	if err := login(totp.Code(secret, time.Now().Add(30*time.Second))); !errors.Is(err, client.ErrUnreachable) {
+		t.Errorf("login of a disabled user: %v", err)
+	}
+	users, err := e.server.Status()
+	if err != nil || len(users) != 2 || !users[0].Disabled || users[0].Connected || !users[1].Disabled {
+		t.Errorf("status: %+v, %v", users, err)
+	}
+	if err := e.server.Kick("alice"); !errors.Is(err, server.ErrNotConnected) {
+		t.Errorf("Kick = %v", err)
+	}
+
+	reload(false)
+	if !admitted() {
+		t.Error("the device is not admitted again")
+	}
+	if err := login(totp.Code(secret, time.Now().Add(30*time.Second))); err != nil {
+		t.Errorf("the old profile does not work again: %v", err)
+	}
+}
+
 func TestWireGuardDevice(t *testing.T) {
 	t.Parallel()
 	const port = 42060

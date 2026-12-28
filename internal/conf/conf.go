@@ -188,6 +188,7 @@ type User struct {
 	Addresses    []netip.Prefix
 	TOTP         []byte // nil allows only passkeys
 	WireGuard    bool   // a device with a common WireGuard app and no second factor
+	Disabled     bool   // keeps everything but gets no access
 }
 
 type Server struct {
@@ -395,6 +396,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"totp":       func(s string) (err error) { u.TOTP, err = totp.ParseSecret(s); return },
 				"privatekey": key(&u.PrivateKey),
 				"wireguard":  yesNo(&u.WireGuard),
+				"disabled":   yesNo(&u.Disabled),
 			})
 			if err == nil && u.WireGuard && u.TOTP != nil {
 				err = fmt.Errorf("user %s: WireGuard devices have no TOTP", u.Name)

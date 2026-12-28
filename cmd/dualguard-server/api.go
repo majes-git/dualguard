@@ -69,6 +69,7 @@ func (d *daemon) apply() error {
 type apiUser struct {
 	Name          string     `json:"name"`
 	Addresses     []string   `json:"addresses"`
+	Enabled       bool       `json:"enabled"`
 	WireGuard     bool       `json:"wireguard"` // a device without a second factor
 	TOTP          bool       `json:"totp"`
 	Passkeys      int        `json:"passkeys"`
@@ -187,6 +188,28 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			TOTPURL string `json:"totp_url,omitempty"`
 		}{u, string(created.profile), created.totpURL}, err
 	})
+	handle("PATCH /v1/users/{name}", func(r *http.Request) (int, any, error) {
+		req := struct {
+			Enabled *bool `json:"enabled"`
+		}{}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return 0, nil, inputError{err}
+		}
+		if req.Enabled == nil {
+			return 0, nil, inputError{errors.New("enabled is missing")}
+		}
+		name := r.PathValue("name")
+		if err := setEnabled(name, *req.Enabled); err != nil {
+			return 0, nil, err
+		}
+		if err := d.reload(); err != nil {
+			return 0, nil, err
+		}
+		u, err := d.user(name)
+		return http.StatusOK, u, err
+	})
 	handle("DELETE /v1/users/{name}", func(r *http.Request) (int, any, error) {
 		if err := deleteUser(r.PathValue("name")); err != nil {
 			return 0, nil, err
@@ -249,7 +272,7 @@ func (d *daemon) users() ([]*apiUser, error) {
 	}
 	users := []*apiUser{}
 	for _, cu := range c.Users {
-		u := &apiUser{Name: cu.Name, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
+		u := &apiUser{Name: cu.Name, Enabled: !cu.Disabled, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
 		for _, a := range cu.Addresses {
 			u.Addresses = append(u.Addresses, a.Addr().String())
 		}

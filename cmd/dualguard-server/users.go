@@ -187,6 +187,16 @@ func deleteUser(name string) error {
 	return changeConfig(func(data []byte) ([]byte, error) { return conf.RemoveUser(data, name) })
 }
 
+// setEnabled lets a user in again or keeps the user out. Keys, addresses and
+// second factors stay as they are.
+func setEnabled(name string, enabled bool) error {
+	value := "yes"
+	if enabled {
+		value = "no"
+	}
+	return changeConfig(func(data []byte) ([]byte, error) { return conf.SetUserKey(data, name, "Disabled", value) })
+}
+
 // resetTOTP gives a user a new secret and returns its URL.
 func resetTOTP(name string) (url string, err error) {
 	err = changeConfig(func(data []byte) ([]byte, error) {

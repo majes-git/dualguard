@@ -65,6 +65,8 @@ td:nth-child(2), td:nth-child(4) { font-variant-numeric: tabular-nums; }
 .state::before { content: ""; display: inline-block; width: .6rem; height: .6rem; margin-right: .5rem; border-radius: 50%; background: var(--line); }
 .state.on::before { background: var(--on); }
 .state.idle::before { background: var(--warn); }
+.state.locked { color: var(--red); }
+.state.locked::before { background: var(--red); }
 #empty { padding: 2rem; text-align: center; color: var(--muted); }
 
 dialog { width: min(34rem, 100vw - 2rem); max-height: calc(100vh - 2rem); padding: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); color: inherit; }
@@ -76,7 +78,7 @@ dialog form, dialog[open]:not(#create) { display: grid; gap: 1rem; }
 form .buttons, #confirm .buttons { justify-content: end; }
 dialog section { border-top: 1px solid var(--line); padding-top: 1rem; }
 dialog section:not(.buttons) { display: grid; gap: .6rem; }
-dialog section.buttons { justify-content: space-between; }
+dialog section.buttons #remove { margin-left: auto; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: .2rem 1rem; margin: 0; }
 dd { margin: 0; overflow-wrap: anywhere; }
 .qr { display: grid; gap: .5rem; justify-items: center; text-align: center; }

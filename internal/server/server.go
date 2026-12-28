@@ -30,7 +30,7 @@ const maxConnections = 64
 var (
 	ErrNoWebURL     = errors.New("passkeys need WebURL in the configuration and a restart of the server")
 	ErrNotConnected = errors.New("not connected")
-	ErrDevice       = errors.New("this is a WireGuard device, which has no login and no second factor. It stays admitted until you remove it")
+	ErrDevice       = errors.New("this is a WireGuard device, which has no login and no second factor. It stays admitted until you disable or remove it")
 )
 
 type user struct {
@@ -59,7 +59,8 @@ type Server struct {
 
 	mu                    sync.Mutex
 	conf                  *conf.Server
-	users                 map[wgtypes.Key]*user
+	users                 map[wgtypes.Key]*user // without the disabled ones
+	disabled              []*conf.User
 	dev                   wg.Device
 	login                 *wg.Netstack
 	file                  string // for the sessions, may be empty
@@ -196,7 +197,12 @@ func (s *Server) setUsers(users []*conf.User) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := map[wgtypes.Key]*user{}
+	var disabled []*conf.User
 	for _, cu := range users {
+		if cu.Disabled { // like a removed user, but the passkeys stay
+			disabled = append(disabled, cu)
+			continue
+		}
 		u := &user{User: cu, verifier: totp.NewVerifier(cu.TOTP)}
 		if old := s.users[cu.PublicKey]; old != nil && old.same(cu) {
 			u = old
@@ -213,13 +219,17 @@ func (s *Server) setUsers(users []*conf.User) error {
 	}
 	for key, old := range s.users {
 		if next[key] == nil {
-			s.endSession(old, "user removed")
+			reason := "user removed"
+			if slices.ContainsFunc(disabled, func(u *conf.User) bool { return u.PublicKey == key }) {
+				reason = "user disabled"
+			}
+			s.endSession(old, reason)
 			if err := s.login.RemovePeer(key); err != nil {
 				return err
 			}
 		}
 	}
-	s.users = next
+	s.users, s.disabled = next, disabled
 	for key, u := range next {
 		if u.WireGuard {
 			if err := s.admit(u); err != nil {
@@ -517,6 +527,7 @@ type UserStatus struct {
 	Name          string
 	Address       string
 	WireGuard     bool // a device without a login
+	Disabled      bool
 	TOTP          bool
 	Passkeys      int
 	Connected     bool // of a WireGuard device: it was there a moment ago
@@ -565,6 +576,13 @@ func (s *Server) Status() ([]UserStatus, error) {
 		}
 		list = append(list, st)
 	}
+	for _, u := range s.disabled {
+		st := UserStatus{Name: u.Name, Address: u.Addresses[0].Addr().String(), TOTP: u.TOTP != nil, WireGuard: u.WireGuard, Disabled: true}
+		if s.passkeys != nil && !u.WireGuard {
+			st.Passkeys = s.passkeys.Count(u.PublicKey)
+		}
+		list = append(list, st)
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list, nil
 }
@@ -577,7 +595,11 @@ func (s *Server) Passkey(name string, remove bool) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	users := slices.Clone(s.disabled)
 	for _, u := range s.users {
+		users = append(users, u.User)
+	}
+	for _, u := range users {
 		if u.Name != name {
 			continue
 		}
@@ -587,7 +609,7 @@ func (s *Server) Passkey(name string, remove bool) (string, error) {
 		if remove {
 			return "", s.passkeys.Remove(u.PublicKey)
 		}
-		return s.passkeys.Register(u.User, passkey.AdminRegistrationTimeout), nil
+		return s.passkeys.Register(u, passkey.AdminRegistrationTimeout), nil
 	}
 	return "", fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 }
@@ -607,6 +629,9 @@ func (s *Server) Kick(name string) error {
 			s.endSession(u, "ended by administrator")
 			return nil
 		}
+	}
+	if slices.ContainsFunc(s.disabled, func(u *conf.User) bool { return u.Name == name }) {
+		return fmt.Errorf("user %q: %w", name, ErrNotConnected)
 	}
 	return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 }

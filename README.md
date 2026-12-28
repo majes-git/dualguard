@@ -48,7 +48,9 @@ Die Uhr des Servers muss stimmen, sonst lehnt er richtige Codes ab. In diesem Fa
 
 Schicke das Profil und den QR-Code auf getrennten Wegen. Das Profil enthält das TOTP-Geheimnis absichtlich nicht. Jedes Gerät braucht einen eigenen Benutzer, zum Beispiel `max-laptop`, denn eine neue Anmeldung beendet die alte Sitzung.
 
-Weitere Befehle: `status`, `kick NAME`, `user list`, `user remove NAME`, `reload`.
+Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user remove NAME`, `reload`.
+
+`user disable` sperrt einen Benutzer: Seine Sitzung endet, und er kommt nicht mehr ins VPN. Profil, TOTP und Passkeys bleiben erhalten und gelten nach `user enable` wieder. In `server.conf` steht dafür `Disabled = yes` beim Benutzer.
 
 | Einstellung in `[Server]` | Vorgabe | Bedeutung |
 | --- | --- | --- |
@@ -148,7 +150,7 @@ sudo dualguard-server user add max-phone --wireguard    # schreibt max-phone.con
 
 Den QR-Code scannt man mit der App, oder man importiert dort die `.conf`. In der Management-UI gibt es beim Anlegen dafür ein Kästchen, in der REST-API das Feld `wireguard`.
 
-- **Kein zweiter Faktor:** Wer die Datei, den QR-Code oder das entsperrte Gerät hat, kommt ins VPN. Das Gerät bleibt zugelassen, bis man es mit `user remove` entfernt. `kick`, TOTP und Passkeys gibt es dafür nicht. Alle anderen Benutzer brauchen weiterhin ihren zweiten Faktor.
+- **Kein zweiter Faktor:** Wer die Datei, den QR-Code oder das entsperrte Gerät hat, kommt ins VPN. Das Gerät bleibt zugelassen, bis man es mit `user disable` sperrt oder mit `user remove` entfernt. `kick`, TOTP und Passkeys gibt es dafür nicht. Alle anderen Benutzer brauchen weiterhin ihren zweiten Faktor.
 - **Schlüssel:** Der Pre-Shared Key ist fest. DualGuard handelt mit dem Gerät keinen neuen ML-KEM-Schlüssel aus. Wer die `.conf` kennt, kennt auch diesen Schlüssel, gegen Quantencomputer schützt er dann nicht mehr.
 - **`TunnelKey`:** Mit dem ersten Gerät bekommt der Daten-Tunnel einen dauerhaften Schlüssel in `server.conf`. Bestehende Sitzungen laufen dabei weiter. Wer die Zeile entfernt oder ändert, macht alle `.conf`-Dateien ungültig.
 - **Vorgaben des Servers:** `Endpoint`, `Port`, `Routes`, `DNS` und `MTU` stehen fest in der `.conf`. Ändern sie sich auf dem Server, muss man das im Gerät nachtragen. Ohne gespeicherten privaten Schlüssel legt man das Gerät dafür neu an.
@@ -212,9 +214,10 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Anfrage | Wirkung |
 | --- | --- |
-| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys und Verbindung |
+| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys und Verbindung. `enabled` ist bei gesperrten `false` |
 | `GET /v1/users/NAME` | Ein Benutzer |
 | `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP und Passkeys bleiben erhalten |
 | `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
 | `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
 | `POST /v1/users/NAME/passkey-link` | Link zum Einrichten eines Passkeys, gilt 24 Stunden |

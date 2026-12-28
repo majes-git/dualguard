@@ -27,7 +27,7 @@ const texts = {
   addressHint: tr("Leave this empty for the next free address.", "Leer lassen für die nächste freie Adresse."),
   withTOTP: tr("Codes from an authenticator app (otherwise only passkeys)", "Codes aus einer Authenticator-App (sonst nur Passkeys)"),
   withWireGuard: tr("For the common WireGuard app, without a second factor", "Für die normale WireGuard-App, ohne zweiten Faktor"),
-  wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer entfernst."),
+  wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
   cancel: tr("Cancel", "Abbrechen"),
   create: tr("Add", "Anlegen"),
   close: tr("Close", "Schließen"),
@@ -42,6 +42,8 @@ const texts = {
   passkeyLink: tr("Create link", "Link erzeugen"),
   passkeyRemove: tr("Delete passkeys…", "Passkeys löschen…"),
   kick: tr("End session", "Sitzung beenden"),
+  disable: tr("Disable…", "Sperren…"),
+  enable: tr("Enable", "Entsperren"),
   remove: tr("Remove user…", "Benutzer entfernen…"),
 };
 
@@ -202,6 +204,7 @@ function bytes(n) {
 
 // WireGuard renews its keys every two minutes while both sides are there.
 function state(u) {
+  if (!u.enabled) return { kind: "locked", text: tr("Disabled", "Gesperrt") };
   if (!u.connected) return { kind: "off", text: tr("Not connected", "Nicht verbunden") };
   if (u.last_handshake && Date.now() - new Date(u.last_handshake) < 200_000) return { kind: "on", text: tr("Connected", "Verbunden") };
   return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
@@ -296,6 +299,8 @@ function renderFacts() {
     : tr("No passkey yet. The link opens a page where the user adds one.", "Noch kein Passkey. Der Link öffnet eine Seite, auf der der Benutzer einen einrichtet.");
   $("passkey-remove").hidden = !u.passkeys;
   $("kick").hidden = !u.connected || u.wireguard;
+  $("disable").hidden = !u.enabled;
+  $("enable").hidden = u.enabled;
 }
 
 function openUser(name) {
@@ -387,6 +392,20 @@ onUser("passkey-remove", async (name) => {
 
 onUser("kick", async (name) => {
   await request("DELETE", userPath(name, "/session"));
+  await refresh();
+});
+
+onUser("disable", async (name) => {
+  if (!await ask(
+    tr(`Disable ${name}?`, `${name} sperren?`),
+    tr("The session ends and the user cannot log in until you enable them again. The profile and the second factors stay.", "Die Sitzung endet und der Benutzer kommt nicht mehr ins VPN, bis du ihn entsperrst. Profil und zweiter Faktor bleiben erhalten."),
+    tr("Disable", "Sperren"))) return;
+  await request("PATCH", userPath(name), { enabled: false });
+  await refresh();
+});
+
+onUser("enable", async (name) => {
+  await request("PATCH", userPath(name), { enabled: true });
   await refresh();
 });
 
