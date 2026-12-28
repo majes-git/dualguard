@@ -196,7 +196,7 @@ func (s *session) deviceKey() wgtypes.Key {
 	return s.presharedKey
 }
 
-// tryKeys alternates between the last two keys of clients without a handshake.
+// tryKeys alternates between the last two keys of clients whose handshakes fail.
 // If the answer to a renewal was lost, the client still has the previous key.
 // Usually its next attempt goes through the tunnel that exists, but not if this
 // server has just started or taken over. The caller holds the lock.
@@ -207,7 +207,16 @@ func (s *Server) tryKeys(now time.Time) {
 	}
 	for _, u := range s.users {
 		n := u.session
-		if n == nil || n.previousKey == (wgtypes.Key{}) || now.Sub(stats[n.publicKey].LastHandshake) < staleHandshake {
+		if n == nil || n.previousKey == (wgtypes.Key{}) {
+			continue
+		}
+		// Without an attempt since the last time, the newest key stays, because
+		// it is almost always the right one. Attempts of both sides count.
+		p := stats[n.publicKey]
+		traffic := p.Rx + p.Tx
+		tried := traffic > n.traffic
+		n.traffic = traffic
+		if !tried || now.Sub(p.LastHandshake) < staleHandshake {
 			continue
 		}
 		n.usePrevious = !n.usePrevious

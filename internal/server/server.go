@@ -47,6 +47,7 @@ type session struct {
 	presharedKey wgtypes.Key
 	previousKey  wgtypes.Key    // what the client has if the answer to its renewal was lost, or zero
 	usePrevious  bool           // the device has previousKey at the moment
+	traffic      uint64         // at the last call of tryKeys
 	endpoint     netip.AddrPort // of the client, may be outdated
 	started      time.Time
 	expires      time.Time
@@ -106,7 +107,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, sessions stri
 		passkeys: passkeys, conf: c, dev: dev, login: login, file: sessions,
 		privateKey: key, publicKey: key.PublicKey(),
 		users: map[wgtypes.Key]*user{}, slots: make(chan struct{}, maxConnections),
-		closed: make(chan struct{}), ended: map[wgtypes.Key]time.Time{},
+		closed: make(chan struct{}), ended: map[wgtypes.Key]time.Time{}, keysTried: time.Now(),
 	}
 	l, err := login.Listen(proto.Port)
 	if err == nil {
