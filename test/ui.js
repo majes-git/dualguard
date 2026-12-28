@@ -39,6 +39,10 @@ async function main() {
   run(["user", "add", "anna-laptop"]);
   fs.writeFileSync(config, fs.readFileSync(config, "utf8")
     .replace(/^#WebURL.*/m, "WebURL = http://localhost:18080\nWebListen = 127.0.0.1:18080\nWebTLS = off\nUIListen = 127.0.0.1:18445"));
+  const anna = fs.readFileSync(config, "utf8").match(/^Name = anna-laptop\n(?:.*\n)*?PublicKey = (\S+)/m)[1];
+  const macs = ["MacBook Air", "iMac"].map((name) => ({ kind: "touch_id", public_key: Buffer.from(name).toString("base64"), name, added: "2026-12-28T12:00:00Z" }));
+  fs.mkdirSync(path.join(tmp, "state"));
+  fs.writeFileSync(path.join(tmp, "state", "biometrics.json"), JSON.stringify({ [anna]: macs }));
   assert.throws(() => run(["ui", "totp"]), /no access yet/);
   assert.throws(() => run(["ui", "setup"], "short\n"), /at least 12/);
   const secret = run(["ui", "setup"], password + "\n").match(/Secret: (\S+)/)[1];
@@ -95,10 +99,17 @@ async function main() {
     console.log("a user from before the UI needs a new profile");
     await page.click("[data-user=anna-laptop]");
     assert.equal(await page.isVisible("#download"), false);
+    assert.equal(await page.locator("#biometric-list li").count(), 2);
+    await shot("ui-biometrics");
+    await page.click("#biometric-list li:has-text('MacBook Air') button");
+    await page.click("#confirm-yes");
+    await page.waitForFunction(() => document.querySelectorAll("#biometric-list li").length === 1);
+    assert.match(run(["user", "biometrics", "anna-laptop"]), /^ID.*\n\S+ +touch_id +iMac .*\n$/);
     await page.click("#new-profile");
     const fresh = await Promise.all([page.waitForEvent("download"), page.click("#confirm-yes")]);
     assert.equal(fresh[0].suggestedFilename(), "anna-laptop.dualguard");
     await page.waitForSelector("#download:not([hidden]):enabled");
+    assert.equal(await page.isVisible("#biometrics"), false); // they belong to the old profile
     await page.click("#show-qr");
     await page.waitForSelector("#qr:not([hidden])");
     const key = await page.innerText("#qr-key");
@@ -117,7 +128,7 @@ async function main() {
     await page.click("#create button.primary");
     await page.waitForSelector("#profile-qr:not([hidden])");
     assert.ok(await page.$eval("#profile-qr-image", async (i) => { await i.decode(); return i.naturalWidth > 300; }));
-    for (const id of ["#totp", "#passkeys", "#kick"]) assert.equal(await page.isVisible(id), false);
+    for (const id of ["#totp", "#passkeys", "#biometrics", "#kick"]) assert.equal(await page.isVisible(id), false);
     await shot("ui-device");
     const device = await downloaded("#download");
     assert.equal(device.name, "max-phone-with-.conf");

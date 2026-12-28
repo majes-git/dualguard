@@ -2,7 +2,12 @@ package server_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mlkem"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,9 +15,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/client"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/proto"
@@ -27,10 +34,11 @@ var secret = []byte("12345678901234567890")
 
 type env struct {
 	*testing.T
-	server  *server.Server
-	conf    *conf.Server
-	profile conf.Profile
-	data    *wg.Netstack
+	server     *server.Server
+	conf       *conf.Server
+	profile    conf.Profile
+	data       *wg.Netstack
+	biometrics *biometric.Service
 }
 
 func key(t *testing.T) wgtypes.Key {
@@ -62,7 +70,10 @@ func start(t *testing.T, port uint16) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.data.Close() })
-	if e.server, err = server.New(e.conf, e.data.Device(), nil, ""); err != nil {
+	if e.biometrics, err = biometric.New(filepath.Join(t.TempDir(), "biometrics.json"), serverKey); err != nil {
+		t.Fatal(err)
+	}
+	if e.server, err = server.New(e.conf, e.data.Device(), nil, e.biometrics, ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.server.Close() })
@@ -215,7 +226,7 @@ func TestSessionsSurviveRestart(t *testing.T) {
 		if e.data, err = wg.NewNetstack(c.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
 			t.Fatal(err)
 		}
-		if e.server, err = server.New(&c, e.data.Device(), nil, file); err != nil {
+		if e.server, err = server.New(&c, e.data.Device(), nil, e.biometrics, file); err != nil {
 			t.Fatal(err)
 		}
 		users, err := e.server.Status()
@@ -270,7 +281,7 @@ func TestLostRenewal(t *testing.T) {
 		if e.data, err = wg.NewNetstack(e.conf.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
 			t.Fatal(err)
 		}
-		if e.server, err = server.New(e.conf, e.data.Device(), nil, file); err != nil {
+		if e.server, err = server.New(e.conf, e.data.Device(), nil, e.biometrics, file); err != nil {
 			t.Fatal(err)
 		}
 		l, err := e.data.Listen(proto.Port)
@@ -307,6 +318,117 @@ func TestLostRenewal(t *testing.T) {
 			t.Fatalf("the client cannot come back: %v", err)
 		}
 	}
+}
+
+func TestBiometricLogin(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42090)
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	unknown := func(when string) {
+		t.Helper()
+		var refused *client.ServerError
+		if _, err := client.StartBiometricLogin(ctx, &e.profile, public); !errors.As(err, &refused) || refused.Code != proto.ErrNoBiometric {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	unknown("before the registration")
+
+	s := e.login()
+	if !slices.Contains(s.Biometrics, biometric.TouchID) {
+		t.Errorf("the server offers %q", s.Biometrics)
+	}
+	n := e.tunnel(s, s.PresharedKey)
+	register := func(change func(*proto.Request)) string {
+		t.Helper()
+		req := &proto.Request{
+			Type: proto.TypeRegisterBiometric, Token: s.Token, Code: totp.Code(secret, time.Now().Add(30*time.Second)),
+			KeyKind: biometric.TouchID, BiometricKey: public, Device: "Max\n's Mac\x1b[2J",
+		}
+		change(req)
+		got, err := request(n, s.Service, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	other, err := x509.MarshalPKIXPublicKey(must(ecdsa.GenerateKey(elliptic.P384(), rand.Reader)).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, want string
+		change     func(*proto.Request)
+	}{
+		{"wrong token", proto.ErrNoSession, func(r *proto.Request) { r.Token = make([]byte, 32) }},
+		{"unknown kind", proto.ErrBadRequest, func(r *proto.Request) { r.KeyKind = "nose" }},
+		{"no key", proto.ErrBadRequest, func(r *proto.Request) { r.BiometricKey = nil }},
+		{"other curve", proto.ErrBadRequest, func(r *proto.Request) { r.BiometricKey = other }},
+		{"wrong code", proto.ErrWrongCode, func(r *proto.Request) { r.Code = "000000" }},
+	} {
+		if got := register(test.change); got != test.want {
+			t.Errorf("%s: %q", test.name, got)
+		}
+	}
+	unknown("after refused registrations")
+	if got := register(func(*proto.Request) {}); got != "" { // the code is still unused
+		t.Fatalf("registration: %q", got)
+	}
+	if got := register(func(*proto.Request) {}); got != proto.ErrCodeReused {
+		t.Errorf("second registration with the same code: %q", got)
+	}
+	users, err := e.server.Status()
+	if err != nil || len(users[0].Biometrics) != 1 || users[0].Biometrics[0].Name != "Max's Mac[2J" {
+		t.Fatalf("status: %+v, %v", users, err)
+	}
+
+	begin := func() *client.BiometricLogin {
+		t.Helper()
+		login, err := client.StartBiometricLogin(ctx, &e.profile, public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return login
+	}
+	sign := func(message []byte) []byte {
+		hash := sha256.Sum256(message)
+		return must(ecdsa.SignASN1(rand.Reader, private, hash[:]))
+	}
+	first, second := begin(), begin()
+	signature := sign(first.Message)
+	var refused *client.ServerError
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Biometric: second, Signature: signature}); !errors.As(err, &refused) || refused.Code != proto.ErrNoBiometric {
+		t.Errorf("signature of another login: %v", err)
+	}
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Biometric: first, Signature: signature}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.server.RemoveBiometric("alice", "00000000"); !errors.Is(err, biometric.ErrNone) {
+		t.Errorf("removing an unknown key: %v", err)
+	}
+	login := begin()
+	if err := e.server.RemoveBiometric("alice", users[0].Biometrics[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Biometric: login, Signature: sign(login.Message)}); !errors.As(err, &refused) || refused.Code != proto.ErrNoBiometric {
+		t.Errorf("login with a removed key: %v", err)
+	}
+	unknown("after the removal")
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 func TestLoginOverTLS(t *testing.T) {
@@ -406,7 +528,7 @@ func TestWireGuardDevice(t *testing.T) {
 	if e.data, err = wg.NewNetstack(netip.MustParseAddr("10.99.0.1"), 1420, key(t), 0); err != nil {
 		t.Fatal(err)
 	}
-	if e.server, err = server.New(e.conf, e.data.Device(), nil, file); err != nil {
+	if e.server, err = server.New(e.conf, e.data.Device(), nil, e.biometrics, file); err != nil {
 		t.Fatal(err)
 	}
 	l, err := e.data.Listen(proto.Port)

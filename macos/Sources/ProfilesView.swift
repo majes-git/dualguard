@@ -70,6 +70,9 @@ struct ProfilesView: View {
                     if active?.register == true {
                         Button(tr("Add Passkey…", "Passkey einrichten…")) { model.addPasskey() }
                     }
+                    if active != nil && model.canAddTouchID {
+                        Button(tr("Set Up Touch ID…", "Touch ID einrichten…")) { model.addTouchID() }
+                    }
                     Spacer()
                     if active?.state == "login_required" {
                         Button(tr("Disconnect", "Trennen")) { model.disconnect() }

@@ -30,7 +30,8 @@ func localPath() string { return filepath.Join(filepath.Dir(configPath), "local.
 // sessionsPath is the file with the sessions of the running server.
 func sessionsPath() string { return filepath.Join(runtimeDir, "sessions.json") }
 
-func passkeysPath() string { return filepath.Join(stateDir, "passkeys.json") }
+func passkeysPath() string   { return filepath.Join(stateDir, "passkeys.json") }
+func biometricsPath() string { return filepath.Join(stateDir, "biometrics.json") }
 
 // changeConfig replaces the configuration if the result is valid. No other
 // process changes it at the same time.

@@ -37,7 +37,7 @@ jobs:
         run: sudo DUALGUARD_USERSPACE=1 QUICK=1 test/e2e.sh bin
       - name: Passkey test in Chrome
         run: |
-          go build -o bin/ ./test/server
+          go build -o bin/ ./test/server ./test/biometric
           npm install --no-save --prefix /tmp/node playwright-core
           sudo bin/dualguard service & sleep 2
           sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/passkey.js bin
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: go vet ./cmd/dualguard ./internal/client && packaging/macos/build.sh $VERSION
-      - run: go build -o bin/ ./cmd/dualguard-server ./test/server
+      - run: go build -o bin/ ./cmd/dualguard-server ./test/server ./test/biometric
       - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
       - name: Smoke test of the installed service
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
@@ -109,7 +109,7 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/download-artifact@v4
         with: { name: linux-and-windows, path: dist }
-      - run: go vet ./cmd/dualguard ./cmd/dualguard-ui ./internal/... && go build -o bin/ ./cmd/dualguard-server ./test/server
+      - run: go vet ./cmd/dualguard ./cmd/dualguard-ui ./internal/... && go build -o bin/ ./cmd/dualguard-server ./test/server ./test/biometric
       - name: Install
         shell: pwsh
         run: |

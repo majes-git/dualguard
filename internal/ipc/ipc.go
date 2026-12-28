@@ -23,7 +23,15 @@ const (
 	CmdPasskey    = "passkey"  // starts a login in the browser, see State
 	CmdRegister   = "register" // returns a page that adds a passkey, needs a connection and a new code
 	CmdDisconnect = "disconnect"
-	CmdLocal      = "local-network" // allows or blocks the local network beside a full tunnel on Windows
+
+	// A login that this computer confirms itself, for example with Touch ID:
+	// CmdBiometric returns a message, and CmdConnect takes its signature
+	// instead of a code. CmdRegisterBiometric adds the key for it, with a
+	// connection and a new code.
+	CmdBiometric         = "biometric"
+	CmdRegisterBiometric = "register_biometric"
+
+	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
 )
 
 // States of the client.
@@ -46,13 +54,17 @@ const (
 )
 
 type Request struct {
-	Command string `json:"command"`
-	Name    string `json:"name,omitempty"`
-	Code    string `json:"code,omitempty"`
-	Profile string `json:"profile,omitempty"`
-	File    string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
-	Allow   bool   `json:"allow,omitempty"`
-	Lang    string `json:"lang,omitempty"` // for messages, "de" or English
+	Command   string `json:"command"`
+	Name      string `json:"name,omitempty"`
+	Code      string `json:"code,omitempty"`
+	Profile   string `json:"profile,omitempty"`
+	File      string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
+	Allow     bool   `json:"allow,omitempty"`
+	Key       []byte `json:"key,omitempty"`       // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
+	KeyKind   string `json:"key_kind,omitempty"`  // CmdRegisterBiometric
+	Device    string `json:"device,omitempty"`    // CmdRegisterBiometric, name of this computer
+	Signature []byte `json:"signature,omitempty"` // CmdConnect
+	Lang      string `json:"lang,omitempty"`      // for messages, "de" or English
 }
 
 type Error struct {
@@ -77,7 +89,8 @@ type Status struct {
 	DNS           []string `json:"dns,omitempty"`
 	KeyExchange   string   `json:"key_exchange,omitempty"`
 	Expires       int64    `json:"expires,omitempty"`
-	Register      bool     `json:"register,omitempty"` // CmdRegister works
+	Register      bool     `json:"register,omitempty"`   // CmdRegister works
+	Biometrics    []string `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
 	LastHandshake int64    `json:"last_handshake,omitempty"`
 	Rx            uint64   `json:"rx"`
 	Tx            uint64   `json:"tx"`
@@ -88,6 +101,7 @@ type Response struct {
 	Status  *Status `json:"status"`
 	Profile string  `json:"profile,omitempty"`
 	URL     string  `json:"url,omitempty"`
+	Message []byte  `json:"message,omitempty"` // to be signed, of CmdBiometric
 
 	// Of an import: the name of the new profile, and the settings that are
 	// ignored.
@@ -129,7 +143,7 @@ func Serve(l net.Listener, handle func(*Request) *Response) error {
 // Call sends a request to the service. The status is valid even if the
 // service reports an error.
 func Call(req *Request) (*Status, error) {
-	resp, err := exchange(req)
+	resp, err := Exchange(req)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +155,7 @@ func Call(req *Request) (*Status, error) {
 
 // Import adds a profile. An empty name leaves the choice to the service.
 func Import(file, name, text string) (*Response, error) {
-	resp, err := exchange(&Request{Command: CmdImport, File: file, Name: name, Profile: text})
+	resp, err := Exchange(&Request{Command: CmdImport, File: file, Name: name, Profile: text})
 	if err == nil && resp.Error != nil {
 		err = resp.Error
 	}
@@ -150,7 +164,7 @@ func Import(file, name, text string) (*Response, error) {
 
 // Profile returns the text of a profile without its secrets.
 func Profile(name string) (string, error) {
-	resp, err := exchange(&Request{Command: CmdProfile, Name: name})
+	resp, err := Exchange(&Request{Command: CmdProfile, Name: name})
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +176,7 @@ func Profile(name string) (string, error) {
 
 // Register returns the address of a page that adds a passkey.
 func Register(code string) (string, error) {
-	resp, err := exchange(&Request{Command: CmdRegister, Code: code})
+	resp, err := Exchange(&Request{Command: CmdRegister, Code: code})
 	if err != nil {
 		return "", err
 	}
@@ -172,7 +186,8 @@ func Register(code string) (string, error) {
 	return resp.URL, nil
 }
 
-func exchange(req *Request) (*Response, error) {
+// Exchange sends a request to the service and returns its whole response.
+func Exchange(req *Request) (*Response, error) {
 	c, err := dial()
 	if err != nil {
 		return nil, err
