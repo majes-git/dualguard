@@ -154,10 +154,11 @@ func (s *Service) Remove(key wgtypes.Key) error {
 }
 
 func (s *Service) saveChange() error {
-	if s.Changed != nil {
+	err := s.save()
+	if s.Changed != nil { // after saving, because the other server gets the file
 		s.Changed()
 	}
-	return s.save()
+	return err
 }
 
 // Update replaces all passkeys by the result of a function, which gets them

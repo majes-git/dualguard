@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -110,5 +111,39 @@ func TestService(t *testing.T) {
 	}
 	if list := open(file, server).List(user); len(list) != 0 {
 		t.Errorf("a removed user has %d keys", len(list))
+	}
+}
+
+// The other server gets the file, so a change has to be there when it is told.
+func TestChangedAfterSave(t *testing.T) {
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, file := wgtypes.Key{2}, filepath.Join(t.TempDir(), "biometrics.json")
+	s, err := New(file, wgtypes.Key{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []int
+	s.Changed = func() {
+		saved, err := New(file, wgtypes.Key{1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, len(saved.List(user)))
+	}
+	if _, err := s.Add(user, TouchID, public, "Mac", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Remove(user, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, []int{1, 0}) {
+		t.Fatalf("keys in the file after each change: %v", seen)
 	}
 }
