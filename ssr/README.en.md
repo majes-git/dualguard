@@ -8,7 +8,7 @@ The plugin `128T-dualguard` runs the DualGuard server on Session Smart Routers (
 
 ## Setup
 
-**1. Install the plugin on the conductor.** The package `128T-dualguard-VERSION-1.x86_64.rpm` is under [Releases](https://github.com/majes-git/dualguard/releases/latest). With two conductor nodes, install it on both. The restart interrupts the conductor, not the routers.
+**1. Install the plugin on the conductor.** The package `128T-dualguard-VERSION-BUILD.x86_64.rpm` is under [Releases](https://github.com/majes-git/dualguard/releases/latest). With two conductor nodes, install it on both. The restart interrupts the conductor, not the routers.
 
 ```sh
 dnf install ./128T-dualguard-*.x86_64.rpm

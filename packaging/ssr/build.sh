@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the plugin for the conductor of Session Smart Routers:
 # packaging/ssr/build.sh VERSION. DIST is the output directory. Needs rpmbuild.
+# The number of the run on GitHub is the release, so a later build replaces an earlier one.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$1
@@ -52,7 +53,7 @@ cat >"$top/plugin.spec" <<-SPEC
 	%global _build_id_links none
 	Name: 128T-dualguard
 	Version: $version
-	Release: 1
+	Release: ${GITHUB_RUN_NUMBER:-1}
 	Summary: DualGuard VPN server for Session Smart Routers
 	License: MIT
 	URL: https://github.com/majes-git/dualguard

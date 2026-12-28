@@ -8,7 +8,7 @@ Das Plugin `128T-dualguard` betreibt den DualGuard-Server auf Session Smart Rout
 
 ## Einrichtung
 
-**1. Plugin auf dem Conductor installieren.** Das Paket `128T-dualguard-VERSION-1.x86_64.rpm` liegt unter [Releases](https://github.com/majes-git/dualguard/releases/latest). Bei zwei Conductor-Knoten kommt es auf beide. Der Neustart unterbricht den Conductor, nicht die Router.
+**1. Plugin auf dem Conductor installieren.** Das Paket `128T-dualguard-VERSION-BUILD.x86_64.rpm` liegt unter [Releases](https://github.com/majes-git/dualguard/releases/latest). Bei zwei Conductor-Knoten kommt es auf beide. Der Neustart unterbricht den Conductor, nicht die Router.
 
 ```sh
 dnf install ./128T-dualguard-*.x86_64.rpm

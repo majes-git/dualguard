@@ -1,6 +1,10 @@
 {#- Runs dualguard-server on a Session Smart Router, in the network namespace of
     a host interface. The conductor generates the settings, see conductor/plugin.py. -#}
-{% set config = salt["pillar_data.get"]("dualguard") or {} %}
+{#- The conductor writes the data of every router on a commit. Until then the file
+    is missing. That is no request to remove a server, so nothing changes. #}
+{% set data = "salt://data/dualguard/" ~ opts["id"] ~ ".sls" %}
+{% set committed = salt["cp.hash_file"](data, saltenv="plugins") %}
+{% set config = salt["pillar_data.get"]("dualguard") or {} if committed else {} %}
 {% set server = config.get("server") %}
 {% set tls = config.get("tls") %}
 {% set pair = config.get("pair") %} {#- this node and the other one #}
@@ -271,7 +275,7 @@ dualguard restart: # sessions continue
       - file: {{ config_dir }}/local.conf
       - file: /etc/systemd/system/dualguard-server.service
 
-{% elif exists("/etc/systemd/system/dualguard-server.service") %}
+{% elif committed and exists("/etc/systemd/system/dualguard-server.service") %}
 # The keys and users stay in {{ config_dir }} and {{ state_dir }}, also after an
 # upgrade.
 dualguard-server:

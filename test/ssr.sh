@@ -65,6 +65,10 @@ for box in $one $two; do
 	docker exec $box salt-call --local --log-level=error saltutil.sync_all saltenv=plugins >/dev/null
 done
 
+echo "== before the first commit"
+unchanged $one
+grep -q "Unable to cache\|ERROR" "$tmp/salt" && { cat "$tmp/salt"; fail "errors without data"; }
+
 echo "== a router without DualGuard"
 commit $one "$none" | grep -qx router || fail "no data for the router"
 unchanged $one
@@ -110,6 +114,14 @@ echo "== the namespace is replaced"
 in_one ssr-interface /tmp/generated.json node0
 in_one /etc/128technology/plugins/network-scripts/host/dualguard/reinit --kni-interface=dualguard --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7
 wait_for in_one ip netns exec dualguard ip link show dualguard0
+
+echo "== without data, the server stays"
+data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
+in_one mv $data /tmp/data
+unchanged $one
+in_one systemctl is-active --quiet dualguard-server || fail "the server is gone"
+in_one mv /tmp/data $data
+unchanged $one
 
 echo "== a second node"
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1; }
