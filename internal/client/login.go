@@ -282,13 +282,15 @@ func (s *Session) request(ctx context.Context, req *proto.Request) (*proto.Respo
 	return resp, err
 }
 
-// Renew agrees on a new pre-shared key.
+// Renew agrees on a new pre-shared key. Set PresharedKey to it once it is in use.
 func (s *Session) Renew(ctx context.Context) (wgtypes.Key, error) {
 	dk, err := mlkem.GenerateKey1024()
 	if err != nil {
 		return wgtypes.Key{}, err
 	}
-	resp, err := s.request(ctx, &proto.Request{Type: proto.TypeRenew, EncapsulationKey: dk.EncapsulationKey().Bytes()})
+	resp, err := s.request(ctx, &proto.Request{
+		Type: proto.TypeRenew, EncapsulationKey: dk.EncapsulationKey().Bytes(), KeyHash: proto.KeyHash(s.PresharedKey),
+	})
 	if err != nil {
 		return wgtypes.Key{}, err
 	}

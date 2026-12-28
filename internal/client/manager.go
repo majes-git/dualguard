@@ -520,7 +520,9 @@ func (m *Manager) watch(ctx context.Context, s *Session, t tunnel) {
 			return
 		}
 		renewAt = time.Now().Add(interval)
-		if err != nil {
+		if err == nil {
+			s.PresharedKey = psk
+		} else {
 			// The server may already use the new key, so try again soon.
 			renewAt = time.Now().Add(5 * time.Second)
 			if ctx.Err() == nil {

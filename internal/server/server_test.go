@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"crypto/mlkem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -251,6 +252,59 @@ func TestSessionsSurviveRestart(t *testing.T) {
 		}
 		if startAgain(c) {
 			t.Errorf("the session continues with another %s", name)
+		}
+	}
+}
+
+// The server renews the key, but the client never gets the answer and still has
+// the old one when the next server starts.
+func TestLostRenewal(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42080)
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	restart := func() {
+		t.Helper()
+		e.server.Close()
+		e.data.Close()
+		var err error
+		if e.data, err = wg.NewNetstack(e.conf.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
+			t.Fatal(err)
+		}
+		if e.server, err = server.New(e.conf, e.data.Device(), nil, file); err != nil {
+			t.Fatal(err)
+		}
+		l, err := e.data.Listen(proto.Port)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go e.server.ServeTunnel(l)
+	}
+	restart() // now with a file
+	s := e.login()
+	n := e.tunnel(s, s.PresharedKey)
+	for range 2 { // the second time, the last key of the server is unknown to the client, too
+		dk, err := mlkem.GenerateKey1024()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := request(n, s.Service, &proto.Request{
+			Type: proto.TypeRenew, Token: s.Token, EncapsulationKey: dk.EncapsulationKey().Bytes(), KeyHash: proto.KeyHash(s.PresharedKey),
+		})
+		if err != nil || got != "" {
+			t.Fatalf("renewal: %q, %v", got, err)
+		}
+	}
+	n.Close()
+	restart()
+	n = e.tunnel(s, s.PresharedKey)
+	for end := time.Now().Add(40 * time.Second); ; {
+		e.server.Expire(time.Now())
+		_, err := request(n, s.Service, &proto.Request{Type: proto.TypeRenew})
+		if err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the client cannot come back: %v", err)
 		}
 	}
 }

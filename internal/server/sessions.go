@@ -28,6 +28,11 @@ const (
 	lingerTime = 600 * time.Millisecond
 	// Endpoints of clients can change at any time.
 	endpointInterval = 10 * time.Second
+	// WireGuard repeats a handshake after a bit more than five seconds, so
+	// each key is there for at least one attempt.
+	tryKeyTime = 7 * time.Second
+	// With traffic, there is a new handshake after two minutes.
+	staleHandshake = 130 * time.Second
 )
 
 type savedState struct {
@@ -49,6 +54,7 @@ type savedSession struct {
 	Token        []byte
 	PublicKey    wgtypes.Key
 	PresharedKey wgtypes.Key
+	PreviousKey  wgtypes.Key
 	Endpoint     netip.AddrPort
 	Started      time.Time
 	Expires      time.Time
@@ -140,8 +146,9 @@ func (s *Server) resume(state *savedState, now time.Time) {
 			continue
 		}
 		next := &session{
-			token: old.Token, publicKey: old.PublicKey, presharedKey: old.PresharedKey, endpoint: old.Endpoint,
-			started: old.Started, expires: expires, updated: old.Updated,
+			token: old.Token, publicKey: old.PublicKey, presharedKey: old.PresharedKey, previousKey: old.PreviousKey,
+			endpoint: old.Endpoint,
+			started:  old.Started, expires: expires, updated: old.Updated,
 		}
 		if err := s.dev.SetPeer(next.peer(u, time.Second)); err != nil {
 			log.Printf("%s: resuming the session: %v", u.Name, err)
@@ -177,8 +184,36 @@ func (s *Server) resume(state *savedState, now time.Time) {
 
 func (s *session) peer(u *user, keepalive time.Duration) *wg.Peer {
 	return &wg.Peer{
-		PublicKey: s.publicKey, PresharedKey: s.presharedKey, Endpoint: s.endpoint,
+		PublicKey: s.publicKey, PresharedKey: s.deviceKey(), Endpoint: s.endpoint,
 		AllowedIPs: u.Addresses, Keepalive: keepalive,
+	}
+}
+
+func (s *session) deviceKey() wgtypes.Key {
+	if s.usePrevious {
+		return s.previousKey
+	}
+	return s.presharedKey
+}
+
+// tryKeys alternates between the last two keys of clients without a handshake.
+// If the answer to a renewal was lost, the client still has the previous key.
+// Usually its next attempt goes through the tunnel that exists, but not if this
+// server has just started or taken over. The caller holds the lock.
+func (s *Server) tryKeys(now time.Time) {
+	stats, err := s.dev.Stats()
+	if err != nil {
+		return
+	}
+	for _, u := range s.users {
+		n := u.session
+		if n == nil || n.previousKey == (wgtypes.Key{}) || now.Sub(stats[n.publicKey].LastHandshake) < staleHandshake {
+			continue
+		}
+		n.usePrevious = !n.usePrevious
+		if err := s.dev.SetPresharedKey(n.publicKey, n.deviceKey()); err != nil {
+			log.Printf("%s: %v", u.Name, err)
+		}
 	}
 }
 
@@ -210,7 +245,7 @@ func (s *Server) save() {
 		if n := u.session; n != nil {
 			state.Sessions = append(state.Sessions, savedSession{
 				User: key, Fingerprint: fingerprint(u.User), Token: n.token,
-				PublicKey: n.publicKey, PresharedKey: n.presharedKey, Endpoint: n.endpoint,
+				PublicKey: n.publicKey, PresharedKey: n.presharedKey, PreviousKey: n.previousKey, Endpoint: n.endpoint,
 				Started: n.started, Expires: n.expires, Updated: n.updated,
 			})
 		}

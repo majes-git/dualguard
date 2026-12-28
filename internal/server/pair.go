@@ -25,6 +25,7 @@ type SharedSession struct {
 	Token        []byte
 	PublicKey    wgtypes.Key
 	PresharedKey wgtypes.Key
+	PreviousKey  wgtypes.Key // if the client may still have it
 	Started      time.Time
 	Expires      time.Time
 	NextStep     uint64 // of the TOTP codes
@@ -94,8 +95,8 @@ func (s *Server) Shared() ([]SharedSession, []PeerStats, error) {
 		if !u.WireGuard {
 			sessions = append(sessions, SharedSession{
 				User: key, Updated: n.updated, Fingerprint: fingerprint(u.User), Token: n.token,
-				PublicKey: n.publicKey, PresharedKey: n.presharedKey, Started: n.started, Expires: n.expires,
-				NextStep: u.verifier.NextStep(),
+				PublicKey: n.publicKey, PresharedKey: n.presharedKey, PreviousKey: n.previousKey,
+				Started: n.started, Expires: n.expires, NextStep: u.verifier.NextStep(),
 			})
 		}
 	}
@@ -144,7 +145,7 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 			continue
 		}
 		next := &session{
-			token: other.Token, publicKey: other.PublicKey, presharedKey: other.PresharedKey,
+			token: other.Token, publicKey: other.PublicKey, presharedKey: other.PresharedKey, previousKey: other.PreviousKey,
 			started: other.Started, expires: other.Expires, updated: other.Updated,
 		}
 		var err error

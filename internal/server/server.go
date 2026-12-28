@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/subtle"
@@ -44,6 +45,8 @@ type session struct {
 	token        []byte
 	publicKey    wgtypes.Key
 	presharedKey wgtypes.Key
+	previousKey  wgtypes.Key    // what the client has if the answer to its renewal was lost, or zero
+	usePrevious  bool           // the device has previousKey at the moment
 	endpoint     netip.AddrPort // of the client, may be outdated
 	started      time.Time
 	expires      time.Time
@@ -67,6 +70,7 @@ type Server struct {
 	closing               bool
 	answered              time.Time                 // last answer to a client
 	checked               time.Time                 // last look at the endpoints
+	keysTried             time.Time                 // last call of tryKeys
 	privateKey, publicKey wgtypes.Key               // of dev
 	passkeys              *passkey.Service          // may be nil
 	ended                 map[wgtypes.Key]time.Time // users whose last session has ended
@@ -141,6 +145,10 @@ func (s *Server) Expire(now time.Time) {
 	}
 	if s.onChange != nil {
 		s.letGo(now)
+	}
+	if now.Sub(s.keysTried) >= tryKeyTime {
+		s.keysTried = now
+		s.tryKeys(now)
 	}
 	if now.Sub(s.checked) >= endpointInterval {
 		s.checked = now
@@ -394,7 +402,11 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 			log.Printf("%s: renewing key: %v", u.Name, err)
 			return &proto.Response{Error: proto.ErrServerFault}
 		}
-		u.session.presharedKey, u.session.updated = psk, s.after(u.session.updated)
+		n := u.session
+		if n.previousKey == (wgtypes.Key{}) || !bytes.Equal(req.KeyHash, proto.KeyHash(n.previousKey)) {
+			n.previousKey = n.presharedKey
+		}
+		n.presharedKey, n.usePrevious, n.updated = psk, false, s.after(n.updated)
 		s.save()
 		s.change()
 		return &proto.Response{Ciphertext: ciphertext}

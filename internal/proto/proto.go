@@ -72,6 +72,7 @@ type Request struct {
 	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
 	Token            []byte `json:"token,omitempty"`             // renew, logout, register
 	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
+	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 }
 
 type Response struct {
@@ -156,6 +157,13 @@ func PresharedKey(sharedSecret []byte, client, server wgtypes.Key, encapsulation
 		return wgtypes.Key{}, err
 	}
 	return wgtypes.NewKey(b)
+}
+
+// KeyHash tells the server which pre-shared key the client has. The answer to
+// its last renewal may have been lost.
+func KeyHash(psk wgtypes.Key) []byte {
+	sum := sha256.Sum256(append([]byte("dualguard v1 key hash"), psk[:]...))
+	return sum[:]
 }
 
 // Key converts a key from a message.

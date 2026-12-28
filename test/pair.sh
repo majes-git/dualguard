@@ -161,6 +161,24 @@ wait_for 5 "the session is missing after the restart" connected 1 pair
 use 1
 wait_for 90 "no way back" reach
 
+step "the answer to a renewal gets lost, and the server fails"
+keys() { grep -o '"PresharedKey":[^]]*' "$tmp/1/run/sessions.json"; }
+# The answers are the only data from the server inside the tunnel.
+ip netns exec pair-1 iptables -I OUTPUT -o dualguard0 -p tcp --tcp-flags PSH PSH -j DROP
+before=$(keys)
+renewed() { [[ $(keys) != "$before" ]]; }
+wait_for 30 "no renewal" renewed
+sleep 1 # until the other server knows
+stop 1 KILL
+use 2
+wait_for 90 "no connection with the previous key" reach
+ip netns exec pair-1 iptables -D OUTPUT -o dualguard0 -p tcp --tcp-flags PSH PSH -j DROP
+: >"$tmp/1.log"
+start 1
+wait_for 10 "it does not start again" has 1 ready
+use 1
+wait_for 90 "no way back" reach
+
 step "a code works on one server only, and a session ends on both"
 "$bin/dualguard" down
 wait_for 5 "the session does not end" disconnected 2 pair
