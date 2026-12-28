@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version of a new release, like 1.0. Without it, this is only a test.
+        description: Version of a new release with three numbers, like 1.2.0. Without it, this is only a test.
 permissions:
   contents: read
 env:
@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
+      - name: Check the version
+        run: '[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The version needs three numbers, like 1.2.0"; exit 1; }'
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
