@@ -128,18 +128,20 @@ wait_for 5 "the other server does not know the session" connected 2 pair
 wait_for 12 "the other server does not know the traffic" bash -c "$(declare -f on manage); tmp=$tmp bin=$bin; [[ \$(manage 2 status) == *203.0.113.9:* ]]"
 
 step "the client reaches the other server, but both run"
+# WireGuard notices after 15 s that nobody answers, and a lost handshake costs
+# another 20 s or so. Around 40 s are normal.
 use 2
 moved=$SECONDS
-wait_for 40 "no connection through the other server" reach
+wait_for 90 "no connection through the other server" reach
 echo "   connected again after $((SECONDS - moved)) s, without a login"
 use 1
-wait_for 40 "no way back" reach
+wait_for 90 "no way back" reach
 
 step "the server fails"
 stop 1 KILL
 use 2
 failed=$SECONDS
-wait_for 40 "no connection through the other server" reach
+wait_for 90 "no connection through the other server" reach
 echo "   connected again after $((SECONDS - failed)) s, without a login"
 sleep 12 # one renewal of the key
 reach >/dev/null || fail "not reachable after a renewal"
@@ -157,7 +159,7 @@ known 1 alone || fail "a new user is missing after the restart"
 unknown 1 api || fail "a removed user came back"
 wait_for 5 "the session is missing after the restart" connected 1 pair
 use 1
-wait_for 40 "no way back" reach
+wait_for 90 "no way back" reach
 
 step "a code works on one server only, and a session ends on both"
 "$bin/dualguard" down
