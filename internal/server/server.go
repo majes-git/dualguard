@@ -48,6 +48,7 @@ type session struct {
 	previousKey  wgtypes.Key    // what the client has if the answer to its renewal was lost, or zero
 	usePrevious  bool           // the device has previousKey at the moment
 	traffic      uint64         // at the last call of tryKeys
+	outdated     time.Time      // last handshake here before the client was with the other server
 	endpoint     netip.AddrPort // of the client, may be outdated
 	started      time.Time
 	expires      time.Time

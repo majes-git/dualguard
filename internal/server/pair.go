@@ -151,6 +151,12 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 		var err error
 		if u.session != nil && u.session.publicKey == next.publicKey {
 			next.endpoint = u.session.endpoint
+			// The client has renewed its key there, so it needs a new handshake
+			// to come back.
+			if stats, err := s.dev.Stats(); err == nil {
+				p := stats[next.publicKey]
+				next.outdated, next.traffic = p.LastHandshake, p.Rx+p.Tx
+			}
 			err = s.dev.SetPresharedKey(next.publicKey, next.presharedKey)
 		} else {
 			if u.session != nil {

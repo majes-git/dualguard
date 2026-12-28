@@ -216,7 +216,7 @@ func (s *Server) tryKeys(now time.Time) {
 		traffic := p.Rx + p.Tx
 		tried := traffic > n.traffic
 		n.traffic = traffic
-		if !tried || now.Sub(p.LastHandshake) < staleHandshake {
+		if !tried || !p.LastHandshake.Equal(n.outdated) && now.Sub(p.LastHandshake) < staleHandshake {
 			continue
 		}
 		n.usePrevious = !n.usePrevious
