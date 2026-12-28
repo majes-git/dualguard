@@ -63,15 +63,18 @@ struct ProfilesView: View {
                 }
                 if let active, active.server != nil { fields(active) }
                 Spacer()
-                HStack {
-                    Button(tr("Edit…", "Bearbeiten…")) {
-                        model.load(name) { edited = EditedProfile(name: name, text: $0) }
-                    }
+                HStack { // in their own row, because all buttons do not fit into one
                     if active?.register == true {
                         Button(tr("Add Passkey…", "Passkey einrichten…")) { model.addPasskey() }
                     }
                     if active != nil && model.canAddTouchID {
                         Button(tr("Set Up Touch ID…", "Touch ID einrichten…")) { model.addTouchID() }
+                    }
+                }
+                .disabled(model.busy || model.status?.state == "connecting")
+                HStack {
+                    Button(tr("Edit…", "Bearbeiten…")) {
+                        model.load(name) { edited = EditedProfile(name: name, text: $0) }
                     }
                     Spacer()
                     if active?.state == "login_required" {
