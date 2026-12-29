@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/about"
 	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/server"
@@ -62,6 +63,7 @@ const usage = `Usage: dualguard-server COMMAND
   token list             list the tokens
   sync                   copy users and configuration from the server in the
                          [Sync] section of local.conf, for a standby server
+  version                show the version
 
 Environment: DUALGUARD_CONFIG  configuration file (/etc/dualguard/server.conf)
              DUALGUARD_STATE   directory for passkeys, biometric keys and certificates
@@ -97,6 +99,10 @@ func main() {
 
 func command(name string, args []string) error {
 	switch name {
+	case "version", "--version":
+		fmt.Printf("dualguard-server %s\nWireGuard: %s\n%s\n\n%s\nMIT License\n",
+			about.Version, about.WireGuard(), about.Repository, about.Copyright)
+		return nil
 	case "init":
 		return initialize(args)
 	case "run":

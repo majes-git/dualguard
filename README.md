@@ -361,7 +361,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
-„Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
+„Über DualGuard…“ im Menü der Apps sowie unter Linux `dualguard version` und `dualguard-server version` zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
 ## Sprache
 
