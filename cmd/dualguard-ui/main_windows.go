@@ -122,7 +122,7 @@ func (a *app) create() error {
 		Font:   Font{Family: "Segoe UI", PointSize: 9},
 		Layout: VBox{},
 		Children: []Widget{
-			Composite{Layout: HBox{MarginsZero: true}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
+			Composite{Layout: HBox{MarginsZero: true, Spacing: 20}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
 				HSpacer{},
