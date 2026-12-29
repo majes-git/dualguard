@@ -23,6 +23,9 @@ struct LogView: View {
                 .help(visible ? tr("Hide the log", "Protokoll ausblenden") : tr("Show the log", "Protokoll einblenden"))
                 Spacer()
                 if visible {
+                    Button(tr("Clear", "Leeren"), action: model.clearLog)
+                        .disabled(model.log.isEmpty)
+                        .help(tr("Empties this window. The log file stays.", "Leert nur diese Anzeige. Die Logdatei bleibt."))
                     Button(tr("Copy", "Kopieren")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.log.map(logLine).joined(separator: "\n"), forType: .string)
