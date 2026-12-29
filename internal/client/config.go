@@ -22,6 +22,7 @@ type tunnelConfig struct {
 	SearchDomains []string
 	MTU           int  // 0 for the default
 	LocalNetwork  bool // see conf.Profile
+	Metric        int  // see conf.Profile
 	Peers         []*wg.Peer
 	Path          *path // nil if there is only UDP
 }
@@ -70,6 +71,7 @@ func (c *tunnelConfig) mtu() int {
 func (s *Session) config() *tunnelConfig {
 	c := &tunnelConfig{
 		PrivateKey: s.PrivateKey, Addresses: s.Addresses, DNS: s.DNS, MTU: s.MTU, LocalNetwork: s.LocalNetwork,
+		Metric: s.Metric,
 		Peers: []*wg.Peer{{
 			PublicKey: s.ServerKey, PresharedKey: s.PresharedKey, Endpoint: s.Endpoint(),
 			AllowedIPs: s.AllowedIPs(), Keepalive: keepalive,
@@ -91,7 +93,7 @@ func wireGuardConfig(ctx context.Context, p *conf.Profile) (c *tunnelConfig, qui
 	w := p.WireGuard
 	c = &tunnelConfig{
 		PrivateKey: p.PrivateKey, ListenPort: w.ListenPort, Addresses: w.Addresses, DNS: w.DNS,
-		SearchDomains: w.SearchDomains, MTU: w.MTU, LocalNetwork: p.LocalNetwork,
+		SearchDomains: w.SearchDomains, MTU: w.MTU, LocalNetwork: p.LocalNetwork, Metric: p.Metric,
 	}
 	for _, from := range w.Peers {
 		peer := &wg.Peer{
@@ -146,4 +148,31 @@ func (i *idleCheck) waiting(stats wg.Stats, now time.Time) bool {
 		*i = idleCheck{true, stats.Tx}
 	}
 	return stats.Tx > i.tx
+}
+
+// routesOf returns the networks of a peer for Windows. With a metric, another
+// default route could win over the one of the tunnel, and the filters would then
+// block everything. Two halves always win. The default route stays beside them,
+// because it turns the filters on.
+func (c *tunnelConfig) routesOf(p *wg.Peer) []netip.Prefix {
+	routes := slices.Clone(p.AllowedIPs)
+	if c.Metric == 0 {
+		return routes
+	}
+	all := c.AllowedIPs()
+	for _, r := range p.AllowedIPs {
+		if r.Bits() != 0 {
+			continue
+		}
+		halves := []string{"0.0.0.0/1", "128.0.0.0/1"}
+		if r.Addr().Is6() {
+			halves = []string{"::/1", "8000::/1"}
+		}
+		for _, half := range halves {
+			if h := netip.MustParsePrefix(half); !slices.Contains(all, h) {
+				routes = append(routes, h)
+			}
+		}
+	}
+	return routes
 }

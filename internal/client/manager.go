@@ -39,6 +39,7 @@ type tunnel interface {
 	Stats() (wg.Stats, error)          // of all peers together
 	SetPresharedKey(wgtypes.Key) error // of the server of a Session
 	SetKeepalive(peer wgtypes.Key, interval time.Duration) error
+	Name() string // of the network interface
 	Close() error
 }
 
@@ -54,6 +55,7 @@ type Manager struct {
 	session  *Session      // nil with a WireGuard profile
 	config   *tunnelConfig // of the tunnel
 	tunnel   tunnel
+	hooks    *hooks // of the tunnel
 	stop     context.CancelFunc
 	stopPath context.CancelFunc // later than stop, because the logout still needs it
 	notice   *ipc.Error         // why a login is required or has failed
@@ -74,7 +76,9 @@ func NewManager(dir string) (*Manager, error) {
 		return nil, err
 	}
 	cleanUp()
-	return &Manager{dir: dir, state: ipc.Disconnected}, nil
+	m := &Manager{dir: dir, state: ipc.Disconnected}
+	m.createCommandsFile()
+	return m, nil
 }
 
 func (m *Manager) profiles() []string {
@@ -422,16 +426,27 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 		m.set(func() { m.state = ipc.Disconnected })
 		return err
 	}
+	// Before the login, because a code works only once.
+	hooks, err := m.loadHooks(name)
+	if err != nil {
+		return fail(err)
+	}
 	var session *Session
 	var config *tunnelConfig
 	var quiet []wgtypes.Key
-	var err error
 	if p.WireGuard != nil {
 		config, quiet, err = wireGuardConfig(context.Background(), p)
 	} else if session, err = Login(context.Background(), p, credential); err == nil {
 		config = session.config()
 	}
 	if err != nil {
+		return fail(err)
+	}
+	if session != nil && !session.Commands {
+		hooks.forbid(name)
+	}
+	if err := hooks.preUp(); err != nil {
+		hooks.afterDown()
 		return fail(err)
 	}
 	grace := handshakeGrace
@@ -455,6 +470,7 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	if err != nil {
 		way.close()
 		stopPath()
+		hooks.afterDown()
 		return fail(fmt.Errorf("setting up the tunnel: %w", err))
 	}
 	if d, ok := t.(endpointSetter); ok && way != nil {
@@ -462,7 +478,7 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.set(func() {
-		m.tunnel, m.session, m.config, m.stop, m.stopPath = t, session, config, cancel, stopPath
+		m.tunnel, m.session, m.config, m.hooks, m.stop, m.stopPath = t, session, config, hooks, cancel, stopPath
 		m.checked, m.badSince = time.Now(), time.Time{}
 	})
 	if session != nil {
@@ -487,7 +503,12 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 			log.Printf("turning off the keepalive: %v", err)
 		}
 	}
+	err = hooks.afterUp(t.Name())
 	m.set(func() { m.state = ipc.Connected })
+	if err != nil {
+		m.disconnect(true)
+		return err
+	}
 	if session != nil {
 		go m.watch(ctx, session, t)
 	} else {
@@ -516,23 +537,25 @@ func (m *Manager) set(f func()) {
 func (m *Manager) disconnect(logout bool) {
 	var t tunnel
 	var s *Session
+	var h *hooks
 	stopPath := func() {}
 	defer func() { stopPath() }()
 	m.set(func() {
 		if m.stopPath != nil {
 			stopPath, m.stopPath = m.stopPath, nil
 		}
-		t, s = m.tunnel, m.session
+		t, s, h = m.tunnel, m.session, m.hooks
 		if m.stop != nil {
 			m.stop()
 		}
 		logout = logout && s != nil && m.state == ipc.Connected
 		m.state, m.notice, m.loginURL, m.stop, m.waiting = ipc.Disconnected, nil, "", nil, nil
-		m.tunnel, m.session, m.config = nil, nil, nil
+		m.tunnel, m.session, m.config, m.hooks = nil, nil, nil, nil
 	})
 	if t == nil {
 		return
 	}
+	h.beforeDown()
 	if logout {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := s.Logout(ctx); err != nil {
@@ -544,6 +567,7 @@ func (m *Manager) disconnect(logout bool) {
 		log.Printf("removing the tunnel: %v", err)
 	}
 	log.Print("tunnel is down")
+	h.afterDown()
 }
 
 // Close removes the tunnel when the service stops.

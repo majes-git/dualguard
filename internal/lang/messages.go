@@ -61,6 +61,19 @@ var messages = []struct{ english, german string }{
 	{"* does not offer the VPN over TLS (*)", "$1 bietet das VPN nicht über TLS an ($2)"},
 	{"unknown command", "unbekannter Befehl"},
 
+	// commands
+	{"*: command * took too long", "$1: Befehl $2 hat zu lange gedauert"},
+	{"*: command * failed (*), see the log of the service", "$1: Befehl $2 ist fehlgeschlagen ($3), siehe Protokoll des Dienstes"},
+	{"commands.conf: *", "commands.conf: $1"},
+	{"*: macOS chooses the name of the interface later, so it cannot be used here", "$1: macOS legt den Namen der Schnittstelle erst später fest, er ist hier nicht verwendbar"},
+	{"macOS chooses the name of the interface later, so it cannot be used here", "macOS legt den Namen der Schnittstelle erst später fest, er ist hier nicht verwendbar"},
+	{"only root may own and change this file", "die Datei muss root gehören, und nur root darf sie ändern können"},
+	{"only administrators may own and change this file", "die Datei muss den Administratoren gehören, und nur sie dürfen sie ändern können"},
+	{"* is not possible in a profile, an administrator can add it to commands.conf", "$1 ist im Profil nicht möglich, ein Administrator kann es in commands.conf eintragen"},
+	{"the file must have the encoding UTF-8", "die Datei muss als UTF-8 gespeichert sein"},
+	{"line *: the profile * appears twice", "Zeile $1: das Profil $2 kommt doppelt vor"},
+	{"line *: unknown key *", "Zeile $1: unbekannter Schlüssel $2"},
+
 	// profiles
 	{"a profile named * already exists", "ein Profil namens $1 gibt es schon"},
 	{"there is no profile *", "es gibt kein Profil $1"},
@@ -70,6 +83,7 @@ var messages = []struct{ english, german string }{
 	{"line *: * is set twice", "Zeile $1: $2 ist doppelt gesetzt"},
 	{"line *: expected a [Section] or Key = Value", "Zeile $1: erwartet wird [Abschnitt] oder Schlüssel = Wert"},
 	{"line *: unknown section *", "Zeile $1: unbekannter Abschnitt $2"},
+	{"line *: *", "Zeile $1: $2"},
 	{"[*] line *: unknown key *", "Abschnitt [$1] ab Zeile $2: unbekannter Schlüssel $3"},
 	{"[*] line *: * is missing", "Abschnitt [$1] ab Zeile $2: $3 fehlt"},
 	{"[*] line *: enter the PresharedKey for the new PublicKey", "Abschnitt [$1] ab Zeile $2: gib den PresharedKey zum neuen PublicKey ein"},
@@ -98,6 +112,8 @@ var messages = []struct{ english, german string }{
 		`# Diese Zeilen ersetzen die Werte vom Server. "DNS = none" behält die DNS-Server dieses Computers.`},
 	{"# Windows: Devices with private addresses stay reachable beside the tunnel.",
 		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar."},
+	{"# Windows: Networks with a smaller number come first, for example for DNS.",
+		"# Windows: Netze mit einer kleineren Zahl haben Vorrang, zum Beispiel bei DNS."},
 	{`# For networks that block the VPN. It comes from the server, "off" disables it.`,
 		`# Für Netze, die das VPN blockieren. Die Adresse kommt vom Server, "off" schaltet das ab.`},
 }

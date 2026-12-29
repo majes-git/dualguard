@@ -17,6 +17,7 @@ import (
 
 const (
 	interfaceName = "dualguard"
+	plannedDevice = interfaceName
 	fwmark        = 0x77673266 // also the number of the routing table
 )
 
@@ -218,6 +219,8 @@ func (t *linuxTunnel) setEndpoint(e netip.AddrPort) error {
 func (t *linuxTunnel) SetKeepalive(peer wgtypes.Key, interval time.Duration) error {
 	return t.dev.SetKeepalive(peer, interval)
 }
+
+func (t *linuxTunnel) Name() string { return interfaceName }
 
 func (t *linuxTunnel) Close() error {
 	for _, f := range t.undo {

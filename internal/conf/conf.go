@@ -205,6 +205,11 @@ type Server struct {
 	MTU        int
 	Lifetime   time.Duration
 	KeyRenewal time.Duration // interval of the ML-KEM exchange in a session
+	// ClientCommands allows the clients to run the commands that their own
+	// administrators have set. ClientMetric is for the tunnels on Windows.
+	ClientCommands bool
+	ClientMetric   int
+
 	PostUp     string
 	PostDown   string
 	WebURL     string // public address of the web server for passkeys
@@ -334,6 +339,8 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				},
 				"sessionlifetime": duration(&c.Lifetime, time.Minute),
 				"keyrenewal":      duration(&c.KeyRenewal, 10*time.Second),
+				"clientcommands":  yesNo(&c.ClientCommands),
+				"clientmetric":    metric(&c.ClientMetric),
 				"postup":          str(&c.PostUp),
 				"postdown":        str(&c.PostDown),
 				"weburl": func(s string) error {
@@ -796,6 +803,11 @@ type Profile struct {
 	// The other systems never block it.
 	LocalNetwork bool
 
+	// Metric is the priority of the tunnel on Windows, which decides about the
+	// order of the DNS servers. 0 takes the one from the server, if it has any.
+	Metric   int
+	NoMetric bool // leave it to the system in any case
+
 	German bool // language of the comments
 
 	WireGuard *WireGuard
@@ -836,6 +848,9 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 	if len(sections) != 1 || sections[0].name != "profile" {
 		return nil, nil, errors.New("neither a DualGuard profile nor a WireGuard configuration")
 	}
+	if err := refuseCommands(sections[0]); err != nil {
+		return nil, nil, err
+	}
 	// The comments tell the language, so it stays when the client stores the file.
 	p := &Profile{German: bytes.Contains(data, []byte(profileComments[true].server))}
 	secret := func(dst *wgtypes.Key, get func(*Profile) wgtypes.Key) func(string) error {
@@ -854,6 +869,12 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 		"serverkey":    key(&p.ServerKey),
 		"routes":       list(&p.Routes, route),
 		"localnetwork": yesNo(&p.LocalNetwork),
+		"metric": func(s string) error {
+			if p.NoMetric = strings.EqualFold(s, "auto"); p.NoMetric {
+				return nil
+			}
+			return metric(&p.Metric)(s)
+		},
 		"fallback": func(s string) error {
 			if p.NoFallback = strings.EqualFold(s, "off"); p.NoFallback {
 				return nil
@@ -880,18 +901,20 @@ func (p *Profile) Format() []byte {
 }
 
 // profileComments are the comments in English and German.
-var profileComments = map[bool]struct{ secret, server, fallback, local string }{
+var profileComments = map[bool]struct{ secret, server, fallback, local, metric string }{
 	false: {
 		"# Keep this file secret.",
 		`# These replace the values from the server. "DNS = none" keeps the DNS servers of this computer.`,
 		`# For networks that block the VPN. It comes from the server, "off" disables it.`,
 		"# Windows: Devices with private addresses stay reachable beside the tunnel.",
+		"# Windows: Networks with a smaller number come first, for example for DNS.",
 	},
 	true: {
 		"# Diese Datei geheim halten.",
 		`# Diese Werte ersetzen die vom Server. "DNS = none" behält die DNS-Server dieses Computers.`,
 		`# Für Netze, die das VPN blockieren. Der Wert kommt vom Server, "off" schaltet es ab.`,
 		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar.",
+		"# Windows: Netze mit einer kleineren Zahl haben Vorrang, zum Beispiel bei DNS.",
 	},
 }
 
@@ -926,6 +949,15 @@ func (p *Profile) format(secret func(wgtypes.Key) string) []byte {
 	if p.LocalNetwork {
 		local = "\n" + profileComments[p.German].local + "\nLocalNetwork = yes\n"
 	}
+	metric := ""
+	if p.NoMetric {
+		metric = "auto"
+	} else if p.Metric != 0 {
+		metric = strconv.Itoa(p.Metric)
+	}
+	if metric != "" {
+		metric = "\n" + profileComments[p.German].metric + "\nMetric = " + metric + "\n"
+	}
 	return fmt.Appendf(nil, `[Profile]
 Name = %s
 PrivateKey = %s
@@ -936,7 +968,7 @@ Endpoint = %s
 %s
 %s
 %s
-%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, fallback, local)
+%s%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, fallback, local, metric)
 }
 
 var (
