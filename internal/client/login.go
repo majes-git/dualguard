@@ -64,6 +64,8 @@ func (e *ServerError) Error() string {
 		return "the server has no passkey for this profile, or does not support them"
 	case proto.ErrNoBiometric:
 		return "the server does not know the biometrics of this computer for this profile"
+	case proto.ErrNoTPM:
+		return "the server did not accept the proof from the TPM of this computer"
 	case proto.ErrNoCode:
 		return "this profile needs a passkey instead of a code"
 	case proto.ErrNoSession:
@@ -360,11 +362,12 @@ func (s *Session) Register(ctx context.Context, code string) (string, error) {
 }
 
 // RegisterBiometric adds a key of this computer for later logins.
-func (s *Session) RegisterBiometric(ctx context.Context, kind string, key []byte, device, code string) error {
-	if !slices.Contains(s.Biometrics, kind) {
+func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) error {
+	if !slices.Contains(s.Biometrics, req.KeyKind) {
 		return errors.New("the server does not let this profile log in with the biometrics of this computer")
 	}
-	_, err := s.request(ctx, &proto.Request{Type: proto.TypeRegisterBiometric, Code: code, KeyKind: kind, BiometricKey: key, Device: device})
+	req.Type = proto.TypeRegisterBiometric
+	_, err := s.request(ctx, req)
 	return err
 }
 

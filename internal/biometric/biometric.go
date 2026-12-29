@@ -1,18 +1,21 @@
 // Package biometric keeps the public keys of computers that confirm a login with
-// their own biometrics, without a browser: at the moment Macs with Touch ID.
+// their own biometrics, without a browser: Macs with Touch ID
+// and Windows PCs with Windows Hello.
 //
 // The private key never leaves the security chip of the computer, which only
-// signs after it has seen the finger. The server sends a challenge, and the signature
+// signs after the computer has checked the user. The server sends a challenge, and the signature
 // covers it together with the keys of the new session. So a signature is of no
 // use for anybody else, not even a second time.
 package biometric
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
@@ -24,6 +27,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -40,14 +44,18 @@ const (
 
 	// TouchID is a kind of key. Its private key is in the Secure Enclave.
 	TouchID = "touch_id"
+	// WindowsHello keys are usually in the TPM, but Windows can also keep them in
+	// software. So the server wants an Attestation.
+	WindowsHello = "windows_hello"
 )
 
 // Kinds are those that the server accepts. The algorithm follows from the key.
-var Kinds = []string{TouchID}
+var Kinds = []string{TouchID, WindowsHello}
 
 var (
 	ErrNone   = errors.New("the user has no such key for biometrics")
 	ErrBadKey = errors.New("invalid key")
+	ErrNoTPM  = errors.New("no valid proof from the TPM")
 )
 
 // Key belongs to one account on one computer.
@@ -56,6 +64,7 @@ type Key struct {
 	PublicKey []byte    `json:"public_key"` // SubjectPublicKeyInfo, which names the algorithm
 	Name      string    `json:"name"`       // of the computer
 	Added     time.Time `json:"added"`
+	TPM       bool      `json:"tpm,omitempty"` // WindowsHello: the TPM has proved that it has the key
 }
 
 // ID is short enough to type it.
@@ -70,15 +79,23 @@ type Info struct {
 	Kind  string    `json:"kind"`
 	Name  string    `json:"name"`
 	Added time.Time `json:"added"`
+	TPM   bool      `json:"tpm,omitempty"` // proved for a key of WindowsHello
 }
 
-func (k *Key) info() Info { return Info{ID: k.ID(), Kind: k.Kind, Name: k.Name, Added: k.Added} }
+func (k *Key) info() Info {
+	return Info{ID: k.ID(), Kind: k.Kind, Name: k.Name, Added: k.Added, TPM: k.TPM}
+}
 
 type Service struct {
 	Changed func() // called when a key was added or removed, may be nil. Set it before the first use.
 
+	// RequireTPM refuses keys of WindowsHello without a proof, also those that are
+	// already here.
+	RequireTPM atomic.Bool
+
 	file   string
 	secret []byte // for the challenges
+	root   *x509.Certificate
 
 	mu sync.Mutex
 	// keys by the public key of the user in base64, so that a new user with an
@@ -93,7 +110,7 @@ func New(file string, privateKey wgtypes.Key) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{file: file, secret: secret, keys: map[string][]Key{}}
+	s := &Service{file: file, secret: secret, root: tpmRoot, keys: map[string][]Key{}}
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -154,15 +171,31 @@ func (s *Service) List(user wgtypes.Key) []Info {
 	return list
 }
 
-// Add lets a computer log in as the user. With too many of them the oldest one goes.
-func (s *Service) Add(user wgtypes.Key, kind string, publicKey []byte, name string, now time.Time) (*Info, error) {
-	if !Valid(kind, publicKey) {
+// Check returns a new key if the server accepts it. The attestation is only for
+// WindowsHello and may be nil.
+func (s *Service) Check(kind string, publicKey []byte, attestation *Attestation, now time.Time) (*Key, error) {
+	if !valid(kind, publicKey) {
 		return nil, ErrBadKey
 	}
-	key := Key{Kind: kind, PublicKey: slices.Clone(publicKey), Name: cleanName(name), Added: now.UTC().Truncate(time.Second)}
+	key := &Key{Kind: kind, PublicKey: slices.Clone(publicKey), Added: now.UTC().Truncate(time.Second)}
+	if kind == WindowsHello {
+		err := attestation.check(publicKey, s.root, now)
+		if err != nil && s.RequireTPM.Load() {
+			return nil, fmt.Errorf("%w: %w", ErrNoTPM, err)
+		}
+		key.TPM = err == nil
+	}
+	return key, nil
+}
+
+// Add lets a computer log in as the user, with a key from Check. With too many of
+// them the oldest one goes.
+func (s *Service) Add(user wgtypes.Key, checked *Key, name string) (*Info, error) {
+	key := *checked
+	key.Name = cleanName(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	keys := slices.DeleteFunc(slices.Clone(s.keys[user.String()]), func(k Key) bool { return string(k.PublicKey) == string(publicKey) })
+	keys := slices.DeleteFunc(slices.Clone(s.keys[user.String()]), func(k Key) bool { return string(k.PublicKey) == string(key.PublicKey) })
 	keys = append(keys, key)
 	s.keys[user.String()] = keys[max(0, len(keys)-maxKeys):]
 	info := key.info()
@@ -235,7 +268,9 @@ func (s *Service) Update(change func(map[string]json.RawMessage) map[string]json
 func (s *Service) knows(user wgtypes.Key, publicKey []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(s.keys[user.String()], func(k Key) bool { return string(k.PublicKey) == string(publicKey) })
+	return slices.ContainsFunc(s.keys[user.String()], func(k Key) bool {
+		return string(k.PublicKey) == string(publicKey) && (k.Kind != WindowsHello || k.TPM || !s.RequireTPM.Load())
+	})
 }
 
 // Challenge starts a login. The challenge carries its time and a MAC, so there
@@ -275,14 +310,21 @@ func (s *Service) Verify(user wgtypes.Key, publicKey, challenge, message, signat
 		return err
 	}
 	hash := sha256.Sum256(message)
-	if key, ok := key.(*ecdsa.PublicKey); !ok || !ecdsa.VerifyASN1(key, hash[:], signature) {
+	ok := false
+	switch key := key.(type) {
+	case *ecdsa.PublicKey:
+		ok = ecdsa.VerifyASN1(key, hash[:], signature)
+	case *rsa.PublicKey:
+		ok = rsa.VerifyPKCS1v15(key, crypto.SHA256, hash[:], signature) == nil
+	}
+	if !ok {
 		return errors.New("wrong signature")
 	}
 	return nil
 }
 
-// Valid reports whether Add accepts the key.
-func Valid(kind string, publicKey []byte) bool {
+// valid reports whether this kind of computer has such keys.
+func valid(kind string, publicKey []byte) bool {
 	key, err := x509.ParsePKIXPublicKey(publicKey)
 	if err != nil {
 		return false
@@ -291,6 +333,9 @@ func Valid(kind string, publicKey []byte) bool {
 	case TouchID:
 		key, ok := key.(*ecdsa.PublicKey)
 		return ok && key.Curve == elliptic.P256()
+	case WindowsHello:
+		key, ok := key.(*rsa.PublicKey)
+		return ok && key.N.BitLen() >= 2048 && key.N.BitLen() <= 4096
 	}
 	return false
 }

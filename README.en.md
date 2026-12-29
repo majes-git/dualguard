@@ -52,7 +52,7 @@ Send the profile and the QR code through separate channels. The profile leaves o
 
 More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user remove NAME`, `reload`.
 
-`user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys and Touch ID stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.
+`user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys, Touch ID and Windows Hello stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.
 
 | Setting in `[Server]` | Default | Meaning |
 | --- | --- | --- |
@@ -61,12 +61,13 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `Port`, `LoginPort` | 51820, 51821 | UDP ports |
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
+| `RequireTPM` | `yes` | See [Touch ID and Windows Hello without a browser](#touch-id-and-windows-hello-without-a-browser) |
 | `Fallback` | `no` | See [VPN over TLS](#vpn-over-tls) |
 | `APIListen`, `APITLS` | | See [REST API](#rest-api) |
 | `UIListen`, `UITLS` | | See [Management UI](#management-ui) |
 | `PostUp`, `PostDown` | | Shell commands, `%i` is the interface |
 
-`reload` only applies users, API tokens and the access to the management UI. Other changes need a restart.
+`reload` only applies users, API tokens, the access to the management UI and `RequireTPM`. Other changes need a restart.
 
 **Restart and upgrade:** Existing sessions continue, even while a new package is installed. The new process takes over the session keys from `/run/dualguard-server/sessions.json` and contacts the clients on its own. They only notice a short interruption. They receive new `Routes`, `DNS` and `MTU` values at the next login. Users have to log in again after a reboot of the machine, when `Port` or the first address in `Address` changes, and when their own entry was changed. `kick NAME` ends a single session. To end all of them:
 
@@ -106,23 +107,35 @@ The server needs a restart afterwards. Users set up their passkeys themselves:
 | --- | --- |
 | ![Page of the server: add a passkey](docs/en/passkey-register.png) | ![Page of the server: log in to the VPN](docs/en/passkey-login.png) |
 
-For users without TOTP, the administrator creates a link with `sudo dualguard-server user passkey max`. It is valid for 24 hours and only once. `--remove` deletes all passkeys of the user. Removing the `TOTP` line of a user from the configuration leaves this user only passkeys and [Touch ID](#touch-id-without-a-browser), if it is already set up.
+For users without TOTP, the administrator creates a link with `sudo dualguard-server user passkey max`. It is valid for 24 hours and only once. `--remove` deletes all passkeys of the user. Removing the `TOTP` line of a user from the configuration leaves this user only passkeys and [Touch ID or Windows Hello](#touch-id-and-windows-hello-without-a-browser), if it is already set up.
 
 A passkey is tied to the domain. If the domain changes, all users must set up new passkeys.
 
-## Touch ID without a browser
+## Touch ID and Windows Hello without a browser
 
-On a Mac with Touch ID, the login also works directly in the app, without a browser, a domain and `WebURL`. There is nothing to configure on the server, which only needs at least the same version as the app. Users set it up themselves:
+On a Mac with Touch ID and a PC with Windows Hello, the login also works directly in the app, without a browser, a domain and `WebURL`. The server only needs at least the same version as the app. Users set it up themselves:
 
 1. Connect with the TOTP code.
-2. Choose “Set Up Touch ID…” in the app and confirm with a new code.
+2. Choose “Set Up Touch ID…” or “Set up Windows Hello…” in the app and confirm with a new code.
 
-The next time you connect, the Mac asks for the finger at once. If you cancel that, you get the usual question for the code or the passkey. The same happens if the lid is closed or the server does not know this Mac.
+The next time, the computer asks for the finger right away, and Windows also for the face or the PIN, depending on its settings. Whoever cancels gets the usual question for the code or the passkey. The same happens if the lid of the Mac is closed or the server does not know this computer.
 
-- **Key:** The private key is created in the Secure Enclave of the Mac and never leaves it. The server only stores the public one in `biometrics.json`, with the name of the Mac and the date. For each login, the Mac signs a new random number.
-- **New fingerprint:** If a finger is added or removed in the system settings, the key stops working. Then connect with the code and set up Touch ID again.
-- **Removing:** `sudo dualguard-server user biometrics max` lists the Macs of a user, `--remove ID` deletes one and `--remove all` all of them. The management UI and the REST API can do that, too. It does not end a running session, `kick` does.
-- **Without TOTP:** Setting it up takes a TOTP code. Users who only have passkeys therefore cannot set up Touch ID.
+- **Key:** The private key stays in the security chip, which is the Secure Enclave of the Mac or the TPM of the PC. In `biometrics.json`, the server only stores the public one, with the name of the computer and the date. For every login, the computer signs a new random number.
+- **New fingerprint:** If a finger is added or removed on the Mac, the key stops working. Then connect with the code and set up Touch ID again. On Windows the key stays valid, because the PIN is always enough there.
+- **Removing:** `sudo dualguard-server user biometrics max` lists the computers of a user, `--remove ID` deletes one and `--remove all` all of them. This also works in the management UI and through the REST API. It does not end a running session, use `kick` for that.
+- **Without TOTP:** Setting it up takes a TOTP code. Users who only have passkeys therefore cannot set up Touch ID and Windows Hello.
+
+**TPM required for Windows Hello:** Without a TPM, Windows keeps the key in software. So the server asks for a proof during the setup: the TPM confirms that the key was made inside it and cannot leave it, and a certificate from Microsoft confirms the TPM. The first time, Windows fetches this certificate from the Internet. Without the proof, for example on a PC without a TPM or in some virtual machines, only the setup fails. The code and the passkey still work.
+
+```ini
+[Server]
+RequireTPM = no
+```
+
+also admits keys without a proof, `reload` applies the change. The management UI and `user biometrics` mark them. They stop working when the setting is `yes` again.
+
+- **What the proof does not say:** It shows where the key is, but not that Windows asks for the face, the finger or the PIN before each signature. As with any app, you have to trust the computer for that.
+- **Revocation:** The server refuses TPMs whose issuer Microsoft has revoked. Windows sends the revocation list along, so the server needs no Internet for this. There is no list for single TPMs.
 
 ## VPN over TLS
 
@@ -203,7 +216,7 @@ After that, log in at `https://vpn.example.com:8445` with the password and a cod
 
 **Language:** The page is in German or English, depending on the browser. The button “Deutsch” or “English” at the top right switches, and the browser remembers the choice. The comments in profiles that you download there are in the same language. The command line of the server is in English, including the profiles from `user add`. For the REST API, the field `language` decides.
 
-**Private keys:** As long as `UIListen` is set, the server stores the private keys of new users in `server.conf`, even if they are added on the command line or through the REST API. Only then can it hand out a profile again later. Whoever takes over the server or the UI therefore also has the access of all these users. The key is missing for users from before that time. For them, “New profile…” creates new keys once. The old profile, the passkeys and Touch ID of the user then stop working, and the authenticator app stays set up.
+**Private keys:** As long as `UIListen` is set, the server stores the private keys of new users in `server.conf`, even if they are added on the command line or through the REST API. Only then can it hand out a profile again later. Whoever takes over the server or the UI therefore also has the access of all these users. The key is missing for users from before that time. For them, “New profile…” creates new keys once. The old profile, the passkeys, Touch ID and Windows Hello of the user then stop working, and the authenticator app stays set up.
 
 **Reachability:** `UITLS` takes the same values as `WebTLS` and uses that setting if it is missing. The port should not be reachable from the whole Internet. With the VPN address of the server, for example `UIListen = 10.99.0.1:8445`, the UI is only reachable through the tunnel. With `UIListen = 127.0.0.1:8445` and `UITLS = off`, you reach it through an SSH tunnel (`ssh -L 8445:127.0.0.1:8445 SERVER`) or a reverse proxy on the same machine. The proxy must set `X-Forwarded-For` and `X-Forwarded-Proto`.
 
@@ -230,15 +243,15 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Request | Effect |
 | --- | --- |
-| `GET /v1/users` | All users with address, number of passkeys, Macs with Touch ID (`biometric_keys`) and connection. `enabled` is `false` for disabled ones |
+| `GET /v1/users` | All users with address, number of passkeys, computers with Touch ID or Windows Hello (`biometric_keys`) and connection. `enabled` is `false` for disabled ones |
 | `GET /v1/users/NAME` | One user |
 | `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys and Touch ID stay |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID and Windows Hello stay |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |
 | `POST /v1/users/NAME/passkey-link` | Link for setting up a passkey, valid for 24 hours |
 | `DELETE /v1/users/NAME/passkeys` | Deletes all passkeys of the user |
-| `DELETE /v1/users/NAME/biometric-keys/ID` | Deletes Touch ID of one Mac. Without `/ID`, it deletes all of the user |
+| `DELETE /v1/users/NAME/biometric-keys/ID` | Deletes Touch ID or Windows Hello of one computer. Without `/ID`, it deletes all of the user |
 | `DELETE /v1/users/NAME/session` | Ends the session |
 
 When a user is created, the response contains the content of the profile file in `profile` (for WireGuard devices that of the `.conf` and the QR code) and the content of the QR code in `totp_url`. The API hands out both only this once. The server stores the private key only for the management UI. Errors come with a matching HTTP status as `{"error": "…"}`, for example 409 for a name that already exists.
@@ -247,7 +260,7 @@ Changes apply immediately and are written to `server.conf`. The command line and
 
 ## Standby server
 
-A second server fetches configuration, users, passkeys and keys for Touch ID from the first one every minute. It stays off until it has to take over. Because it has the same keys, profiles, TOTP, passkeys and Touch ID remain valid there, and so does the access to the management UI. Both servers need the same version of DualGuard.
+A second server fetches configuration, users, passkeys and keys for Touch ID and Windows Hello from the first one every minute. It stays off until it has to take over. Because it has the same keys, profiles, TOTP, passkeys, Touch ID and Windows Hello remain valid there, and so does the access to the management UI. Both servers need the same version of DualGuard.
 
 The REST API must be running on the first server. It needs a separate token for the standby server:
 
@@ -306,7 +319,7 @@ Members of the group `dualguard` can use the client without `sudo` if the group 
 
 ## Client on Windows and macOS
 
-Install the package and import the profile (`.dualguard` or `.conf`) through the icon. When connecting, the app asks for the code or opens the browser for the passkey. On a Mac, [Touch ID](#touch-id-without-a-browser) works, too.
+Install the package and import the profile (`.dualguard` or `.conf`) through the icon. When connecting, the app asks for the code or opens the browser for the passkey. Without a browser, [Touch ID or Windows Hello](#touch-id-and-windows-hello-without-a-browser) works, too.
 
 **macOS**
 

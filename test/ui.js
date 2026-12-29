@@ -40,7 +40,7 @@ async function main() {
   fs.writeFileSync(config, fs.readFileSync(config, "utf8")
     .replace(/^#WebURL.*/m, "WebURL = http://localhost:18080\nWebListen = 127.0.0.1:18080\nWebTLS = off\nUIListen = 127.0.0.1:18445"));
   const anna = fs.readFileSync(config, "utf8").match(/^Name = anna-laptop\n(?:.*\n)*?PublicKey = (\S+)/m)[1];
-  const macs = ["MacBook Air", "iMac"].map((name) => ({ kind: "touch_id", public_key: Buffer.from(name).toString("base64"), name, added: "2026-12-28T12:00:00Z" }));
+  const macs = [["MacBook Air", "touch_id"], ["PC", "windows_hello"]].map(([name, kind]) => ({ kind, public_key: Buffer.from(name).toString("base64"), name, added: "2026-12-28T12:00:00Z" }));
   fs.mkdirSync(path.join(tmp, "state"));
   fs.writeFileSync(path.join(tmp, "state", "biometrics.json"), JSON.stringify({ [anna]: macs }));
   assert.throws(() => run(["ui", "totp"]), /no access yet/);
@@ -100,11 +100,12 @@ async function main() {
     await page.click("[data-user=anna-laptop]");
     assert.equal(await page.isVisible("#download"), false);
     assert.equal(await page.locator("#biometric-list li").count(), 2);
+    assert.match(await page.textContent("#biometric-list"), /MacBook Air, Touch ID seit .*PC, Windows Hello seit .*, ohne Nachweis vom TPM/);
     await shot("ui-biometrics");
     await page.click("#biometric-list li:has-text('MacBook Air') button");
     await page.click("#confirm-yes");
     await page.waitForFunction(() => document.querySelectorAll("#biometric-list li").length === 1);
-    assert.match(run(["user", "biometrics", "anna-laptop"]), /^ID.*\n\S+ +touch_id +iMac .*\n$/);
+    assert.match(run(["user", "biometrics", "anna-laptop"]), /^ID.*\n\S+ +windows_hello \(no TPM\) +PC .*\n$/);
     await page.click("#new-profile");
     const fresh = await Promise.all([page.waitForEvent("download"), page.click("#confirm-yes")]);
     assert.equal(fresh[0].suggestedFilename(), "anna-laptop.dualguard");

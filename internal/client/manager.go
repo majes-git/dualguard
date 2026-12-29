@@ -394,7 +394,10 @@ func (m *Manager) registerBiometric(req *ipc.Request) error {
 	if session == nil {
 		return errors.New("a WireGuard server knows no biometrics, connect without them")
 	}
-	return session.RegisterBiometric(context.Background(), req.KeyKind, req.Key, req.Device, cleanCode(req.Code))
+	return session.RegisterBiometric(context.Background(), &proto.Request{
+		Code: cleanCode(req.Code), KeyKind: req.KeyKind, BiometricKey: req.Key, Device: req.Device,
+		Attestation: req.Attestation, AttestationChain: req.AttestationChain,
+	})
 }
 
 // register asks the server through the tunnel for a page that adds a passkey.

@@ -106,6 +106,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *b
 	if err != nil {
 		return nil, fmt.Errorf("login port: %w", err)
 	}
+	biometrics.RequireTPM.Store(c.RequireTPM)
 	s := &Server{
 		passkeys: passkeys, biometrics: biometrics, conf: c, dev: dev, login: login, file: sessions,
 		privateKey: key, publicKey: key.PublicKey(),
@@ -183,6 +184,7 @@ func (s *Server) Reload(c *conf.Server) error {
 	if err := s.setTunnelKey(c.TunnelKey); err != nil {
 		return err
 	}
+	s.biometrics.RequireTPM.Store(c.RequireTPM)
 	return s.setUsers(c.Users)
 }
 
@@ -492,13 +494,18 @@ func (s *Server) registerBiometric(u *user, req *proto.Request, now time.Time) *
 	if !u.owns(req.Token) {
 		return &proto.Response{Error: proto.ErrNoSession}
 	}
-	if !biometric.Valid(req.KeyKind, req.BiometricKey) { // before it uses up the code
+	// Before it uses up the code.
+	key, err := s.biometrics.Check(req.KeyKind, req.BiometricKey, &biometric.Attestation{Statement: req.Attestation, Chain: req.AttestationChain}, now)
+	if errors.Is(err, biometric.ErrNoTPM) {
+		log.Printf("%s: new biometric key refused: %v", u.Name, err)
+		return &proto.Response{Error: proto.ErrNoTPM}
+	} else if err != nil {
 		return &proto.Response{Error: proto.ErrBadRequest}
 	}
 	if refused := u.checkCode(req.Code, now, "new biometric key"); refused != nil {
 		return refused
 	}
-	added, err := s.biometrics.Add(u.PublicKey, req.KeyKind, req.BiometricKey, req.Device, now)
+	added, err := s.biometrics.Add(u.PublicKey, key, req.Device)
 	if err != nil {
 		log.Printf("%s: new biometric key: %v", u.Name, err)
 		return &proto.Response{Error: proto.ErrServerFault}
