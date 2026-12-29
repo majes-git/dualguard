@@ -82,6 +82,11 @@ jobs:
       - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
       - name: Smoke test of the installed service
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
+      - name: Update while the old service takes long to stop
+        run: |
+          sudo pkill -STOP -f "dualguard service"
+          sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target / || { tail -30 /var/log/install.log; exit 1; }
+          sleep 3; dualguard status
       - name: Full tunnel
         run: sudo "$(which go)" test -count=1 -v -run FullTunnel ./internal/client
       - name: Screenshot
