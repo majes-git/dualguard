@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-	"golang.zx2c4.com/wireguard/windows/driver"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 )
 
@@ -31,13 +30,9 @@ func currentNetwork() network {
 	return n
 }
 
-// windowsGateway returns the router of the best default route outside of tunnels.
+// windowsGateway returns the router of the best default route. The route of a
+// tunnel has none.
 func windowsGateway() netip.Addr {
-	var tunnel winipcfg.LUID
-	if adapter, err := driver.OpenAdapter(tunnelName); err == nil {
-		tunnel = adapter.LUID()
-		adapter.Close()
-	}
 	routes, err := winipcfg.GetIPForwardTable2(windows.AF_INET)
 	if err != nil {
 		return netip.Addr{}
@@ -47,7 +42,7 @@ func windowsGateway() netip.Addr {
 	for i := range routes {
 		r := &routes[i]
 		gateway := r.NextHop.Addr()
-		if r.InterfaceLUID == tunnel || r.DestinationPrefix.Prefix().Bits() != 0 || !gateway.Is4() || gateway.IsUnspecified() {
+		if r.DestinationPrefix.Prefix().Bits() != 0 || !gateway.Is4() || gateway.IsUnspecified() {
 			continue
 		}
 		if row, err := r.InterfaceLUID.Interface(); err != nil || row.OperStatus != winipcfg.IfOperStatusUp {
