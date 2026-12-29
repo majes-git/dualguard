@@ -58,11 +58,13 @@ func changeConfig(change func([]byte) ([]byte, error)) error {
 	return conf.WriteFile(configPath, data)
 }
 
-// newUser is what a new user needs.
+// newUser is what a new user needs, or one with new credentials.
 type newUser struct {
 	addresses []string
 	profile   []byte // for the WireGuard app if the user is a WireGuard device
 	totpURL   string // empty without TOTP
+	device    bool   // the rest is only from resetUser
+	disabled  bool
 }
 
 // Second factors of a new user.
@@ -169,24 +171,87 @@ func formatProfile(c *conf.Server, u *conf.User, private wgtypes.Key, german boo
 // resetKeys gives a user new keys and stores them all, so that the management
 // UI can show the profile. The old profile and the passkeys stop working.
 func resetKeys(name string) error {
-	private, err := wgtypes.GeneratePrivateKey()
-	if err != nil {
-		return err
-	}
-	preshared, err := wgtypes.GenerateKey()
-	if err != nil {
-		return err
-	}
 	return changeConfig(func(data []byte) ([]byte, error) {
-		for _, line := range [][2]string{
-			{"PublicKey", private.PublicKey().String()}, {"PresharedKey", preshared.String()}, {"PrivateKey", private.String()},
-		} {
-			if data, err = conf.SetUserKey(data, name, line[0], line[1]); err != nil {
+		private, preshared, err := newKeys()
+		if err != nil {
+			return nil, err
+		}
+		return setKeys(data, name, private, preshared, true)
+	})
+}
+
+func newKeys() (private, preshared wgtypes.Key, err error) {
+	if private, err = wgtypes.GeneratePrivateKey(); err == nil {
+		preshared, err = wgtypes.GenerateKey()
+	}
+	return private, preshared, err
+}
+
+// setKeys replaces the keys of a user. Without store, the server does not keep
+// the private key.
+func setKeys(data []byte, name string, private, preshared wgtypes.Key, store bool) ([]byte, error) {
+	stored := ""
+	if store {
+		stored = private.String()
+	}
+	var err error
+	for _, line := range [][2]string{
+		{"PublicKey", private.PublicKey().String()}, {"PresharedKey", preshared.String()}, {"PrivateKey", stored},
+	} {
+		if data, err = conf.SetUserKey(data, name, line[0], line[1]); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// resetUser replaces everything that lets a user in, for example after the loss
+// of a device. Name, addresses, the kind of user and Disabled stay.
+//
+// Passkeys, biometric keys and sessions belong to the public key of the user.
+// So the next reload drops them, here and on the other server of a pair, and a
+// new kind of second factor only has to be stored in the same way.
+func resetUser(name string, german bool) (*newUser, error) {
+	reset := &newUser{}
+	err := changeConfig(func(data []byte) ([]byte, error) {
+		c, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		if c.Endpoint == "" {
+			return nil, errors.New("Endpoint is missing in the configuration")
+		}
+		i := slices.IndexFunc(c.Users, func(u *conf.User) bool { return u.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+		}
+		u := c.Users[i]
+		private, preshared, err := newKeys()
+		if err != nil {
+			return nil, err
+		}
+		u.PublicKey, u.PresharedKey = private.PublicKey(), preshared
+		if data, err = setKeys(data, name, private, preshared, c.UIListen != ""); err != nil {
+			return nil, err
+		}
+		if u.TOTP != nil {
+			secret := totp.NewSecret()
+			reset.totpURL = totp.URL(c.Issuer, name, secret)
+			if data, err = conf.SetUserKey(data, name, "TOTP", secret); err != nil {
 				return nil, err
 			}
 		}
-		return data, nil
+		for _, a := range u.Addresses {
+			reset.addresses = append(reset.addresses, a.Addr().String())
+		}
+		reset.device, reset.disabled = u.WireGuard, u.Disabled
+		reset.profile, err = formatProfile(c, u, private, german)
+		return data, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return reset, nil
 }
 
 func deleteUser(name string) error {

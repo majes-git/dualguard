@@ -50,9 +50,11 @@ The server's clock must be correct, otherwise it refuses valid codes. In that ca
 
 Send the profile and the QR code through separate channels. The profile leaves out the TOTP secret on purpose. Every device needs its own user, for example `max-laptop`, because a new login ends the old session.
 
-More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user remove NAME`, `reload`.
+More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
 
 `user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys, Touch ID, Windows Hello and security keys stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.
+
+**Lost device:** `user reset max` makes all credentials of a user invalid. The session ends at once. The old profile, TOTP, passkeys, Touch ID, Windows Hello and security keys no longer work. The command writes a new profile (`--out FILE` changes the name) and shows a new QR code for the authenticator app. The name, the address and a lock from `user disable` stay. A [WireGuard device](#wireguard-app-without-a-second-factor) gets a new profile, and a user without TOTP then needs a link from `user passkey`. The [standby server](#standby-server) takes over the change with its next sync.
 
 | Setting in `[Server]` | Default | Meaning |
 | --- | --- | --- |
@@ -303,6 +305,7 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 | `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
 | `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
+| `POST /v1/users/NAME/reset` | For a lost device: ends the session, replaces the keys and the TOTP secret, and deletes passkeys, Touch ID, Windows Hello and security keys. The response contains `profile` and `totp_url` as for a new user. `"language": "de"` is possible |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |
 | `POST /v1/users/NAME/passkey-link` | Link for setting up a passkey, valid for 24 hours |
 | `DELETE /v1/users/NAME/passkeys` | Deletes all passkeys of the user |

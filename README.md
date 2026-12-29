@@ -48,9 +48,11 @@ Die Uhr des Servers muss stimmen, sonst lehnt er richtige Codes ab. In diesem Fa
 
 Schicke das Profil und den QR-Code auf getrennten Wegen. Das Profil enthält das TOTP-Geheimnis absichtlich nicht. Jedes Gerät braucht einen eigenen Benutzer, zum Beispiel `max-laptop`, denn eine neue Anmeldung beendet die alte Sitzung.
 
-Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user remove NAME`, `reload`.
+Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
 
 `user disable` sperrt einen Benutzer: Seine Sitzung endet, und er kommt nicht mehr ins VPN. Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten und gelten nach `user enable` wieder. In `server.conf` steht dafür `Disabled = yes` beim Benutzer.
+
+**Gerät verloren:** `user reset max` macht alle Zugangsdaten eines Benutzers ungültig. Seine Sitzung endet sofort. Das alte Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel gelten nicht mehr. Der Befehl schreibt ein neues Profil (`--out DATEI` ändert den Namen) und zeigt einen neuen QR-Code für die Authenticator-App. Name, Adresse und eine Sperre mit `user disable` bleiben. Ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) bekommt ein neues Profil, ein Benutzer ohne TOTP braucht danach einen Link von `user passkey`. Der [Standby-Server](#standby-server) übernimmt die Änderung beim nächsten Abgleich.
 
 | Einstellung in `[Server]` | Vorgabe | Bedeutung |
 | --- | --- | --- |
@@ -301,6 +303,7 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 | `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch. `forbid_2fa` und `allow_2fa` gehen wie bei `PATCH` |
 | `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten. `forbid_2fa` und `allow_2fa` sind Listen [zweiter Faktoren](#zweite-faktoren-verbieten) und ersetzen die des Benutzers, zum Beispiel `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
+| `POST /v1/users/NAME/reset` | Für ein verlorenes Gerät: beendet die Sitzung, ersetzt Schlüssel und TOTP-Geheimnis und löscht Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel. Die Antwort enthält `profile` und `totp_url` wie beim Anlegen. `"language": "de"` ist möglich |
 | `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
 | `POST /v1/users/NAME/passkey-link` | Link zum Einrichten eines Passkeys, gilt 24 Stunden |
 | `DELETE /v1/users/NAME/passkeys` | Löscht alle Passkeys des Benutzers |
