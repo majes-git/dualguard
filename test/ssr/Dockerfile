@@ -1,7 +1,7 @@
 # A simulated SSR: just enough of its interfaces for test/ssr.sh.
 ARG IMAGE
 FROM ${IMAGE}
-RUN dnf install -y -q systemd procps-ng iproute iptables-nft python3-pip kmod rpm-build openssl ca-certificates firewalld && pip3 install -q "salt==3006.9" "setuptools<70" msgpack==1.0.8 distro looseversion packaging psutil PyYAML Jinja2 MarkupSafe requests pycryptodomex
+RUN dnf install -y -q systemd procps-ng iproute iptables-nft python3-pip kmod rpm-build openssl openssh ca-certificates firewalld && pip3 install -q "salt==3006.9" "setuptools<70" msgpack==1.0.8 distro looseversion packaging psutil PyYAML Jinja2 MarkupSafe requests pycryptodomex
 COPY api.spec /tmp/
 RUN rpmbuild --quiet -bb /tmp/api.spec && rpm -i /root/rpmbuild/RPMS/noarch/*.rpm
 COPY minion /etc/salt/minion

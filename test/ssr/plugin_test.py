@@ -1,9 +1,11 @@
 """Tests of ssr/conductor/plugin.py: python3 test/ssr/plugin_test.py"""
 
+import base64
 import copy
 import importlib.util
 import json
 import pathlib
+import subprocess
 import tempfile
 import unittest
 
@@ -116,6 +118,7 @@ class PluginTest(unittest.TestCase):
     def test_pillar(self):
         with tempfile.TemporaryDirectory() as directory:
             plugin.DATA_DIR = pathlib.Path(directory)
+            plugin.CERTIFICATE_DIR = plugin.DATA_DIR / "certificates"
 
             def pair(c, asset):
                 plugin.generate_pillar(c)
@@ -132,6 +135,76 @@ class PluginTest(unittest.TestCase):
                 {"node": "node0", "address": None}, {"node": "node1", "address": "172.16.1.1"}])
             self.assertEqual([p["node"] for p in pair(c, "asset-node1")], ["node1", "node0"])
             self.assertIsNone(pair(config(), "asset-node0"))
+
+    def test_certificate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            plugin.DATA_DIR, plugin.CERTIFICATE_DIR, plugin.MINION_DIRS = root / "data", root / "certificates", [root]
+
+            def openssl(*args, data=None):
+                return subprocess.run(("openssl",) + args, input=data, stdout=subprocess.PIPE, check=True).stdout
+
+            def salt_key(node):
+                openssl("genrsa", "-out", str(root / (node + ".pem")), "2048")
+                public = openssl("rsa", "-in", str(root / (node + ".pem")), "-pubout")
+                (root / ("asset-" + node)).write_bytes(public.strip())  # like Salt
+
+            def data(node, nodes=("node0", "node1"), **changes):
+                plugin.generate_pillar(config(nodes, **changes))
+                return json.loads((plugin.DATA_DIR / ("asset-" + node + ".sls")).read_text()).get("certificate")
+
+            def decrypt(node, c):
+                return openssl("pkeyutl", "-decrypt", "-inkey", str(root / (node + ".pem")), "-pkeyopt", "rsa_padding_mode:oaep",
+                               "-pkeyopt", "rsa_oaep_md:sha256", "-pkeyopt", "rsa_mgf1_md:sha256", data=base64.b64decode(c["key"]))
+
+            salt_key("node0")
+            self.assertIsNone(data("node1")["key"])
+            first = data("node0")
+            salt_key("node1")
+            second = data("node1")
+            self.assertEqual(data("node0"), first)  # a commit without changes
+            self.assertEqual(plugin.generate_pillar(config(("node0", "node1"))), [])
+            self.assertEqual(first["certificate"], second["certificate"])
+            self.assertEqual(decrypt("node0", first), decrypt("node1", second))
+            text = openssl("x509", "-noout", "-text", data=first["certificate"].encode()).decode()
+            self.assertIn("DNS:vpn.example.com, IP Address:203.0.113.10", text)
+            for path in plugin.DATA_DIR.iterdir():
+                self.assertNotIn("PRIVATE KEY", path.read_text())
+            self.assertEqual((plugin.CERTIFICATE_DIR / "r1.key").stat().st_mode & 0o777, 0o600)
+
+            moved = data("node0", endpoint="198.51.100.1")
+            self.assertNotEqual(moved["certificate"], first["certificate"])
+            self.assertEqual(moved["key"], first["key"])  # the nodes know each other by it
+            plugin.RENEW_DAYS = plugin.CERTIFICATE_DAYS + 1
+            self.assertNotEqual(data("node0", endpoint="198.51.100.1")["certificate"], moved["certificate"])
+            plugin.RENEW_DAYS = 365
+
+            salt_key("node0")  # a replaced router
+            self.assertEqual(decrypt("node0", data("node0")), decrypt("node1", second))
+
+            path = root / "asset-node0"
+            salt_key("node0")
+            path.write_bytes(subprocess.run(["ssh-keygen", "-i", "-m", "PKCS8", "-f", str(path)],
+                                            stdout=subprocess.PIPE, check=True).stdout.strip() + b" root@node0")  # like the SSR
+            self.assertTrue(path.read_text().startswith("ssh-rsa "))
+            self.assertEqual(decrypt("node0", data("node0")), decrypt("node1", second))
+            path.write_text("something else")
+            self.assertIn("unknown format", data("node0")["error"])
+            salt_key("node0")
+
+            (plugin.CERTIFICATE_DIR / "r1.key").unlink()
+            replaced = data("node0")
+            public = openssl("pkey", "-inform", "DER", "-pubout", data=decrypt("node0", replaced))
+            self.assertEqual(public, openssl("x509", "-noout", "-pubkey", data=replaced["certificate"].encode()))
+
+            directory, plugin.CERTIFICATE_DIR = plugin.CERTIFICATE_DIR, root / "asset-node0"  # not a directory
+            self.assertIn("asset-node0", data("node0")["error"])
+            plugin.CERTIFICATE_DIR = directory
+            self.assertEqual(data("node0")["certificate"], replaced["certificate"])
+
+            self.assertIsNone(data("node0", passkey="true"))
+            self.assertIsNone(data("node0", tls_cert="/etc/tls/cert.pem", tls_key="/etc/tls/key.pem"))
+            self.assertIsNotNone(data("node0", tls_cert=plugin.DEFAULTS["tls-cert"]))
 
 
 if __name__ == "__main__":

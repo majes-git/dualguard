@@ -30,6 +30,11 @@ module dualguard {
     description
       "Runs the DualGuard VPN server on a Session Smart Router.";
 
+    revision 2026-12-30 {
+        description
+          "The conductor makes a certificate if there is none.";
+    }
+
     revision 2026-12-29 {
         description
           "Scripts and metric of the clients.";
@@ -142,7 +147,9 @@ module dualguard {
                 default "/etc/128technology/dualguard/tls.certificate";
                 description
                   "File with the certificate on the router, for passkeys and the
-                  REST API. Both nodes of a router need the same files.";
+                  REST API. Both nodes of a router need the same files. Without
+                  passkeys and without this file, the conductor makes a
+                  certificate for the REST API.";
             }
 
             leaf tls-key {

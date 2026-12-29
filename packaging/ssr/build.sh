@@ -41,10 +41,12 @@ install -Dm644 /dev/stdin "$root/etc/ssr-upgrade/data-transfer.d/90-dualguard-pl
 	      - /var/model/plugins/dualguard.yang
 	      - /var/nodejs/data/presentation/edit/plugins/dualguard*.json
 	    directories:
+	      - /etc/128technology/dualguard-certificates/
 	      - /etc/128technology/plugins/dualguard/
 	      - /usr/libexec/128T-dualguard/
 	      - /var/lib/128technology/plugins/salt/dualguard/
 YAML
+install -dm700 "$root/etc/128technology/dualguard-certificates"
 install -Dm644 LICENSE "$root/usr/share/licenses/128T-dualguard/LICENSE"
 
 cat >"$top/plugin.spec" <<-SPEC
@@ -57,6 +59,7 @@ cat >"$top/plugin.spec" <<-SPEC
 	Summary: DualGuard VPN server for Session Smart Routers
 	License: MIT
 	URL: https://github.com/majes-git/dualguard
+	Requires: openssl
 	Requires: python3
 	Requires: 128T-plugin-api(3.0)
 	Requires: 128T-plugin-support-files
@@ -67,6 +70,7 @@ cat >"$top/plugin.spec" <<-SPEC
 	%install
 	cp -a $root/. %{buildroot}/
 	%files
+	%dir %attr(0700, root, root) /etc/128technology/dualguard-certificates
 	/etc/128technology/plugins/dualguard
 	/etc/ssr-upgrade/data-transfer.d/90-dualguard-plugin.yml
 	/usr/libexec/128T-dualguard
