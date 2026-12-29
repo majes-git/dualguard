@@ -433,7 +433,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Every setting may be repeated. The commands run one after the other and have 30 seconds in total per setting.
 - If `PreUp` or `PostUp` fails, the client gives up the connection. Errors in `PreDown` and `PostDown` are only logged.
 - On Windows, `cmd` runs the commands, and `WIREGUARD_TUNNEL_NAME` has the name of the interface. On macOS and Linux it is `sh`, and `%i` is the interface, but on macOS not in `PreUp`.
-- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`.
+- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`. On Windows and macOS, the service starts a new file after 1 MB and keeps only the one before it, with the ending `.old`.
 - Whoever may use the client can trigger the commands by connecting, but cannot change them. Scripts that a command calls should therefore be writable for administrators only, too.
 - If the service crashes, `PreDown` and `PostDown` do not run.
 
