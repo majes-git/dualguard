@@ -31,10 +31,6 @@ func service() error {
 		dir = "/Library/Application Support/dualguard/profiles"
 		// launchd starts services with a minimal path
 		os.Setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-		// launchd lets everybody read the log, but it has the output of commands
-		if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
-			os.Stderr.Chmod(0o600)
-		}
 	}
 	log.SetFlags(log.LstdFlags)
 	if os.Getenv("JOURNAL_STREAM") != "" {
@@ -42,6 +38,9 @@ func service() error {
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("the service must run as root")
+	}
+	if err := limitLog(); err != nil {
+		log.Printf("the log file has no limit: %v", err)
 	}
 	m, err := client.NewManager(dir)
 	if err != nil {

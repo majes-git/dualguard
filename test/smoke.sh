@@ -54,10 +54,22 @@ ran() { [[ $(tr -d '\r' <"$tmp/ran" | tr '\n' ' ') == "$1 " ]] || { echo "FAILED
 metric() { # Windows
 	[[ -z ${MSYSTEM:-} ]] || powershell -c 'Get-NetIPInterface -InterfaceAlias dualguard | % { "$($_.AddressFamily) $($_.InterfaceMetric)" }; exit (Get-NetIPInterface -InterfaceAlias dualguard | ? InterfaceMetric -ne 100).Count'
 }
+case $(uname) in
+Darwin) log=/var/log/dualguard.log ;;
+Linux) log= ;;
+*) log=/c/ProgramData/dualguard/service.log ;;
+esac
+[[ -z $log ]] || head -c 1100000 /dev/zero | tr '\0' '\n' >>"$log" # full, see below
 if "$client" up smoke --code 000000; then echo "FAILED: wrong code"; exit 1; fi
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)"
 web
 ran "PreUp PostUp dualguard"
+if [[ -n $log ]]; then
+	[[ $(wc -c <"$log") -lt 1000000 && $(wc -c <"$log.old") -gt 1000000 ]] || { echo "FAILED: no new log file"; ls -l "$log"*; exit 1; }
+	grep -q "PostUp" "$log" || { echo "FAILED: nothing in the new log file"; exit 1; }
+	[[ $(uname) != Darwin || $(stat -f %Lp "$log" "$log.old" | tr '\n' ' ') == "600 600 " ]] || { echo "FAILED: others can read the log"; exit 1; }
+	rm "$log.old"
+fi
 sleep 2; metric
 if [[ $(uname) == Darwin ]]; then scutil --dns | grep -B3 -A3 10.99.0.1; fi
 echo "waiting for two key renewals"

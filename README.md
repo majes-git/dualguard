@@ -423,7 +423,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Jede Einstellung darf mehrfach vorkommen. Die Befehle laufen nacheinander und haben pro Einstellung zusammen 30 Sekunden Zeit.
 - Schlägt `PreUp` oder `PostUp` fehl, bricht der Client die Verbindung ab. Fehler in `PreDown` und `PostDown` stehen nur im Protokoll.
 - Unter Windows führt `cmd` die Befehle aus, der Name der Schnittstelle steht in `WIREGUARD_TUNNEL_NAME`. Unter macOS und Linux ist es `sh`, und `%i` ist die Schnittstelle, unter macOS aber nicht in `PreUp`.
-- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`.
+- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`. Unter Windows und macOS beginnt der Dienst nach 1 MB eine neue Datei und behält nur die vorige, mit der Endung `.old`.
 - Wer den Client bedienen darf, kann die Befehle durch Verbinden auslösen, aber nicht ändern. Auch Skripte, die ein Befehl aufruft, sollten deshalb nur Administratoren ändern können.
 - Stürzt der Dienst ab, laufen `PreDown` und `PostDown` nicht.
 
