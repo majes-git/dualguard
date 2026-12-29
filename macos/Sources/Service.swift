@@ -8,7 +8,16 @@ struct Request: Encodable {
     var code: String?
     var profile: String?
     var file: String?
+    var key: Data?
+    var keyKind: String?
+    var device: String?
+    var signature: Data?
     var lang = language
+
+    enum CodingKeys: String, CodingKey {
+        case command, name, code, profile, file, key, device, signature, lang
+        case keyKind = "key_kind"
+    }
 }
 
 struct ServiceError: Decodable, Error, Equatable {
@@ -38,12 +47,13 @@ struct Status: Decodable, Equatable {
     var keyExchange: String?
     var expires: Int64?
     var register: Bool?
+    var biometrics: [String]?
     var lastHandshake: Int64?
     var rx: UInt64
     var tx: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case state, active, profiles, wireguard, notice, server, addresses, routes, dns, expires, register, rx, tx
+        case state, active, profiles, wireguard, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
         case keyExchange = "key_exchange"
         case loginURL = "login_url"
         case lastHandshake = "last_handshake"
@@ -56,6 +66,7 @@ struct Response: Decodable {
     var profile: String?
     var url: String?
     var ignored: [String]?
+    var message: Data?
 }
 
 enum Service {

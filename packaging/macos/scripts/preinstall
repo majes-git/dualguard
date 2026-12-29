@@ -1,4 +1,11 @@
 #!/bin/sh
-launchctl bootout system/io.github.majes-git.dualguard 2>/dev/null
+service=system/io.github.majes-git.dualguard
+launchctl bootout $service 2>/dev/null
 killall dualguard-ui 2>/dev/null
+# bootout does not wait, and postinstall cannot start the new service before the
+# old one is gone. It logs out first, and launchd kills it after 5 seconds.
+for _ in $(seq 100); do
+	launchctl print $service >/dev/null 2>&1 || break
+	sleep 0.2
+done
 exit 0

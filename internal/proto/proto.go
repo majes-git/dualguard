@@ -48,6 +48,13 @@ const (
 	// TypeRegister asks for a page that adds a passkey. It needs a session and
 	// a new code.
 	TypeRegister = "register"
+
+	// TypeBiometric asks for a challenge that a computer signs for its login
+	// after it has checked the user, for example a Mac with Touch ID.
+	// TypeRegisterBiometric adds the key for that. It needs a session and a new
+	// code. Older servers answer both with ErrBadRequest.
+	TypeBiometric         = "biometric"
+	TypeRegisterBiometric = "register_biometric"
 )
 
 // Error codes of a Response.
@@ -56,7 +63,8 @@ const (
 	ErrCodeReused  = "code_reused"
 	ErrLocked      = "locked"
 	ErrNoPasskey   = "no_passkey"
-	ErrNoCode      = "no_code" // the user can only use a passkey
+	ErrNoBiometric = "no_biometric" // the server does not know the key of this computer
+	ErrNoCode      = "no_code"      // the user can only use a passkey
 	ErrNoSession   = "no_session"
 	ErrBadRequest  = "bad_request"
 	ErrVersion     = "version"
@@ -66,13 +74,18 @@ const (
 type Request struct {
 	Version          int    `json:"version"`
 	Type             string `json:"type"`
-	Code             string `json:"code,omitempty"`              // login, register
+	Code             string `json:"code,omitempty"`              // login, register, register_biometric
 	Proof            []byte `json:"proof,omitempty"`             // login with a passkey, instead of the code
 	Callback         string `json:"callback,omitempty"`          // passkey, port and path of the client on 127.0.0.1
 	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
-	Token            []byte `json:"token,omitempty"`             // renew, logout, register
+	Token            []byte `json:"token,omitempty"`             // renew, logout, register, register_biometric
 	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
+	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
+	KeyKind          string `json:"key_kind,omitempty"`          // register_biometric, see package biometric
+	Challenge        []byte `json:"challenge,omitempty"`         // login with biometrics, instead of the code
+	Signature        []byte `json:"signature,omitempty"`         // login with biometrics, of BiometricMessage
+	Device           string `json:"device,omitempty"`            // register_biometric, name of the computer
 }
 
 type Response struct {
@@ -81,6 +94,7 @@ type Response struct {
 	Time       int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
 	Ciphertext []byte   `json:"ciphertext,omitempty"`  // ML-KEM
 	URL        string   `json:"url,omitempty"`         // passkey, register; page for the browser
+	Challenge  []byte   `json:"challenge,omitempty"`   // biometric
 	Session    *Session `json:"session,omitempty"`     // login
 }
 
@@ -95,10 +109,11 @@ type Session struct {
 	Routes     []netip.Prefix `json:"routes"`
 	DNS        []netip.Addr   `json:"dns,omitempty"`
 	MTU        int            `json:"mtu"`
-	Lifetime   int            `json:"lifetime"`           // seconds
-	RenewEvery int            `json:"renew_every"`        // seconds
-	Register   bool           `json:"register,omitempty"` // the user can add passkeys
-	Fallback   string         `json:"fallback,omitempty"` // address of the VPN over TLS
+	Lifetime   int            `json:"lifetime"`             // seconds
+	RenewEvery int            `json:"renew_every"`          // seconds
+	Register   bool           `json:"register,omitempty"`   // the user can add passkeys
+	Biometrics []string       `json:"biometrics,omitempty"` // kinds of biometric keys that the user can add
+	Fallback   string         `json:"fallback,omitempty"`   // address of the VPN over TLS
 }
 
 func WriteMessage(w io.Writer, v any) error {
@@ -157,6 +172,17 @@ func PresharedKey(sharedSecret []byte, client, server wgtypes.Key, encapsulation
 		return wgtypes.Key{}, err
 	}
 	return wgtypes.NewKey(b)
+}
+
+// BiometricMessage is what a computer signs for a login: the challenge of the server
+// for exactly this user and these keys of the new session.
+func BiometricMessage(challenge []byte, server, user, client wgtypes.Key, encapsulationKey []byte) []byte {
+	message := []byte("dualguard v1 biometric login\n")
+	for _, part := range [][]byte{challenge, server[:], user[:], client[:], encapsulationKey} {
+		sum := sha256.Sum256(part)
+		message = append(message, sum[:]...)
+	}
+	return message
 }
 
 // KeyHash tells the server which pre-shared key the client has. The answer to

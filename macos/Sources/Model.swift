@@ -1,11 +1,14 @@
 import AppKit
 import Combine
+import LocalAuthentication
 
 /// The state of the service and everything the user can do with it. Used on
 /// the main thread only.
 final class Model: ObservableObject {
     @Published private(set) var status: Status?
     @Published private(set) var busy = false
+    /// Whether the user can set up Touch ID for the connected profile.
+    @Published private(set) var canAddTouchID = false
 
     private var timer: Timer?
     private var polling = false
@@ -22,8 +25,11 @@ final class Model: ObservableObject {
         polling = true
         DispatchQueue.global().async {
             let status = (try? Service.call(Request(command: "status")))?.status
+            let touchID = status?.biometrics?.contains(TouchID.kind) == true && TouchID.isAvailable
             DispatchQueue.main.async {
                 self.polling = false
+                let canAdd = touchID && status?.active.map(self.touchIDProfiles.contains) == false
+                if canAdd != self.canAddTouchID { self.canAddTouchID = canAdd }
                 self.set(status)
             }
         }
@@ -83,6 +89,56 @@ final class Model: ObservableObject {
         }
     }
 
+    /// The profiles that log in with Touch ID, as far as this Mac knows. The
+    /// server decides, this only hides the button that sets it up.
+    private var touchIDProfiles: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "touchIDProfiles") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "touchIDProfiles") }
+    }
+
+    private func setTouchID(_ name: String, works: Bool) {
+        touchIDProfiles = touchIDProfiles.filter { $0 != name } + (works ? [name] : [])
+    }
+
+    /// Asks for the finger if the server knows the key of this Mac, otherwise or
+    /// if that fails for the code or the passkey.
+    private func logIn(_ name: String) {
+        guard TouchID.isAvailable, let key = TouchID.publicKey() else { return askAndLogIn(name) }
+        performForResponse(Request(command: "biometric", name: name, key: key)) { response in
+            if response.error?.code == "no_biometric" {
+                self.setTouchID(name, works: false)
+                self.askAndLogIn(name)
+            } else if let message = response.message, response.error == nil {
+                self.sign(message, name)
+            } else {
+                self.report(response.error)
+            }
+        }
+    }
+
+    private func sign(_ message: Data, _ name: String) {
+        busy = true
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.global().async {
+            let result = Result { try TouchID.sign(message, reason: tr("connect to \(name)", "die Verbindung mit \(name) herstellen")) }
+            DispatchQueue.main.async {
+                self.busy = false
+                switch result {
+                case .success(let signature):
+                    self.setTouchID(name, works: true)
+                    self.perform(Request(command: "connect", name: name, signature: signature)) { error in
+                        if error?.code == "no_biometric" { self.askAndLogIn(name) } else { self.report(error) }
+                    }
+                case .failure(let error):
+                    NSLog("Touch ID: \(error)")
+                    // After a change of the fingerprints every profile needs a new key.
+                    if !isCancelled(error) { self.touchIDProfiles = [] }
+                    self.askAndLogIn(name)
+                }
+            }
+        }
+    }
+
     /// Whether the profile is for a common WireGuard server.
     func needsNoLogin(_ name: String) -> Bool { status?.wireguard?.contains(name) == true }
 
@@ -90,7 +146,7 @@ final class Model: ObservableObject {
         perform(Request(command: "disconnect"), completion: report)
     }
 
-    private func logIn(_ name: String, problem: String? = nil) {
+    private func askAndLogIn(_ name: String, problem: String? = nil) {
         let hint = tr("Enter the code from your authenticator app, or use your passkey in the browser.",
                       "Gib den Code aus deiner Authenticator-App ein, oder verwende deinen Passkey im Browser.")
         guard let answer = askCode(tr("Connect to \(name)", "Mit \(name) verbinden"), hint: problem ?? hint,
@@ -104,7 +160,7 @@ final class Model: ObservableObject {
         }
         perform(Request(command: "connect", name: name, code: code)) { error in
             if let error, ["wrong_code", "code_reused"].contains(error.code) {
-                self.logIn(name, problem: errorText(error))
+                self.askAndLogIn(name, problem: errorText(error))
             } else {
                 self.report(error)
             }
@@ -125,6 +181,38 @@ final class Model: ObservableObject {
             } else {
                 self.report(response.error)
                 if response.error == nil, let url = response.url.flatMap(URL.init) { NSWorkspace.shared.open(url) }
+            }
+        }
+    }
+
+    /// Lets this Mac log in to the connected profile with Touch ID.
+    func addTouchID() { addTouchID(problem: nil) }
+
+    private func addTouchID(problem: String?) {
+        guard let name = status?.active else { return }
+        let hint = tr("Confirm with a new code from your authenticator app. From then on, Touch ID replaces the code on this Mac.",
+                      "Bestätige mit einem neuen Code aus deiner Authenticator-App. Danach ersetzt Touch ID auf diesem Mac den Code.")
+        guard case .code(let code)? = askCode(tr("Set up Touch ID", "Touch ID einrichten"), hint: problem ?? hint,
+                                              action: tr("Continue", "Weiter"), offerPasskey: false) else { return }
+        let key: Data
+        do {
+            // The key also serves other profiles, unless it does not work anymore.
+            if !touchIDProfiles.isEmpty, let old = TouchID.publicKey() { key = old } else { key = try TouchID.create() }
+        } catch {
+            report(ServiceError(code: "other", message: error.localizedDescription))
+            return
+        }
+        let request = Request(command: "register_biometric", code: code, key: key, keyKind: TouchID.kind, device: Host.current().localizedName)
+        perform(request) { error in
+            if let error, ["wrong_code", "code_reused"].contains(error.code) {
+                self.addTouchID(problem: errorText(error))
+            } else if let error {
+                self.report(error)
+            } else {
+                self.setTouchID(name, works: true)
+                self.canAddTouchID = false
+                self.show(tr("Touch ID is set up. The next time you connect, your finger is enough.",
+                             "Touch ID ist eingerichtet. Beim nächsten Verbinden genügt dein Finger."), style: .informational)
             }
         }
     }
@@ -208,4 +296,14 @@ final class Model: ObservableObject {
             perform(Request(command: "remove", name: name), completion: report)
         }
     }
+}
+
+/// Whether the user, and not the key, is the reason for a failed signature.
+private func isCancelled(_ error: Error) -> Bool {
+    var next: NSError? = error as NSError
+    while let error = next {
+        if error.domain == LAError.errorDomain { return true }
+        next = error.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
 }

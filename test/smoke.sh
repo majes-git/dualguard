@@ -2,10 +2,12 @@
 # Smoke test of the installed client service against test/server on the same
 # computer. Works on Linux, macOS and Windows (Git Bash).
 # Usage: test/smoke.sh CLIENT SERVER_CLI TEST_SERVER [ADDRESS_OF_THIS_COMPUTER]
-# SERVER_CLI and TEST_SERVER are relative to the current directory.
+# SERVER_CLI and TEST_SERVER are relative to the current directory. The program
+# from test/biometric is beside TEST_SERVER.
 set -euo pipefail
 export LC_ALL=C # the texts of the client depend on the language
 client=$1 cli=$PWD/$2 server=$PWD/$3 address=${4:-127.0.0.1} pid=
+biometric=${server%/*}/biometric${server#"${server%.exe}"}
 tmp=$(mktemp -d)
 export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 # A full tunnel that stays would cut off the computer that runs this test.
@@ -28,6 +30,18 @@ echo "waiting for two key renewals"
 sleep 25
 web
 status=$("$client" status); grep -q "State: *connected" <<<"$status"
+
+echo "the biometrics of this computer instead of a code"
+for i in {1..14}; do # until there is a new code
+	out=$("$biometric" "$tmp/key" register "$("$server" -config "$DUALGUARD_CONFIG" -code)" 2>&1) && break
+	grep -q code_reused <<<"$out" && ((i < 14)) || { echo "FAILED: $out"; exit 1; }
+	sleep 5
+done
+"$client" down; sleep 1
+if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+if "$biometric" "$tmp/other" up smoke; then echo "FAILED: unknown key"; exit 1; fi
+"$biometric" "$tmp/key" up smoke
+web
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
 

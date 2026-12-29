@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/server"
 )
@@ -20,6 +21,7 @@ func (f *fakeVPN) Reload(c *conf.Server) error                 { f.users = c.Use
 func (f *fakeVPN) Status() ([]server.UserStatus, error)        { return nil, nil }
 func (f *fakeVPN) Kick(name string) error                      { return server.ErrNotConnected }
 func (f *fakeVPN) Passkey(name string, _ bool) (string, error) { return "", server.ErrNoWebURL }
+func (f *fakeVPN) RemoveBiometric(name, id string) error       { return biometric.ErrNone }
 
 func TestAPIChangesUsersConcurrently(t *testing.T) {
 	dir := t.TempDir()
@@ -108,6 +110,8 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		{"PATCH", "/v1/users/a", `{}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/a", `{"enabled": true, "name": "z"}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/nobody", `{"enabled": true}`, http.StatusNotFound},
+		{"DELETE", "/v1/users/a/biometric-keys", "", http.StatusNoContent},
+		{"DELETE", "/v1/users/a/biometric-keys/12345678", "", http.StatusNotFound},
 		{"DELETE", "/v1/users/a", "", http.StatusNoContent},
 		{"DELETE", "/v1/users/a", "", http.StatusNotFound},
 		{"GET", "/v1/users/a", "", http.StatusNotFound},

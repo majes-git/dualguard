@@ -1,0 +1,296 @@
+// Package biometric keeps the public keys of computers that confirm a login with
+// their own biometrics, without a browser: at the moment Macs with Touch ID.
+//
+// The private key never leaves the security chip of the computer, which only
+// signs after it has seen the finger. The server sends a challenge, and the signature
+// covers it together with the keys of the new session. So a signature is of no
+// use for anybody else, not even a second time.
+package biometric
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/majes-git/dualguard/internal/conf"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+const (
+	// ChallengeTimeout is the time that the user has for the finger.
+	ChallengeTimeout = 5 * time.Minute
+	maxClockSkew     = 30 * time.Second // between the servers of a pair
+	maxKeys          = 16               // of one user
+	maxName          = 64
+
+	// TouchID is a kind of key. Its private key is in the Secure Enclave.
+	TouchID = "touch_id"
+)
+
+// Kinds are those that the server accepts. The algorithm follows from the key.
+var Kinds = []string{TouchID}
+
+var (
+	ErrNone   = errors.New("the user has no such key for biometrics")
+	ErrBadKey = errors.New("invalid key")
+)
+
+// Key belongs to one account on one computer.
+type Key struct {
+	Kind      string    `json:"kind"`
+	PublicKey []byte    `json:"public_key"` // SubjectPublicKeyInfo, which names the algorithm
+	Name      string    `json:"name"`       // of the computer
+	Added     time.Time `json:"added"`
+}
+
+// ID is short enough to type it.
+func (k *Key) ID() string {
+	sum := sha256.Sum256(k.PublicKey)
+	return hex.EncodeToString(sum[:4])
+}
+
+// Info describes a key for the administrator.
+type Info struct {
+	ID    string    `json:"id"`
+	Kind  string    `json:"kind"`
+	Name  string    `json:"name"`
+	Added time.Time `json:"added"`
+}
+
+func (k *Key) info() Info { return Info{ID: k.ID(), Kind: k.Kind, Name: k.Name, Added: k.Added} }
+
+type Service struct {
+	Changed func() // called when a key was added or removed, may be nil. Set it before the first use.
+
+	file   string
+	secret []byte // for the challenges
+
+	mu sync.Mutex
+	// keys by the public key of the user in base64, so that a new user with an
+	// old name does not inherit them
+	keys map[string][]Key
+}
+
+// New loads the keys from a file. Servers with the same private key accept the
+// challenges of each other.
+func New(file string, privateKey wgtypes.Key) (*Service, error) {
+	secret, err := hkdf.Key(sha256.New, privateKey[:], nil, "dualguard v1 biometric challenge", sha256.Size)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{file: file, secret: secret, keys: map[string][]Key{}}
+	data, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &s.keys); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	return s, nil
+}
+
+// save writes the keys. The caller holds the lock.
+func (s *Service) save() error {
+	data, err := json.MarshalIndent(s.keys, "", "  ")
+	if err != nil {
+		return err
+	}
+	return conf.WriteFile(s.file, data)
+}
+
+func (s *Service) saveChange() error {
+	err := s.save()
+	if s.Changed != nil { // after saving, because the other server gets the file
+		s.Changed()
+	}
+	return err
+}
+
+// SetUsers forgets the keys of users that no longer exist.
+func (s *Service) SetUsers(users []*conf.User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := map[string]bool{}
+	for _, u := range users {
+		known[u.PublicKey.String()] = true
+	}
+	before := len(s.keys)
+	for id := range s.keys {
+		if !known[id] {
+			delete(s.keys, id)
+		}
+	}
+	if len(s.keys) == before {
+		return nil
+	}
+	return s.save()
+}
+
+// List returns the keys of a user.
+func (s *Service) List(user wgtypes.Key) []Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := []Info{}
+	for _, k := range s.keys[user.String()] {
+		list = append(list, k.info())
+	}
+	return list
+}
+
+// Add lets a computer log in as the user. With too many of them the oldest one goes.
+func (s *Service) Add(user wgtypes.Key, kind string, publicKey []byte, name string, now time.Time) (*Info, error) {
+	if !Valid(kind, publicKey) {
+		return nil, ErrBadKey
+	}
+	key := Key{Kind: kind, PublicKey: slices.Clone(publicKey), Name: cleanName(name), Added: now.UTC().Truncate(time.Second)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := slices.DeleteFunc(slices.Clone(s.keys[user.String()]), func(k Key) bool { return string(k.PublicKey) == string(publicKey) })
+	keys = append(keys, key)
+	s.keys[user.String()] = keys[max(0, len(keys)-maxKeys):]
+	info := key.info()
+	return &info, s.saveChange()
+}
+
+// cleanName makes a name from a client safe for logs and terminals.
+func cleanName(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(name, "")))
+	if runes := []rune(name); len(runes) > maxName {
+		name = string(runes[:maxName])
+	}
+	if name == "" {
+		return "?"
+	}
+	return name
+}
+
+// Remove deletes one key of a user, or all of them if the ID is empty.
+func (s *Service) Remove(user wgtypes.Key, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.keys[user.String()]
+	keys := slices.DeleteFunc(slices.Clone(old), func(k Key) bool { return id == "" || k.ID() == id })
+	if len(keys) == len(old) {
+		return ErrNone
+	}
+	if s.keys[user.String()] = keys; len(keys) == 0 {
+		delete(s.keys, user.String())
+	}
+	return s.saveChange()
+}
+
+// Update replaces all keys by the result of a function, which gets them by the
+// public key of the user.
+func (s *Service) Update(change func(map[string]json.RawMessage) map[string]json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := map[string]json.RawMessage{}
+	for id, k := range s.keys {
+		data, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		old[id] = data
+	}
+	next := change(old)
+	changed := len(next) != len(old)
+	keys := map[string][]Key{}
+	for id, data := range next {
+		var k []Key
+		if err := json.Unmarshal(data, &k); err != nil {
+			return err
+		}
+		keys[id] = k
+		changed = changed || string(old[id]) != string(data)
+	}
+	if !changed {
+		return nil
+	}
+	s.keys = keys
+	return s.save()
+}
+
+func (s *Service) knows(user wgtypes.Key, publicKey []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.keys[user.String()], func(k Key) bool { return string(k.PublicKey) == string(publicKey) })
+}
+
+// Challenge starts a login. The challenge carries its time and a MAC, so there
+// is nothing to remember, and the other server of a pair can check it.
+func (s *Service) Challenge(user wgtypes.Key, publicKey []byte, now time.Time) ([]byte, error) {
+	if !s.knows(user, publicKey) {
+		return nil, ErrNone
+	}
+	c := binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
+	random := make([]byte, 16)
+	rand.Read(random)
+	c = append(c, random...)
+	return append(c, s.mac(user, c)...), nil
+}
+
+func (s *Service) mac(user wgtypes.Key, data []byte) []byte {
+	h := hmac.New(sha256.New, s.secret)
+	h.Write(user[:])
+	h.Write(data)
+	return h.Sum(nil)
+}
+
+// Verify checks the signature of a message that contains the challenge.
+func (s *Service) Verify(user wgtypes.Key, publicKey, challenge, message, signature []byte, now time.Time) error {
+	if !s.knows(user, publicKey) {
+		return ErrNone
+	}
+	const data = 8 + 16
+	if len(challenge) != data+sha256.Size || !hmac.Equal(s.mac(user, challenge[:data]), challenge[data:]) {
+		return errors.New("invalid challenge")
+	}
+	if age := now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)); age > ChallengeTimeout || age < -maxClockSkew {
+		return errors.New("the challenge has expired")
+	}
+	key, err := x509.ParsePKIXPublicKey(publicKey)
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256(message)
+	if key, ok := key.(*ecdsa.PublicKey); !ok || !ecdsa.VerifyASN1(key, hash[:], signature) {
+		return errors.New("wrong signature")
+	}
+	return nil
+}
+
+// Valid reports whether Add accepts the key.
+func Valid(kind string, publicKey []byte) bool {
+	key, err := x509.ParsePKIXPublicKey(publicKey)
+	if err != nil {
+		return false
+	}
+	switch kind {
+	case TouchID:
+		key, ok := key.(*ecdsa.PublicKey)
+		return ok && key.Curve == elliptic.P256()
+	}
+	return false
+}
