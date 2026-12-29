@@ -15,10 +15,12 @@ struct Request: Encodable {
     var credential: Data?
     var authData: Data?
     var after: Int64?
+    var password: String?
+    var archive: Data?
     var lang = language
 
     enum CodingKeys: String, CodingKey {
-        case command, name, code, profile, file, key, device, signature, credential, after, lang
+        case command, name, code, profile, file, key, device, signature, credential, after, password, archive, lang
         case authData = "auth_data"
         case keyKind = "key_kind"
     }
@@ -99,6 +101,9 @@ struct Response: Decodable {
     var message: Data?
     var credentials: [Data]?
     var log: [LogEntry]?
+    var names: [String]?
+    var skipped: Int?
+    var archive: Data?
 }
 
 enum Service {

@@ -23,6 +23,9 @@ struct ProfilesView: View {
                             .help(tr("Remove profile", "Profil entfernen"))
                             .disabled(selected == nil)
                         Spacer()
+                        Button(action: { model.exportProfiles() }) { Image(systemName: "square.and.arrow.up") }
+                            .help(tr("Export all profiles", "Alle Profile exportieren"))
+                            .disabled(model.status?.profiles.isEmpty != false)
                     }
                     .buttonStyle(.borderless)
                     .padding(8)
@@ -103,7 +106,7 @@ struct ProfilesView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf)."))
+                Text(tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip)."))
                 Button(tr("Import profile…", "Profil importieren…")) { model.importProfile() }
             }
         }

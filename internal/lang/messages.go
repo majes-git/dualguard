@@ -132,6 +132,24 @@ var messages = []struct{ english, german string }{
 	{"removing the tunnel: *", "der Tunnel lässt sich nicht entfernen: $1"},
 	{"the tunnel is down", "der Tunnel ist abgebaut"},
 
+	// export and import
+	{"the profiles were exported", "die Profile wurden exportiert"},
+	{"an administrator has to allow the export", "ein Administrator muss den Export erlauben"},
+	{"invalid ticket", "ungültiges Ticket"},
+	{"the password needs at least * characters", "das Passwort braucht mindestens $1 Zeichen"},
+	{"a password is missing", "es fehlt ein Passwort"},
+	{"there are no profiles", "es gibt keine Profile"},
+	{"there are too many profiles for one file", "es sind zu viele Profile für eine Datei"},
+	{"the ZIP file needs a password", "die ZIP-Datei braucht ein Passwort"},
+	{"the password is wrong", "das Passwort ist falsch"},
+	{"the ZIP file is damaged", "die ZIP-Datei ist beschädigt"},
+	{"the ZIP file is too large", "die ZIP-Datei ist zu groß"},
+	{"the ZIP file has no profiles", "die ZIP-Datei enthält keine Profile"},
+	{"*.conf: *", "$1.conf: $2"},
+	{"*.dualguard: *", "$1.dualguard: $2"},
+	{"the encryption of * is not supported, only AES is", "die Verschlüsselung von $1 wird nicht unterstützt, nur AES"},
+	{"the compression of * is not supported", "die Komprimierung von $1 wird nicht unterstützt"},
+
 	// profiles
 	{"a profile named * already exists", "ein Profil namens $1 gibt es schon"},
 	{"there is no profile *", "es gibt kein Profil $1"},

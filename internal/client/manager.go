@@ -64,6 +64,7 @@ type Manager struct {
 	badSince time.Time
 	counted  bool // the history has the connection, but not its end
 
+	export  exportPermission
 	journal *journal
 	history *history
 }
@@ -107,6 +108,9 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var credentials [][]byte
 	var ignored []string
 	var entries []ipc.LogEntry
+	var names []string
+	var archive []byte
+	var skipped int
 	switch req.Command {
 	case ipc.CmdStatus:
 	case ipc.CmdImport:
@@ -144,6 +148,12 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 		m.op.Lock()
 		m.disconnect(true, "disconnecting")
 		m.op.Unlock()
+	case ipc.CmdAllowExport:
+		err = m.allowExport(req)
+	case ipc.CmdExport:
+		archive, err = m.exportProfiles(req)
+	case ipc.CmdImportArchive:
+		names, ignored, skipped, err = m.importArchive(req)
 	case ipc.CmdLog:
 		entries = m.journal.after(req.After, req.Admin, req.Lang)
 	default:
@@ -169,6 +179,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
 		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials, Log: entries,
+		Names: names, Skipped: skipped, Archive: archive,
 	}
 }
 
@@ -190,7 +201,10 @@ func toIPC(err error) *ipc.Error {
 		return nil
 	}
 	var server *ServerError
+	var known *ipc.Error
 	switch {
+	case errors.As(err, &known):
+		return known
 	case errors.As(err, &server):
 		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter}
 	case errors.Is(err, ErrUnreachable):
@@ -297,9 +311,12 @@ func (m *Manager) allowLocalNetwork(name string, allow bool) error {
 	return nil
 }
 
+func (m *Manager) removeFile(name string) error {
+	return os.Remove(filepath.Join(m.dir, name+profileExt))
+}
+
 func (m *Manager) remove(name string) error {
-	path, err := m.path(name)
-	if err != nil {
+	if _, err := m.path(name); err != nil {
 		return err
 	}
 	m.op.Lock()
@@ -310,7 +327,8 @@ func (m *Manager) remove(name string) error {
 	if active {
 		m.disconnect(true, "disconnecting")
 	}
-	if err = os.Remove(path); os.IsNotExist(err) {
+	err := m.removeFile(name)
+	if os.IsNotExist(err) {
 		return noProfile(name)
 	}
 	m.history.remove(name)

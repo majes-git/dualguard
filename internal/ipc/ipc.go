@@ -4,6 +4,8 @@ package ipc
 
 import (
 	"bufio"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"log"
@@ -41,6 +43,14 @@ const (
 	// CmdLog returns the steps of the last connections that are newer than After.
 	CmdLog = "log"
 
+	// CmdExport returns all profiles with their keys in a ZIP file, encrypted with
+	// Password. Key is a ticket of the caller, whose SHA-256 hash
+	// somebody with system privileges has to send with CmdAllowExport before.
+	// CmdImportArchive adds the profiles from such a file.
+	CmdAllowExport   = "allow_export"
+	CmdExport        = "export"
+	CmdImportArchive = "import_archive"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
 )
 
@@ -67,8 +77,14 @@ const (
 	ErrExpired     = "expired"
 	ErrTimeout     = "timeout" // of a login in the browser
 	ErrInterrupted = "interrupted"
+	ErrNotAllowed  = "not_allowed" // see CmdExport
+	ErrPassword    = "password"    // of a ZIP file, missing or wrong
 	ErrOther       = "other"
 )
+
+// MinPassword is the least number of characters for an export. The encryption
+// of ZIP files does little to slow down guessing.
+const MinPassword = 12
 
 type Request struct {
 	Command          string `json:"command"`
@@ -88,9 +104,13 @@ type Request struct {
 	After            int64  `json:"after,omitempty"`      // CmdLog
 	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
 
-	// Admin is set by Serve for CmdLog: The request is from an administrator, who
-	// may read the log of the service anyway.
-	Admin bool `json:"-"`
+	Password string `json:"password,omitempty"` // CmdExport, CmdImportArchive
+	Archive  []byte `json:"archive,omitempty"`  // CmdImportArchive
+
+	// Serve sets these for CmdLog and CmdAllowExport: The request is from an
+	// administrator, and from a program that runs with these rights.
+	Admin    bool `json:"-"`
+	Elevated bool `json:"-"`
 }
 
 type Error struct {
@@ -157,9 +177,15 @@ type Response struct {
 	// ignored.
 	Name    string   `json:"name,omitempty"`
 	Ignored []string `json:"ignored,omitempty"`
+	Names   []string `json:"names,omitempty"`   // of CmdImportArchive
+	Skipped int      `json:"skipped,omitempty"` // of CmdImportArchive, they exist already
+	Archive []byte   `json:"archive,omitempty"` // of CmdExport
 }
 
-const maxMessage = 128 << 10
+const (
+	maxMessage = 128 << 10
+	maxArchive = 90 << 10 // before base64
+)
 
 // newDecoder reads a whole message at once. A pipe on Windows has no buffer: the
 // other side waits until everything is read, but a json.Decoder leaves the line
@@ -183,7 +209,9 @@ func Serve(l net.Listener, handle func(*Request) *Response) error {
 				return
 			}
 			c.SetDeadline(time.Now().Add(2 * time.Minute))
-			req.Admin = req.Command == CmdLog && isAdmin(c)
+			if req.Command == CmdLog || req.Command == CmdAllowExport {
+				req.Admin, req.Elevated = peerRights(c)
+			}
 			if err := json.NewEncoder(c).Encode(handle(&req)); err != nil {
 				log.Printf("ipc: %v", err)
 			}
@@ -207,6 +235,48 @@ func Call(req *Request) (*Status, error) {
 // Import adds a profile. An empty name leaves the choice to the service.
 func Import(file, name, text string) (*Response, error) {
 	resp, err := Exchange(&Request{Command: CmdImport, File: file, Name: name, Profile: text})
+	if err == nil && resp.Error != nil {
+		err = resp.Error
+	}
+	return resp, err
+}
+
+// Export returns all profiles in an encrypted ZIP file. The function has to
+// pass the hash to AllowExport with system privileges.
+func Export(password string, allow func(hash []byte) error) ([]byte, error) {
+	ticket := make([]byte, 32)
+	rand.Read(ticket)
+	hash := sha256.Sum256(ticket)
+	if err := allow(hash[:]); err != nil {
+		return nil, err
+	}
+	// On Windows, the program with the hash may still be at work.
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		resp, err := Exchange(&Request{Command: CmdExport, Key: ticket, Password: password})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Error == nil {
+			return resp.Archive, nil
+		}
+		if resp.Error.Code != ErrNotAllowed || time.Now().After(deadline) {
+			return nil, resp.Error
+		}
+	}
+}
+
+func AllowExport(hash []byte) error {
+	_, err := Call(&Request{Command: CmdAllowExport, Key: hash})
+	return err
+}
+
+// ImportArchive adds the profiles from a ZIP file. The error has the code
+// ErrPassword if it needs another password.
+func ImportArchive(archive []byte, password string) (*Response, error) {
+	if len(archive) > maxArchive {
+		return nil, &Error{Code: ErrOther, Message: lang.Tr("the ZIP file is too large", "die ZIP-Datei ist zu groß")}
+	}
+	resp, err := Exchange(&Request{Command: CmdImportArchive, Archive: archive, Password: password})
 	if err == nil && resp.Error != nil {
 		err = resp.Error
 	}

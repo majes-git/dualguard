@@ -36,6 +36,7 @@ type app struct {
 	hello       *walk.Action
 	securityKey *walk.Action
 	remove      *walk.PushButton
+	export      *walk.PushButton
 	local       *walk.CheckBox
 	icons       map[string]*walk.Icon
 	leds        map[string]*walk.Icon
@@ -167,8 +168,9 @@ func (a *app) profileWidgets() Widget {
 			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{Text: tr("Import…", "Importieren…"), OnClicked: a.importProfile},
-				PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
+				PushButton{AssignTo: &a.export, Text: tr("Export…", "Exportieren…"), OnClicked: a.exportProfiles},
 			}},
+			PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
 		},
 	}
 }
@@ -303,7 +305,7 @@ func (a *app) refresh() {
 	} else if st.Notice != nil {
 		notice = errorText(st.Notice)
 	} else if len(st.Profiles) == 0 {
-		notice = tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf).")
+		notice = tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip).")
 	}
 	a.notice.SetText(notice)
 	a.showDetails(a.details(a.selected()))
@@ -332,6 +334,7 @@ func (a *app) refresh() {
 	a.securityKey.SetVisible(securityKey)
 	a.twoFactor.SetVisible(passkey || hello || securityKey)
 	a.twoFactor.SetEnabled(!a.busy)
+	a.export.SetEnabled(!a.busy && a.status != nil && len(a.status.Profiles) > 0)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
 
@@ -568,7 +571,7 @@ func (a *app) askCode(question, action, problem string, offerOthers bool) (code,
 func (a *app) importProfile() {
 	dialog := walk.FileDialog{
 		Title:  tr("Import profile", "Profil importieren"),
-		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf)|*.dualguard;*.conf",
+		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf, *.zip)|*.dualguard;*.conf;*.zip",
 	}
 	if ok, err := dialog.ShowOpen(a.window); err != nil || !ok {
 		a.report(err)
@@ -577,6 +580,10 @@ func (a *app) importProfile() {
 	data, err := os.ReadFile(dialog.FilePath)
 	if err != nil {
 		a.report(err)
+		return
+	}
+	if strings.EqualFold(filepath.Ext(dialog.FilePath), ".zip") {
+		a.importArchive(data, "")
 		return
 	}
 	a.busy = true

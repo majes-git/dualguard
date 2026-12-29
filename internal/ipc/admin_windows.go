@@ -10,46 +10,50 @@ import (
 
 var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 
-// isAdmin reports whether an administrator is at the other end. Their programs
-// usually run without these rights, but the group is still in the token.
-func isAdmin(c net.Conn) bool {
+type rights struct{ admin, elevated bool }
+
+// peerRights reports whether an administrator is at the other end, and whether
+// the program runs with these rights. Usually it does not, but the group is
+// still in the token.
+func peerRights(c net.Conn) (admin, elevated bool) {
 	pipe, ok := c.(interface{ Fd() uintptr })
 	if !ok {
-		return false
+		return false, false
 	}
-	admin := make(chan bool)
+	found := make(chan rights)
 	go func() { // whose thread takes over the identity of the client for a moment
 		runtime.LockOSThread()
-		result := false
+		var result rights
 		if ok, _, _ := impersonateNamedPipeClient.Call(pipe.Fd()); ok != 0 {
-			result = inAdministrators()
+			result = threadRights()
 			if err := windows.RevertToSelf(); err != nil {
 				log.Printf("ipc: %v", err)
-				admin <- false
+				found <- rights{}
 				return // still locked, so the thread ends as well
 			}
 		}
 		runtime.UnlockOSThread()
-		admin <- result
+		found <- result
 	}()
-	return <-admin
+	r := <-found
+	return r.admin, r.elevated
 }
 
-// inAdministrators is about the thread, which only has to identify its user.
-func inAdministrators() bool {
+// threadRights is about the thread, which only has to identify its user.
+func threadRights() rights {
 	var token windows.Token
 	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
-		return false
+		return rights{}
 	}
 	defer token.Close()
 	groups, err := token.GetTokenGroups()
 	if err != nil {
-		return false
+		return rights{}
 	}
 	for _, g := range groups.AllGroups() {
 		if g.Sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
-			return true
+			return rights{true, g.Attributes&windows.SE_GROUP_ENABLED != 0}
 		}
 	}
-	return false
+	return rights{}
 }
