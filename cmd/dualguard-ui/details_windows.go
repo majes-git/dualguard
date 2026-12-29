@@ -211,6 +211,12 @@ func openMenu(b *walk.SplitButton) {
 	win.SendMessage(b.Handle(), win.WM_NOTIFY, 0, uintptr(unsafe.Pointer(&n)))
 }
 
+// emptyLog empties the window only. The service keeps its log file.
+func (a *app) emptyLog() {
+	a.logLines = nil
+	a.log.SetText("")
+}
+
 const maxLog = 500 // lines
 
 // addLog shows new steps of the connections.
@@ -315,11 +321,13 @@ func (a *app) setLogVisible(visible bool) {
 			a.window.SetBoundsPixels(bounds)
 		}
 		a.log.SetVisible(true)
+		a.clearLog.SetVisible(true)
 		a.copyLog.SetVisible(true)
 		a.log.SendMessage(win.WM_VSCROLL, win.SB_BOTTOM, 0)
 		return
 	}
 	a.log.SetVisible(false)
+	a.clearLog.SetVisible(false)
 	a.copyLog.SetVisible(false)
 	if resize {
 		bounds.Height -= height
