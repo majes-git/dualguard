@@ -116,7 +116,20 @@ func Merge(base, mine, theirs []byte) ([]byte, error) {
 		}
 	}
 	for _, id := range order {
-		next := winner(b[id], m[id], t[id], (*block).same, func(b *block) bool { return b != nil }, (*block).order)
+		// If both have changed a user, new keys win, because the old ones may
+		// be on a lost device.
+		order := func(x, y *block) int {
+			if old := b[id]; old != nil && x.keys["publickey"] != y.keys["publickey"] {
+				switch old.keys["publickey"] {
+				case x.keys["publickey"]:
+					return -1
+				case y.keys["publickey"]:
+					return 1
+				}
+			}
+			return x.order(y)
+		}
+		next := winner(b[id], m[id], t[id], (*block).same, func(b *block) bool { return b != nil }, order)
 		if next.same(m[id]) {
 			continue
 		}

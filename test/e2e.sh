@@ -233,6 +233,26 @@ expect 200 "$(api "$token" POST users/e2e/totp)"
 refused "$old" "code is wrong"
 expect 409 "$(api "$token" POST users/e2e/passkey-link)" # no WebURL
 
+step "a reset replaces all credentials"
+"$bin/dualguard" up e2e --code "$(code)" >/dev/null
+reach || fail "lan is not reachable before the reset"
+reset=$(api "$token" POST users/e2e/reset)
+expect 200 "$reset"
+reach && fail "lan is reachable after the reset"
+refused "$(code)" "does not respond" # the old profile with the new secret
+head -1 <<<"$reset" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/reset.dualguard"
+"$bin/dualguard" remove e2e
+"$bin/dualguard" import "$tmp/reset.dualguard"
+"$bin/dualguard" up e2e --code "$(code)" >/dev/null
+reach || fail "lan is not reachable with the new profile"
+before=$(cat "$DUALGUARD_CONFIG")
+(cd "$tmp" && "$bin/dualguard-server" user reset e2e >/dev/null 2>&1) && fail "an existing profile was replaced"
+[[ $(cat "$DUALGUARD_CONFIG") == "$before" ]] || fail "a refused reset has changed something"
+"$bin/dualguard-server" user reset e2e --out "$tmp/cli.dualguard" | grep -q otpauth: || fail "no new secret"
+reach && fail "lan is reachable after the reset on the command line"
+"$bin/dualguard" remove e2e
+"$bin/dualguard" import "$tmp/cli.dualguard"
+
 step "a standby server takes over"
 mkdir "$tmp/standby"
 cat >"$tmp/standby/local.conf" <<-CONF
