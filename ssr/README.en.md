@@ -116,6 +116,7 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` lists the users, `show device-interface router ROUTER name dualguard` shows the state.
 - Router: `dualguard-server status` and `journalctl -u dualguard-server`. The line with `ready` shows whether WireGuard in the kernel or the built-in wireguard-go is in use. `dualguard-server version` shows the installed version.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
+- Settings that have arrived on the router: `dualguard-server config` shows the configuration that the running server uses.
 
 ## HA router
 
