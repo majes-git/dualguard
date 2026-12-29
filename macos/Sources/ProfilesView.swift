@@ -38,7 +38,7 @@ struct ProfilesView: View {
             .frame(minHeight: 260, idealHeight: 450)
             LogView(model: model).frame(minHeight: 90, idealHeight: 170)
         }
-        .frame(minWidth: 660, minHeight: 400)
+        .frame(minWidth: 740, minHeight: 400)
         .sheet(item: $edited) { EditorView(model: model, profile: $0) }
         .onAppear(perform: selectFirst)
         .onChange(of: model.status?.profiles) { _ in selectFirst() }
@@ -76,24 +76,23 @@ struct ProfilesView: View {
                         fields(name, active).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                if active != nil && (active?.register == true || model.canAddTouchID || model.canAddSecurityKey) {
-                    Menu(tr("Set Up Two-Factor Login", "2FA einrichten")) {
-                        if active?.register == true {
-                            Button("Passkey…") { model.addPasskey() }
-                        }
-                        if model.canAddTouchID {
-                            Button("Touch ID…") { model.addTouchID() }
-                        }
-                        if model.canAddSecurityKey {
-                            Button(tr("Security Key…", "Sicherheitsschlüssel…")) { model.addSecurityKey() }
-                        }
-                    }
-                    .fixedSize()
-                    .disabled(model.busy || model.status?.state == "connecting")
-                }
                 HStack {
                     Button(tr("Edit…", "Bearbeiten…")) {
                         model.load(name) { edited = EditedProfile(name: name, text: $0) }
+                    }
+                    if active != nil && (active?.register == true || model.canAddTouchID || model.canAddSecurityKey) {
+                        Menu(tr("Set Up Two-Factor Login", "2FA einrichten")) {
+                            if active?.register == true {
+                                Button("Passkey…") { model.addPasskey() }
+                            }
+                            if model.canAddTouchID {
+                                Button("Touch ID…") { model.addTouchID() }
+                            }
+                            if model.canAddSecurityKey {
+                                Button(tr("Security Key…", "Sicherheitsschlüssel…")) { model.addSecurityKey() }
+                            }
+                        }
+                        .fixedSize()
                     }
                     Spacer()
                     if active?.state == "login_required" {

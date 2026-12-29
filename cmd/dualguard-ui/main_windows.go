@@ -137,6 +137,7 @@ func (a *app) create() error {
 	}
 	a.window.StatusBar().SetVisible(false)
 	a.flatten()
+	a.center()
 	// Closing hides the window, the icon in the taskbar stays.
 	a.window.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
 		*canceled = true
@@ -185,7 +186,7 @@ func (a *app) detailPane() Widget {
 				HSpacer{},
 			}},
 			Label{AssignTo: &a.notice, TextColor: walk.RGB(170, 70, 0), EllipsisMode: EllipsisEnd},
-			Composite{Layout: Grid{Columns: 2, MarginsZero: true, Spacing: 4}, Children: a.detailWidgets()},
+			Composite{Layout: Grid{Columns: 2, MarginsZero: true, Spacing: 2}, Children: a.detailWidgets()},
 			VSpacer{},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				CheckBox{

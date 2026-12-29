@@ -89,7 +89,7 @@ func (a *app) detailWidgets() []Widget {
 	for i := range a.fields {
 		f := &a.fields[i]
 		widgets = append(widgets,
-			Label{AssignTo: &f.name, TextColor: walk.RGB(90, 90, 90), MinSize: Size{Width: 125}, Visible: false},
+			Label{AssignTo: &f.name, Alignment: AlignHNearVNear, TextColor: walk.RGB(90, 90, 90), MinSize: Size{Width: 125}, Visible: false},
 			LineEdit{AssignTo: &f.value, ReadOnly: true, MinSize: Size{Width: 330}, Visible: false})
 	}
 	return widgets
@@ -242,4 +242,20 @@ func (a *app) addLog(entries []ipc.LogEntry) {
 	if start, end := a.log.TextSelection(); start == end { // nobody copies something
 		a.log.SendMessage(win.WM_VSCROLL, win.SB_BOTTOM, 0)
 	}
+}
+
+// center puts the window into the middle of the screen, and makes it smaller
+// where it does not fit, so that the log is not behind the taskbar.
+func (a *app) center() {
+	var info win.MONITORINFO
+	info.CbSize = uint32(unsafe.Sizeof(info))
+	if !win.GetMonitorInfo(win.MonitorFromWindow(a.window.Handle(), win.MONITOR_DEFAULTTOPRIMARY), &info) {
+		return
+	}
+	work, bounds := info.RcWork, a.window.BoundsPixels()
+	bounds.Width = min(bounds.Width, int(work.Right-work.Left))
+	bounds.Height = min(bounds.Height, int(work.Bottom-work.Top))
+	bounds.X = int(work.Left) + (int(work.Right-work.Left)-bounds.Width)/2
+	bounds.Y = int(work.Top) + (int(work.Bottom-work.Top)-bounds.Height)/2
+	a.window.SetBoundsPixels(bounds)
 }
