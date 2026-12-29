@@ -23,7 +23,21 @@
 
 {% if server %}
 {% set problem = [] %}
-{% for path in tls if not exists(path) %}
+{#- Files that somebody has put in the default place win over the certificate of
+    the conductor. #}
+{% set certificate = config.get("certificate") %}
+{% if certificate and exists(tls[0]) and exists(tls[1]) %}
+{% set certificate = None %}
+{% elif certificate %}
+{% set tls = [config_dir ~ "/conductor.certificate", config_dir ~ "/conductor.key"] %}
+{% do server.update({"WebTLS": tls | join(" ")}) %}
+{% if certificate.get("error") %}
+{% do problem.append("The conductor could not make the certificate for the REST API: " ~ certificate.get("error")) %}
+{% elif not certificate.get("key") %}
+{% do problem.append("The conductor did not know the Salt key of this node when it made the certificate for the REST API. Once the node is connected, change something in the configuration and commit again.") %}
+{% endif %}
+{% endif %}
+{% for path in tls if not certificate and not exists(path) %}
 {% do problem.append("The file " ~ path ~ " is missing. The server needs a certificate and its key" ~ (", the same on both nodes." if pair else ".")) %}
 {% endfor %}
 
@@ -77,6 +91,46 @@ dualguard settings:
     - failhard: True
     - require:
       - file: {{ config_dir }}
+{% endif %}
+
+{% if certificate and certificate.get("key") %}
+# The conductor has encrypted the key for the Salt key of this node.
+{{ tls[1] }}:
+  cmd.run:
+    - name: |
+        set -e
+        umask 077
+        new=$(mktemp {{ tls[1] }}.XXXXXX)
+        trap 'rm -f "$new" "$new.salt"' EXIT
+        # The SSR may keep this key in the format of SSH, which OpenSSL cannot read.
+        cat "$SALT_KEY" >"$new.salt"
+        if grep -q "BEGIN OPENSSH" "$new.salt"; then
+          ssh-keygen -q -p -m PEM -P "" -N "" -f "$new.salt" >/dev/null
+        fi
+        printf %s "$ENCRYPTED" | base64 -d |
+          openssl pkeyutl -decrypt -inkey "$new.salt" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 |
+          openssl pkey -inform DER -out "$new"
+        [ -s "$new" ]
+        mv "$new" {{ tls[1] }}
+    - env:
+      - ENCRYPTED: {{ certificate["key"] | json }}
+      - SALT_KEY: {{ opts["pki_dir"] ~ "/minion.pem" }}
+      - CERTIFICATE: {{ certificate["certificate"] | json }}
+    - unless: |
+        [ "$(openssl pkey -in {{ tls[1] }} -pubout)" = "$(printf %s "$CERTIFICATE" | openssl x509 -noout -pubkey)" ]
+    - require:
+      - file: {{ config_dir }}
+    - require_in:
+      - service: dualguard-server
+
+{{ tls[0] }}:
+  file.managed:
+    - mode: "0644"
+    - contents: {{ certificate["certificate"] | json }}
+    - require:
+      - cmd: {{ tls[1] }}
+    - require_in:
+      - service: dualguard-server
 {% endif %}
 
 # The REST API writes the users to server.conf, so Salt leaves that file alone.

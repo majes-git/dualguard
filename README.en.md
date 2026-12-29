@@ -73,6 +73,8 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 
 `reload` only applies users, API tokens, the access to the management UI and `RequireTPM`. Other changes need a restart.
 
+`config` shows the configuration that the running server uses, in the format of `server.conf`. It includes the settings from `local.conf` and all default values. Changes that still need a restart do not appear yet. Keys, TOTP secrets and hashes are shown as `(hidden)`, `config --secrets` shows them too.
+
 **Restart and upgrade:** Existing sessions continue, even while a new package is installed. The new process takes over the session keys from `/run/dualguard-server/sessions.json` and contacts the clients on its own. They only notice a short interruption. They receive new `Routes`, `DNS` and `MTU` values at the next login. Users have to log in again after a reboot of the machine, when `Port` or the first address in `Address` changes, and when their own entry was changed. `kick NAME` ends a single session. To end all of them:
 
 ```sh
@@ -367,7 +369,7 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 **Log:** It is hidden at first, and the bottom of the window lets you show it. “Clear” only removes the lines so far from the window, until the app starts again. The log file stays as it is. It has the steps of connecting and disconnecting, for example the kind of login, DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 
-“About DualGuard…” in the menu of the apps and `dualguard version` on Linux show the version, the WireGuard version in use and the link to this repository.
+“About DualGuard…” in the menu of the apps and, on Linux, `dualguard version` and `dualguard-server version` show the version, the WireGuard version in use and the link to this repository.
 
 ## Language
 
