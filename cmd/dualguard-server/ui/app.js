@@ -41,8 +41,8 @@ const texts = {
   linkHint: tr("The link works once, for 24 hours or until the server restarts. Send it over a secure channel.", "Der Link gilt einmal, 24 Stunden lang oder bis zum Neustart des Servers. Schicke ihn über einen sicheren Weg."),
   passkeyLink: tr("Create link", "Link erzeugen"),
   passkeyRemove: tr("Delete passkeys…", "Passkeys löschen…"),
-  biometrics: tr("Touch ID and Windows Hello", "Touch ID und Windows Hello"),
-  biometricsText: tr("These computers confirm the login themselves. The user sets this up in the app.", "Diese Computer bestätigen die Anmeldung selbst. Der Benutzer richtet das in der App ein."),
+  biometrics: tr("Login without a browser", "Anmeldung ohne Browser"),
+  biometricsText: tr("The user sets up Touch ID, Windows Hello and security keys in the app. The name is that of the computer.", "Touch ID, Windows Hello und Sicherheitsschlüssel richtet der Benutzer in der App ein. Der Name ist der des Computers."),
   kick: tr("End session", "Sitzung beenden"),
   disable: tr("Disable…", "Sperren…"),
   enable: tr("Enable", "Entsperren"),
@@ -212,7 +212,7 @@ function state(u) {
   return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
 }
 
-const kindName = (key) => ({ touch_id: "Touch ID", windows_hello: "Windows Hello" })[key.kind] || key.kind;
+const kindName = (key) => ({ touch_id: "Touch ID", windows_hello: "Windows Hello", security_key: tr("Security key", "Sicherheitsschlüssel") })[key.kind] || key.kind;
 
 function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");

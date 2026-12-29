@@ -20,21 +20,22 @@ import (
 const title = "DualGuard"
 
 type app struct {
-	window  *walk.MainWindow
-	tray    *walk.NotifyIcon
-	list    *walk.ListBox
-	state   *walk.Label
-	details *walk.Composite
-	fields  []*walk.Label
-	notice  *walk.Label
-	connect *walk.PushButton
-	edit    *walk.PushButton
-	passkey *walk.PushButton
-	hello   *walk.PushButton
-	remove  *walk.PushButton
-	local   *walk.CheckBox
-	icons   map[string]*walk.Icon
-	about   *walk.Dialog // nil unless it is open
+	window      *walk.MainWindow
+	tray        *walk.NotifyIcon
+	list        *walk.ListBox
+	state       *walk.Label
+	details     *walk.Composite
+	fields      []*walk.Label
+	notice      *walk.Label
+	connect     *walk.PushButton
+	edit        *walk.PushButton
+	passkey     *walk.PushButton
+	hello       *walk.PushButton
+	securityKey *walk.PushButton
+	remove      *walk.PushButton
+	local       *walk.CheckBox
+	icons       map[string]*walk.Icon
+	about       *walk.Dialog // nil unless it is open
 
 	status      *ipc.Status // nil if the service does not respond
 	busy        bool
@@ -138,6 +139,10 @@ func (a *app) create() error {
 					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 						PushButton{AssignTo: &a.passkey, Text: tr("Add passkey…", "Passkey einrichten…"), OnClicked: func() { a.addPasskey("") }, Visible: false, MinSize: Size{Width: 130, Height: 30}},
 						PushButton{AssignTo: &a.hello, Text: tr("Set up Windows Hello…", "Windows Hello einrichten…"), OnClicked: a.addHello, Visible: false, MinSize: Size{Width: 170, Height: 30}},
+						HSpacer{},
+					}},
+					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+						PushButton{AssignTo: &a.securityKey, Text: tr("Set up security key…", "Sicherheitsschlüssel einrichten…"), OnClicked: a.addSecurityKey, Visible: false, MinSize: Size{Width: 200, Height: 30}},
 						HSpacer{},
 					}},
 					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
@@ -289,6 +294,8 @@ func (a *app) refresh() {
 	a.passkey.SetEnabled(!a.busy)
 	a.hello.SetVisible(a.canAddHello && a.status != nil && len(a.status.Biometrics) > 0 && a.selected() == a.status.Active)
 	a.hello.SetEnabled(!a.busy)
+	a.securityKey.SetVisible(a.canAddSecurityKey() && a.selected() == a.status.Active)
+	a.securityKey.SetEnabled(!a.busy)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
 
@@ -399,11 +406,15 @@ func (a *app) disconnect() { a.do(&ipc.Request{Command: ipc.CmdDisconnect}, a.re
 
 // askAndLogIn asks for the code until it is right or the user gives up.
 func (a *app) askAndLogIn(name, problem string) {
-	code, passkey, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, true)
+	code, other, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, true)
 	if !ok {
 		return
 	}
-	if passkey {
+	if other == useSecurityKey {
+		a.logInWithSecurityKey(name)
+		return
+	}
+	if other == usePasskey {
 		a.do(&ipc.Request{Command: ipc.CmdPasskey, Name: name}, func(err error) {
 			a.report(err)
 			if err == nil && a.status.LoginURL != "" {
@@ -455,8 +466,14 @@ func openBrowser(url string) {
 	}
 }
 
-// askCode returns the code or, if that is offered, whether to use the passkey.
-func (a *app) askCode(question, action, problem string, offerPasskey bool) (code string, passkey, ok bool) {
+// Ways to log in that askCode offers instead of the code.
+const (
+	usePasskey     = "passkey"
+	useSecurityKey = "security-key"
+)
+
+// askCode returns the code or, if that is offered, the other way to log in.
+func (a *app) askCode(question, action, problem string, offerOthers bool) (code, other string, ok bool) {
 	var dialog *walk.Dialog
 	var connect, cancel *walk.PushButton
 	input := &codeField{}
@@ -468,11 +485,20 @@ func (a *app) askCode(question, action, problem string, offerPasskey bool) (code
 	if problem != "" {
 		children = append(children, Label{Text: problem, TextColor: walk.RGB(180, 30, 30)})
 	}
-	children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-		PushButton{Text: tr("Use passkey", "Passkey verwenden"), MinSize: Size{Width: 130}, Visible: offerPasskey, OnClicked: func() {
-			passkey = true
+	choose := func(way string) func() {
+		return func() {
+			other = way
 			dialog.Accept()
-		}},
+		}
+	}
+	if offerOthers {
+		children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+			PushButton{Text: tr("Use passkey", "Passkey verwenden"), MinSize: Size{Width: 130}, OnClicked: choose(usePasskey)},
+			PushButton{Text: tr("Use security key", "Sicherheitsschlüssel verwenden"), MinSize: Size{Width: 190}, OnClicked: choose(useSecurityKey)},
+			HSpacer{},
+		}})
+	}
+	children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 		HSpacer{},
 		PushButton{AssignTo: &connect, Text: action, Enabled: false, OnClicked: func() {
 			if len(code) == 6 { // Enter also gets here while the button is disabled
@@ -493,14 +519,14 @@ func (a *app) askCode(question, action, problem string, offerPasskey bool) (code
 	}.Create(owner)
 	if err != nil {
 		a.report(err)
-		return "", false, false
+		return "", "", false
 	}
 	dialog.Starting().Attach(func() {
 		win.SetForegroundWindow(dialog.Handle())
 		input.focus(0)
 	})
-	ok = dialog.Run() == walk.DlgCmdOK && (passkey || len(code) == 6)
-	return code, passkey, ok
+	ok = dialog.Run() == walk.DlgCmdOK && (other != "" || len(code) == 6)
+	return code, other, ok
 }
 
 func (a *app) importProfile() {

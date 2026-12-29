@@ -100,6 +100,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var err error
 	var profile, message []byte
 	var page, name string
+	var credentials [][]byte
 	var ignored []string
 	switch req.Command {
 	case ipc.CmdStatus:
@@ -117,13 +118,15 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdConnect:
 		credential := Credential{Code: cleanCode(req.Code)}
 		if len(req.Signature) > 0 {
-			credential, err = m.signed(req.Name, req.Signature)
+			credential, err = m.signed(req)
 		}
 		if err == nil {
 			err = m.connect(req.Name, credential)
 		}
 	case ipc.CmdBiometric:
-		message, err = m.startBiometricLogin(req.Name, req.Key)
+		message, credentials, err = m.startBiometricLogin(req.Name, req.Key)
+	case ipc.CmdSecurityKeys:
+		credentials, err = m.securityKeys()
 	case ipc.CmdRegisterBiometric:
 		err = m.registerBiometric(req)
 	case ipc.CmdPasskey:
@@ -143,7 +146,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	st.Notice = translate(req.Lang, st.Notice)
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
-		URL: page, Name: name, Ignored: ignored, Message: message,
+		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials,
 	}
 }
 
@@ -351,55 +354,72 @@ func (m *Manager) connectWithBrowser(name string) error {
 }
 
 // startBiometricLogin returns what the user interface has to sign for a login.
-func (m *Manager) startBiometricLogin(name string, key []byte) ([]byte, error) {
+// Without a key it is one of the security keys that it returns as well.
+func (m *Manager) startBiometricLogin(name string, key []byte) (message []byte, credentials [][]byte, err error) {
 	p, err := m.load(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !m.op.TryLock() {
-		return nil, errors.New("another operation is in progress")
+		return nil, nil, errors.New("another operation is in progress")
 	}
 	defer m.op.Unlock()
 	if p.WireGuard != nil {
-		return nil, errors.New("a WireGuard server knows no biometrics, connect without them")
+		return nil, nil, errors.New("a WireGuard server knows no biometrics, connect without them")
 	}
 	m.disconnect(true)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
 	defer m.set(func() { m.state = ipc.Disconnected })
 	login, err := StartBiometricLogin(context.Background(), p, key)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m.set(func() { m.waiting = &waitingLogin{name, login} })
-	return login.Message, nil
+	return login.Message, login.Credentials, nil
 }
 
 // signed returns the credential for the login that waits. A signature works only
 // once.
-func (m *Manager) signed(name string, signature []byte) (credential Credential, err error) {
+func (m *Manager) signed(req *ipc.Request) (credential Credential, err error) {
 	m.set(func() {
-		if m.waiting == nil || m.waiting.profile != name {
+		if m.waiting == nil || m.waiting.profile != req.Name {
 			err = errors.New("no login waits for this signature")
 			return
 		}
-		credential = Credential{Biometric: m.waiting.login, Signature: signature}
+		credential = Credential{Biometric: m.waiting.login, Signature: req.Signature, KeyID: req.Credential, AuthData: req.AuthData}
 		m.waiting = nil
 	})
 	return credential, err
 }
 
-func (m *Manager) registerBiometric(req *ipc.Request) error {
+// loggedIn returns the session of the connected profile.
+func (m *Manager) loggedIn() (*Session, error) {
 	m.mu.Lock()
-	session, connected := m.session, m.state == ipc.Connected
-	m.mu.Unlock()
-	if !connected {
-		return errors.New("connect with a code first")
+	defer m.mu.Unlock()
+	if m.state != ipc.Connected {
+		return nil, errors.New("connect with a code first")
 	}
-	if session == nil {
-		return errors.New("a WireGuard server knows no biometrics, connect without them")
+	if m.session == nil {
+		return nil, errors.New("a WireGuard server knows no biometrics, connect without them")
+	}
+	return m.session, nil
+}
+
+func (m *Manager) securityKeys() ([][]byte, error) {
+	session, err := m.loggedIn()
+	if err != nil {
+		return nil, err
+	}
+	return session.SecurityKeys(context.Background())
+}
+
+func (m *Manager) registerBiometric(req *ipc.Request) error {
+	session, err := m.loggedIn()
+	if err != nil {
+		return err
 	}
 	return session.RegisterBiometric(context.Background(), &proto.Request{
-		Code: cleanCode(req.Code), KeyKind: req.KeyKind, BiometricKey: req.Key, Device: req.Device,
+		Code: cleanCode(req.Code), KeyKind: req.KeyKind, BiometricKey: req.Key, Credential: req.Credential, Device: req.Device,
 		Attestation: req.Attestation, AttestationChain: req.AttestationChain,
 	})
 }

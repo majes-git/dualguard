@@ -31,6 +31,13 @@ const (
 	CmdBiometric         = "biometric"
 	CmdRegisterBiometric = "register_biometric"
 
+	// Without a key, CmdBiometric is for a security key. It returns the
+	// credentials of the user as well, and the security key signs the challenge
+	// that biometric.SecurityKeyChallenge makes from the message.
+	// CmdSecurityKeys returns the credentials of the connected profile, so that no
+	// security key is added twice.
+	CmdSecurityKeys = "security_keys"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
 )
 
@@ -64,9 +71,11 @@ type Request struct {
 	KeyKind          string `json:"key_kind,omitempty"`    // CmdRegisterBiometric
 	Attestation      []byte `json:"attestation,omitempty"` // CmdRegisterBiometric, proof from the TPM
 	AttestationChain []byte `json:"attestation_chain,omitempty"`
-	Device           string `json:"device,omitempty"`    // CmdRegisterBiometric, name of this computer
-	Signature        []byte `json:"signature,omitempty"` // CmdConnect
-	Lang             string `json:"lang,omitempty"`      // for messages, "de" or English
+	Device           string `json:"device,omitempty"`     // CmdRegisterBiometric, name of this computer
+	Signature        []byte `json:"signature,omitempty"`  // CmdConnect
+	Credential       []byte `json:"credential,omitempty"` // CmdRegisterBiometric, CmdConnect; ID of a security key
+	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, signed by a security key
+	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
 }
 
 type Error struct {
@@ -99,11 +108,12 @@ type Status struct {
 }
 
 type Response struct {
-	Error   *Error  `json:"error,omitempty"`
-	Status  *Status `json:"status"`
-	Profile string  `json:"profile,omitempty"`
-	URL     string  `json:"url,omitempty"`
-	Message []byte  `json:"message,omitempty"` // to be signed, of CmdBiometric
+	Error       *Error   `json:"error,omitempty"`
+	Status      *Status  `json:"status"`
+	Profile     string   `json:"profile,omitempty"`
+	URL         string   `json:"url,omitempty"`
+	Message     []byte   `json:"message,omitempty"`     // to be signed, of CmdBiometric
+	Credentials [][]byte `json:"credentials,omitempty"` // of CmdBiometric, CmdSecurityKeys
 
 	// Of an import: the name of the new profile, and the settings that are
 	// ignored.

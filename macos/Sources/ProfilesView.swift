@@ -72,6 +72,10 @@ struct ProfilesView: View {
                     }
                 }
                 .disabled(model.busy || model.status?.state == "connecting")
+                if active != nil && model.canAddSecurityKey {
+                    Button(tr("Set Up Security Key…", "Sicherheitsschlüssel einrichten…")) { model.addSecurityKey() }
+                        .disabled(model.busy || model.status?.state == "connecting")
+                }
                 HStack {
                     Button(tr("Edit…", "Bearbeiten…")) {
                         model.load(name) { edited = EditedProfile(name: name, text: $0) }

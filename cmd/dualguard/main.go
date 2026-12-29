@@ -32,7 +32,11 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   remove NAME            delete a profile
   up [NAME] [--code N]   connect, asks for the code if it is needed and not given
   up [NAME] --passkey    connect, asks for the passkey in the browser
+  up [NAME] --security-key
+                         connect with a security key like a YubiKey
   passkey [--code N]     add a passkey for the connected profile
+  security-key [--code N]
+                         add a security key for the connected profile
   down                   disconnect
   version                show the version
   service                run the service (done by the system)
@@ -45,7 +49,11 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   remove NAME            löscht ein Profil
   up [NAME] [--code N]   verbindet, fragt nach dem Code, wenn er nötig ist und fehlt
   up [NAME] --passkey    verbindet, fragt im Browser nach dem Passkey
+  up [NAME] --security-key
+                         verbindet mit einem Sicherheitsschlüssel wie einem YubiKey
   passkey [--code N]     richtet einen Passkey für das verbundene Profil ein
+  security-key [--code N]
+                         richtet einen Sicherheitsschlüssel für das verbundene Profil ein
   down                   trennt die Verbindung
   version                zeigt die Version
   service                startet den Dienst (macht das System)
@@ -140,6 +148,8 @@ func command(name string, args []string) error {
 		return up(args)
 	case "passkey":
 		return addPasskey(args)
+	case "security-key":
+		return addSecurityKey(args)
 	case "down":
 		_, err := call(&ipc.Request{Command: ipc.CmdDisconnect})
 		return err
@@ -230,6 +240,7 @@ func up(args []string) error {
 	flags := flag.NewFlagSet("up", flag.ContinueOnError)
 	code := flags.String("code", "", "")
 	passkey := flags.Bool("passkey", false, "")
+	securityKey := flags.Bool("security-key", false, "")
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -245,6 +256,9 @@ func up(args []string) error {
 	}
 	if *passkey {
 		return upWithPasskey(name)
+	}
+	if *securityKey {
+		return upWithSecurityKey(name)
 	}
 	connect := func(code string) error {
 		st, err := call(&ipc.Request{Command: ipc.CmdConnect, Name: name, Code: code})

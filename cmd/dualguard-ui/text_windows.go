@@ -48,6 +48,9 @@ func errorText(e *ipc.Error) string {
 			"Für dieses Profil gibt es keinen Passkey. Verbinde dich mit einem Code, um einen einzurichten, oder frage den Administrator.")
 	case "no_biometric":
 		return tr("The server does not know Windows Hello on this computer for this profile.", "Der Server kennt Windows Hello auf diesem Computer für dieses Profil nicht.")
+	case "no_security_key":
+		return tr("The server does not know this security key for this profile. Connect with a code to set it up.",
+			"Der Server kennt diesen Sicherheitsschlüssel für dieses Profil nicht. Verbinde dich mit einem Code, um ihn einzurichten.")
 	case "no_tpm":
 		return tr("Windows Hello was not set up: This server only accepts keys from a TPM, and this computer could not prove that. You can still use a code or a passkey.",
 			"Windows Hello wurde nicht eingerichtet: Dieser Server lässt nur Schlüssel aus einem TPM zu, und dieser Computer konnte das nicht nachweisen. Code und Passkey gehen weiterhin.")

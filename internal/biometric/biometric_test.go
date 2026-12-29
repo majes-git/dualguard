@@ -19,7 +19,7 @@ import (
 
 func add(t *testing.T, s *Service, user wgtypes.Key, public []byte, name string, now time.Time) (*Info, error) {
 	t.Helper()
-	key, err := s.Check(TouchID, public, nil, now)
+	key, err := s.Check(TouchID, public, nil, nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
