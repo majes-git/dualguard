@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let new = NSWindow(contentViewController: NSHostingController(rootView: ProfilesView(model: model)))
             new.title = appTitle
             new.isReleasedWhenClosed = false
-            new.setContentSize(NSSize(width: 700, height: 660))
+            new.setContentSize(NSSize(width: 760, height: 660))
             new.center()
             window = new
         }
