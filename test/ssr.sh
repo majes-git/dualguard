@@ -22,6 +22,7 @@ in_two() { docker exec -i $two "$@"; }
 wait_for() { for _ in {1..40}; do "$@" >/dev/null 2>&1 && return; sleep 0.5; done; fail "timeout: $*"; }
 
 # commit BOX CONFIG_JSON: what the conductor and the router do on a commit
+has() { grep "$@" >/dev/null; } # unlike grep -q, it reads everything, so that the program before it can finish
 commit() {
 	local box=$1
 	python3 ssr/toxml.py <<<"$2" >"$tmp/config.xml"
@@ -71,11 +72,11 @@ unchanged $one
 grep -q "Unable to cache\|ERROR" "$tmp/salt" && { cat "$tmp/salt"; fail "errors without data"; }
 
 echo "== a router without DualGuard"
-commit $one "$none" | grep -qx router || fail "no data for the router"
+commit $one "$none" | has -x router || fail "no data for the router"
 unchanged $one
 
 echo "== a missing certificate is reported"
-commit $one "$(config "")" | grep -qx router || fail "the change was not reported"
+commit $one "$(config "")" | has -x router || fail "the change was not reported"
 apply $one may-fail && fail "the state passed without a certificate"
 grep -q "/etc/tls/key.pem is missing" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
 
@@ -89,7 +90,7 @@ apply $one
 in_one ssr-interface /tmp/generated.json node0
 wait_for in_one ip netns exec dualguard ip link show dualguard0
 wait_for in_one dualguard-server status
-in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | grep -q /etc/tls/key.pem || fail "an upgrade would lose the certificate"
+in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | has /etc/tls/key.pem || fail "an upgrade would lose the certificate"
 [[ $(in_one /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "monitoring does not say up"
 unchanged $one
 
@@ -98,9 +99,9 @@ in_one sh -c 'cd /tmp && dualguard-server user add alice' >/dev/null
 in_one /etc/128technology/plugins/network-scripts/host/dualguard/state --kni-interface=dualguard --kni-ip=169.254.141.6 |
 	python3 -c 'import json, sys; d = json.load(sys.stdin)["dualguard"]; assert d == {"status": "running", "users": 1, "connected users": {}}, d'
 [[ $(in_one /usr/local/libexec/dualguard-state --summary) == $'Status,Users,Connected\nrunning,1,0' ]] || fail "summary"
-in_one /usr/local/libexec/dualguard-state --detail | grep -qx 'alice,10.0.0.2,disconnected,-,-,-,-' || fail "detail"
+in_one /usr/local/libexec/dualguard-state --detail | has -x 'alice,10.0.0.2,disconnected,-,-,-,-' || fail "detail"
 token=$(in_one dualguard-server token add tool 2>/dev/null)
-in_one curl -sk -m 5 -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users | grep -q '"name":"alice"' || fail "the API does not work"
+in_one curl -sk -m 5 -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users | has '"name":"alice"' || fail "the API does not work"
 
 echo "== a change restarts the server"
 pid() { in_one systemctl show -p MainPID --value dualguard-server; }
@@ -109,7 +110,7 @@ commit $one "$(config "$(advanced Other)")" >/dev/null
 apply $one
 wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "no restart"
-in_one dualguard-server user list | grep -q alice || fail "the user is gone"
+in_one dualguard-server user list | has alice || fail "the user is gone"
 
 echo "== the namespace is replaced"
 in_one ssr-interface /tmp/generated.json node0
@@ -145,7 +146,7 @@ for box in $one $two; do # the conductor has accepted the router, the SSR keeps 
 		tr -d "\n" <minion.pem.pub >/etc/128technology/salt/pki/master/minions/router'
 done
 docker exec $two ssh-keygen -q -p -m PEM -N "" -f /etc/salt/pki/minion/minion.pem >/dev/null
-commit $one "$(config "$(advanced Other)")" | grep -qx router || fail "the key was not reported"
+commit $one "$(config "$(advanced Other)")" | has -x router || fail "the key was not reported"
 apply $one
 wait_for in_one dualguard-server status
 unchanged $one
@@ -155,13 +156,13 @@ api() { # HOST, trusts only the certificate on the conductor
 	in_one curl -s -m 5 --cacert /etc/128technology/dualguard-certificates/r1.pem --connect-to $1:8444:169.254.141.6:8444 \
 		-H "Authorization: Bearer $token" https://$1:8444/v1/users
 }
-for host in vpn.example.com 203.0.113.10; do api $host | grep -q '"name":"alice"' || fail "the certificate is not valid for $host"; done
+for host in vpn.example.com 203.0.113.10; do api $host | has '"name":"alice"' || fail "the certificate is not valid for $host"; done
 
 echo "== a new address, without a restart"
 before=$(pid)
 commit $one "$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.113.11\/32"/')" >/dev/null
 apply $one
-api 203.0.113.11 | grep -q '"name":"alice"' || fail "the certificate has no new address"
+api 203.0.113.11 | has '"name":"alice"' || fail "the certificate has no new address"
 [[ $(pid) == "$before" ]] || fail "a new certificate restarts the server"
 
 echo "== files in the default place win"
@@ -186,7 +187,7 @@ grep -q "do not know the address" "$tmp/salt" || { cat "$tmp/salt"; fail "no exp
 commit $two "$(config "$(advanced Other)" "$(node node0 other $one), $(node node1 router $two)")" >/dev/null
 apply $two
 in_two ssr-interface /tmp/generated.json node1
-in_two ip netns exec dualguard ip address | grep -q 169.254.141.10 || fail "wrong address on the second node"
+in_two ip netns exec dualguard ip address | has 169.254.141.10 || fail "wrong address on the second node"
 sleep 3
 in_two test ! -e /etc/dualguard/server.conf || fail "the second node has made new keys"
 [[ $(in_two /usr/local/libexec/dualguard-state --summary | tail -1) == starting,* ]] || fail "the state is not starting"
@@ -200,16 +201,16 @@ for box in $one $two; do
 	unchanged $box
 done
 for box in $one $two; do
-	docker exec $box firewall-cmd --permanent --list-rich-rules | grep -q 'port="8446"' || fail "the firewall of $box is closed"
+	docker exec $box firewall-cmd --permanent --list-rich-rules | has 'port="8446"' || fail "the firewall of $box is closed"
 done
-in_two dualguard-server user list | grep -q alice || fail "the user is missing on the second node"
+in_two dualguard-server user list | has alice || fail "the user is missing on the second node"
 in_two sh -c 'cd /tmp && dualguard-server user add bob' >/dev/null
-in_one dualguard-server user list | grep -q bob || fail "the new user is missing on the first node"
+in_one dualguard-server user list | has bob || fail "the new user is missing on the first node"
 [[ $(in_one cat /etc/dualguard/server.conf | grep PrivateKey) == $(in_two cat /etc/dualguard/server.conf | grep PrivateKey) ]] || fail "different keys"
 
 echo "== one node fails"
 docker stop -t 1 $one >/dev/null
-in_two dualguard-server user list | grep -q alice || fail "the users are gone"
+in_two dualguard-server user list | has alice || fail "the users are gone"
 [[ $(in_two /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "the second node is down"
 
 echo "== remove"
