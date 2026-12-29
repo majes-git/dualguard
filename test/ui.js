@@ -173,7 +173,7 @@ async function main() {
     await page.click("#disable");
     await page.click("#confirm-yes");
     await see("Gesperrt", "#facts");
-    assert.match(run(["user", "list"]), /from-cli\t\S+\tdisabled/);
+    assert.match(run(["user", "list"]), /from-cli\t[^\t]+\tdisabled/);
     await shot("ui-disabled");
     await page.click("#enable");
     await see("Nicht verbunden", "#facts");
