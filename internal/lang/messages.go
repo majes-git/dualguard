@@ -28,6 +28,8 @@ var messages = []struct{ english, german string }{
 	{"a WireGuard server knows no biometrics, connect without them", "ein WireGuard-Server kennt weder Touch ID noch Windows Hello, verbinde dich ohne"},
 	{"no login waits for this signature", "keine Anmeldung wartet auf diese Signatur"},
 	{"no reset waits for this signature", "kein Zurücksetzen wartet auf diese Signatur"},
+	{"the server that answers now is too old to reset the second factor, all servers need the same version",
+		"der Server, der gerade antwortet, ist zu alt zum Zurücksetzen der 2FA, alle Server brauchen dieselbe Version"},
 	{"the server does not let this profile reset its second factor, ask your administrator",
 		"der Server lässt dieses Profil sein 2FA nicht zurücksetzen, bitte den Administrator darum"},
 	{"Touch ID, Windows Hello and security keys are removed from the server for this profile",

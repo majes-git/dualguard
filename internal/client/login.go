@@ -439,6 +439,19 @@ type Reset struct {
 
 var errNoReset = errors.New("the server does not let this profile reset its second factor, ask your administrator")
 
+// errOldServer appears if one of two servers is older than the one of the login.
+var errOldServer = errors.New("the server that answers now is too old to reset the second factor, all servers need the same version")
+
+// requestReset sends a request that older servers answer with ErrBadRequest.
+func (s *Session) requestReset(ctx context.Context, req *proto.Request) (*proto.Response, error) {
+	resp, err := s.request(ctx, req)
+	var refused *ServerError
+	if errors.As(err, &refused) && refused.Code == proto.ErrBadRequest {
+		return nil, errOldServer
+	}
+	return resp, err
+}
+
 // StartReset prepares the confirmation with a key of this computer, or without one
 // with a security key.
 func (s *Session) StartReset(ctx context.Context, key []byte) (*Reset, error) {
@@ -449,7 +462,7 @@ func (s *Session) StartReset(ctx context.Context, key []byte) (*Reset, error) {
 	if len(key) == 0 {
 		req.KeyKind = biometric.SecurityKey
 	}
-	resp, err := s.request(ctx, req)
+	resp, err := s.requestReset(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +492,7 @@ func (s *Session) reset(ctx context.Context, req *proto.Request) error {
 		return errNoReset
 	}
 	req.Type = proto.TypeReset
-	_, err := s.request(ctx, req)
+	_, err := s.requestReset(ctx, req)
 	return err
 }
 
