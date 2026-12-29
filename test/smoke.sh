@@ -35,6 +35,7 @@ if [[ -n ${MSYSTEM:-} ]]; then
 	cat >"$commands" <<-CONF # without a new file, which would have other permissions
 		[smoke]
 		PreUp = echo PreUp>>"$out"
+		PreUp = echo password: hunter2
 		PostUp = powershell -Command "\$name=\$env:WIREGUARD_TUNNEL_NAME;Write-Output \"PostUp \$name\"">>"$out"
 		PreDown = echo PreDown>>"$out"
 		PostDown = echo PostDown>>"$out"
@@ -43,6 +44,7 @@ else
 	cat >"$commands" <<-CONF
 		[smoke]
 		PreUp = echo PreUp >>"$tmp/ran"
+		PreUp = echo password: hunter2
 		PostUp = ifconfig %i && echo PostUp dualguard >>"$tmp/ran"
 		PreDown = ifconfig %i && echo PreDown >>"$tmp/ran"
 		PostDown = echo PostDown >>"$tmp/ran"
@@ -72,6 +74,12 @@ done
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
 ran "PreUp PostUp dualguard PreDown PostDown"
+echo "the steps for the main window"
+"$biometric" - log 0 | tee "$tmp/steps"
+for step in ":error: the code is wrong" "key exchange with the server is complete" "smoke:output: password: (hidden)" "PreUp: command 2 returned 0" "smoke:: connected" "the tunnel is down"; do
+	grep -qF -- "$step" "$tmp/steps" || { echo "FAILED: no step $step"; exit 1; }
+done
+if grep -q hunter2 "$tmp/steps"; then echo "FAILED: a secret in the steps"; exit 1; fi
 cat "$tmp/commands.conf" >"$commands"
 if "$biometric" "$tmp/other" up smoke; then echo "FAILED: unknown key"; exit 1; fi
 "$biometric" "$tmp/key" up smoke

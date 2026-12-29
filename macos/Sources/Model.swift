@@ -10,6 +10,9 @@ final class Model: ObservableObject {
     /// Whether the user can set up Touch ID for the connected profile.
     @Published private(set) var canAddTouchID = false
 
+    /// The last steps of the connections.
+    @Published private(set) var log: [LogEntry] = []
+
     private var timer: Timer?
     private var polling = false
 
@@ -23,11 +26,14 @@ final class Model: ObservableObject {
     private func poll() {
         guard !polling else { return }
         polling = true
+        let seen = log.last?.id ?? 0
         DispatchQueue.global().async {
             let status = (try? Service.call(Request(command: "status")))?.status
+            let new = status?.lastLog ?? 0 > seen ? (try? Service.call(Request(command: "log", after: seen)))?.log ?? [] : []
             let touchID = status?.biometrics?.contains(TouchID.kind) == true && TouchID.isAvailable
             DispatchQueue.main.async {
                 self.polling = false
+                if !new.isEmpty { self.log = Array((self.log + new).suffix(500)) }
                 let canAdd = touchID && status?.active.map(self.touchIDProfiles.contains) == false
                 if canAdd != self.canAddTouchID { self.canAddTouchID = canAdd }
                 self.set(status)

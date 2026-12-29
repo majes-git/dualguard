@@ -25,6 +25,7 @@ type tunnelConfig struct {
 	Metric        int  // see conf.Profile
 	Peers         []*wg.Peer
 	Path          *path // nil if there is only UDP
+	steps         steps // for problems that do not stop the connection
 }
 
 // AllowedIPs returns everything that goes through the tunnel.

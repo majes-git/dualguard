@@ -50,7 +50,7 @@ func TestHooks(t *testing.T) {
 	if _, err := os.Stat(out + "2"); err == nil {
 		t.Error("a command ran after the one that failed")
 	}
-	h.forbid("b")
+	h.forbid()
 	if err := h.afterUp("tun7"); err != nil {
 		t.Errorf("a forbidden command ran: %v", err)
 	}

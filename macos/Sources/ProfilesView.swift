@@ -6,32 +6,36 @@ struct ProfilesView: View {
     @State private var edited: EditedProfile?
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                List(model.status?.profiles ?? [], id: \.self, selection: $selection) { name in
-                    HStack {
-                        Circle().fill(color(name)).frame(width: 9, height: 9)
-                        Text(name)
+        VSplitView {
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    List(model.status?.profiles ?? [], id: \.self, selection: $selection) { name in
+                        HStack {
+                            Circle().fill(color(name)).frame(width: 9, height: 9)
+                            Text(name)
+                        }
                     }
+                    Divider()
+                    HStack {
+                        Button(action: { model.importProfile() }) { Image(systemName: "plus") }
+                            .help(tr("Import profile", "Profil importieren"))
+                        Button(action: { selected.map(model.remove) }) { Image(systemName: "minus") }
+                            .help(tr("Remove profile", "Profil entfernen"))
+                            .disabled(selected == nil)
+                        Spacer()
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(8)
+                    .disabled(model.busy || model.status == nil)
                 }
+                .frame(width: 190)
                 Divider()
-                HStack {
-                    Button(action: { model.importProfile() }) { Image(systemName: "plus") }
-                        .help(tr("Import profile", "Profil importieren"))
-                    Button(action: { selected.map(model.remove) }) { Image(systemName: "minus") }
-                        .help(tr("Remove profile", "Profil entfernen"))
-                        .disabled(selected == nil)
-                    Spacer()
-                }
-                .buttonStyle(.borderless)
-                .padding(8)
-                .disabled(model.busy || model.status == nil)
+                detail.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(width: 190)
-            Divider()
-            detail.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(minHeight: 260, idealHeight: 450)
+            LogView(model: model).frame(minHeight: 90, idealHeight: 170)
         }
-        .frame(minWidth: 600, minHeight: 340)
+        .frame(minWidth: 660, minHeight: 400)
         .sheet(item: $edited) { EditorView(model: model, profile: $0) }
         .onAppear(perform: selectFirst)
         .onChange(of: model.status?.profiles) { _ in selectFirst() }
@@ -57,24 +61,32 @@ struct ProfilesView: View {
             let active = model.status?.active == name ? model.status : nil
             VStack(alignment: .leading, spacing: 12) {
                 Text(name).font(.title2).bold()
-                Text(active.map { stateText($0) } ?? tr("Disconnected", "Getrennt"))
+                HStack {
+                    Circle().fill(color(name)).frame(width: 11, height: 11)
+                    Text(activityText(active))
+                }
                 if let notice = active?.notice {
-                    Text(errorText(notice)).foregroundColor(.orange)
+                    Text(errorText(notice)).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                if let active, active.server != nil { fields(active) }
-                Spacer()
-                HStack { // in their own row, because all buttons do not fit into one
-                    if active?.register == true {
-                        Button(tr("Add Passkey…", "Passkey einrichten…")) { model.addPasskey() }
-                    }
-                    if active != nil && model.canAddTouchID {
-                        Button(tr("Set Up Touch ID…", "Touch ID einrichten…")) { model.addTouchID() }
+                ScrollView {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in // for the age of the handshake
+                        fields(name, active).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .disabled(model.busy || model.status?.state == "connecting")
-                if active != nil && model.canAddSecurityKey {
-                    Button(tr("Set Up Security Key…", "Sicherheitsschlüssel einrichten…")) { model.addSecurityKey() }
-                        .disabled(model.busy || model.status?.state == "connecting")
+                if active != nil && (active?.register == true || model.canAddTouchID || model.canAddSecurityKey) {
+                    Menu(tr("Set Up Two-Factor Login", "2FA einrichten")) {
+                        if active?.register == true {
+                            Button("Passkey…") { model.addPasskey() }
+                        }
+                        if model.canAddTouchID {
+                            Button("Touch ID…") { model.addTouchID() }
+                        }
+                        if model.canAddSecurityKey {
+                            Button(tr("Security Key…", "Sicherheitsschlüssel…")) { model.addSecurityKey() }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(model.busy || model.status?.state == "connecting")
                 }
                 HStack {
                     Button(tr("Edit…", "Bearbeiten…")) {
@@ -106,27 +118,55 @@ struct ProfilesView: View {
         }
     }
 
-    private func fields(_ s: Status) -> some View {
-        let bytes = ByteCountFormatter()
-        bytes.countStyle = .binary
-        let ends = s.expires.map { DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval($0)), dateStyle: .short, timeStyle: .short) }
-        let rows: [(String, String)] = [
-            ("Server", s.server ?? ""),
-            (tr("Address", "Adresse"), (s.addresses ?? []).joined(separator: ", ")),
-            (tr("Routes", "Netze"), (s.routes ?? []).joined(separator: ", ")),
-            (tr("Key exchange", "Schlüsseltausch"), s.keyExchange ?? ""),
-            (tr("Transfer", "Übertragen"), "↓ \(bytes.string(fromByteCount: Int64(clamping: s.rx)))   ↑ \(bytes.string(fromByteCount: Int64(clamping: s.tx)))"),
-            (tr("Session ends", "Sitzung endet"), ends ?? tr("never", "nie")),
-        ]
+    private func activityText(_ active: Status?) -> String {
+        guard let active, active.state != "disconnected" else { return tr("Inactive", "Inaktiv") }
+        return active.state == "connected" ? tr("Active", "Aktiv") : stateText(active)
+    }
+
+    private func fields(_ name: String, _ active: Status?) -> some View {
+        let details = model.status?.details?.first { $0.name == name }
+        var rows: [(String, String)] = []
+        func add(_ title: String, _ value: String?) {
+            if let value, !value.isEmpty { rows.append((title, value)) }
+        }
+        add("Public Key", details?.publicKey)
+        add("Endpoint", active?.server ?? details?.endpoint)
+        add(tr("Server Key", "Server-Key"), details?.serverKeys.joined(separator: "\n"))
+        add(tr("Last connected", "Zuletzt verbunden"), details?.connected.map(dateText) ?? tr("never", "nie"))
+        if details?.connected != nil {
+            // Without a time, the service was not there to see the end.
+            add(tr("Last disconnected", "Zuletzt getrennt"), details?.disconnected.map(dateText) ?? (active == nil ? tr("unknown", "unbekannt") : nil))
+        }
+        if let s = active, s.server != nil {
+            let bytes = ByteCountFormatter()
+            bytes.countStyle = .binary
+            add(tr("Last handshake", "Letzter Handshake"), s.lastHandshake.map(agoText) ?? tr("none yet", "noch keiner"))
+            add(tr("Address", "Adresse"), s.addresses?.joined(separator: ", "))
+            add(tr("DNS servers", "DNS-Server"), s.dns?.isEmpty == false ? s.dns?.joined(separator: ", ") : tr("those of this Mac", "die dieses Macs"))
+            add(tr("Routes", "Netze"), s.routes?.joined(separator: ", "))
+            add(tr("Key exchange", "Schlüsseltausch"), s.keyExchange)
+            add(tr("Transfer", "Übertragen"), "↓ \(bytes.string(fromByteCount: Int64(clamping: s.rx)))   ↑ \(bytes.string(fromByteCount: Int64(clamping: s.tx)))")
+            add(tr("Session ends", "Sitzung endet"), s.expires.map(dateText) ?? tr("never", "nie"))
+        }
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(rows, id: \.0) { row in
                 HStack(alignment: .top) {
                     Text(row.0).foregroundColor(.secondary).frame(width: 125, alignment: .leading)
-                    Text(row.1).textSelection(.enabled)
+                    Text(row.1).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
+}
+
+private func dateText(_ seconds: Int64) -> String {
+    DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(seconds)), dateStyle: .medium, timeStyle: .medium)
+}
+
+private func agoText(_ seconds: Int64) -> String {
+    let ago = max(0, Int(Date().timeIntervalSince1970) - Int(seconds))
+    let text = ago < 60 ? "\(ago) s" : ago < 3600 ? "\(ago / 60) min \(ago % 60) s" : "\(ago / 3600) h \(ago / 60 % 60) min"
+    return tr("\(text) ago", "vor \(text)")
 }
 
 struct EditedProfile: Identifiable {

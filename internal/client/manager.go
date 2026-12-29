@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,6 +62,10 @@ type Manager struct {
 	waiting  *waitingLogin      // for a signature, may be nil
 	checked  time.Time
 	badSince time.Time
+	counted  bool // the history has the connection, but not its end
+
+	journal *journal
+	history *history
 }
 
 // waitingLogin is a login that needs a signature from the user interface.
@@ -76,7 +79,8 @@ func NewManager(dir string) (*Manager, error) {
 		return nil, err
 	}
 	cleanUp()
-	m := &Manager{dir: dir, state: ipc.Disconnected}
+	m := &Manager{dir: dir, state: ipc.Disconnected, journal: newJournal()}
+	m.history = loadHistory(m.historyPath())
 	m.createCommandsFile()
 	return m, nil
 }
@@ -102,6 +106,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var page, name string
 	var credentials [][]byte
 	var ignored []string
+	var entries []ipc.LogEntry
 	switch req.Command {
 	case ipc.CmdStatus:
 	case ipc.CmdImport:
@@ -137,16 +142,33 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 		err = m.allowLocalNetwork(req.Name, req.Allow)
 	case ipc.CmdDisconnect:
 		m.op.Lock()
-		m.disconnect(true)
+		m.disconnect(true, "disconnecting")
 		m.op.Unlock()
+	case ipc.CmdLog:
+		entries = m.journal.after(req.After, req.Admin, req.Lang)
 	default:
 		err = errors.New("unknown command")
+	}
+	switch req.Command {
+	case ipc.CmdConnect, ipc.CmdBiometric, ipc.CmdPasskey:
+		if err != nil {
+			profile := req.Name
+			if conf.CheckName(profile) != nil {
+				profile = ""
+			}
+			var refused *ServerError
+			if errors.As(err, &refused) && (refused.Code == proto.ErrNoBiometric || refused.Code == proto.ErrNoSecurityKey) {
+				m.steps(profile).info("%s", err.Error()) // there are other ways to log in
+			} else {
+				m.steps(profile).fail(err)
+			}
+		}
 	}
 	st := m.status()
 	st.Notice = translate(req.Lang, st.Notice)
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
-		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials,
+		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials, Log: entries,
 	}
 }
 
@@ -250,6 +272,7 @@ func (m *Manager) edit(name, text string) error {
 			m.name = p.Name
 		}
 	})
+	m.history.rename(name, p.Name)
 	return os.Remove(filepath.Join(m.dir, name+profileExt))
 }
 
@@ -285,11 +308,12 @@ func (m *Manager) remove(name string) error {
 	active := m.state != ipc.Disconnected && m.name == name
 	m.mu.Unlock()
 	if active {
-		m.disconnect(true)
+		m.disconnect(true, "disconnecting")
 	}
 	if err = os.Remove(path); os.IsNotExist(err) {
 		return noProfile(name)
 	}
+	m.history.remove(name)
 	return err
 }
 
@@ -304,7 +328,7 @@ func (m *Manager) connect(name string, credential Credential) error {
 	defer m.op.Unlock()
 
 	// An old tunnel would carry the login traffic, so it has to go first.
-	m.disconnect(true)
+	m.disconnect(true, newLogin)
 	return m.establish(p, name, credential)
 }
 
@@ -322,15 +346,16 @@ func (m *Manager) connectWithBrowser(name string) error {
 	if p.WireGuard != nil {
 		return errors.New("a WireGuard server knows no passkeys, connect without one")
 	}
-	m.disconnect(true)
+	m.disconnect(true, newLogin)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
-	login, err := startBrowserLogin(context.Background(), p)
+	login, err := startBrowserLogin(withSteps(context.Background(), m.steps(name)), p)
 	if err != nil {
 		m.set(func() { m.state = ipc.Disconnected })
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), browserTimeout)
 	m.set(func() { m.state, m.loginURL, m.stop = ipc.Browser, login.url, cancel })
+	m.steps(name).info("waiting for the login with a passkey in the browser")
 	go func() {
 		defer cancel()
 		proof, err := login.wait(ctx)
@@ -347,7 +372,7 @@ func (m *Manager) connectWithBrowser(name string) error {
 			}
 			failure = toIPC(err)
 		}
-		log.Printf("%s: login with passkey: %s", name, failure.Message)
+		m.steps(name).fail(failure)
 		m.set(func() { m.state, m.notice = ipc.Disconnected, failure })
 	}()
 	return nil
@@ -367,14 +392,15 @@ func (m *Manager) startBiometricLogin(name string, key []byte) (message []byte, 
 	if p.WireGuard != nil {
 		return nil, nil, errors.New("a WireGuard server knows no biometrics, connect without them")
 	}
-	m.disconnect(true)
+	m.disconnect(true, newLogin)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
 	defer m.set(func() { m.state = ipc.Disconnected })
-	login, err := StartBiometricLogin(context.Background(), p, key)
+	login, err := StartBiometricLogin(withSteps(context.Background(), m.steps(name)), p, key)
 	if err != nil {
 		return nil, nil, err
 	}
 	m.set(func() { m.waiting = &waitingLogin{name, login} })
+	m.steps(name).info("waiting for the confirmation at this computer")
 	return login.Message, login.Credentials, nil
 }
 
@@ -446,6 +472,8 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 		m.set(func() { m.state = ipc.Disconnected })
 		return err
 	}
+	steps := m.steps(name)
+	ctx := withSteps(context.Background(), steps)
 	// Before the login, because a code works only once.
 	hooks, err := m.loadHooks(name)
 	if err != nil {
@@ -455,15 +483,16 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	var config *tunnelConfig
 	var quiet []wgtypes.Key
 	if p.WireGuard != nil {
-		config, quiet, err = wireGuardConfig(context.Background(), p)
-	} else if session, err = Login(context.Background(), p, credential); err == nil {
+		config, quiet, err = wireGuardConfig(ctx, p)
+	} else if session, err = Login(ctx, p, credential); err == nil {
 		config = session.config()
+		steps.info("the server has accepted the login, the session ends at %s", session.Expires.Format("2006-01-02 15:04"))
 	}
 	if err != nil {
 		return fail(err)
 	}
 	if session != nil && !session.Commands {
-		hooks.forbid(name)
+		hooks.forbid()
 	}
 	if err := hooks.preUp(); err != nil {
 		hooks.afterDown()
@@ -476,7 +505,7 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 		if !p.NoFallback && p.Fallback != session.Fallback {
 			p.Fallback = session.Fallback
 			if err := conf.WriteFile(filepath.Join(m.dir, name+profileExt), p.Format()); err != nil {
-				log.Printf("%s: %v", name, err)
+				steps.warn("%v", err)
 			}
 		}
 		if session.Path.FallbackURL != "" {
@@ -486,6 +515,7 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 			}
 		}
 	}
+	config.steps = steps
 	t, err := newTunnel(config)
 	if err != nil {
 		way.close()
@@ -496,43 +526,46 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	if d, ok := t.(endpointSetter); ok && way != nil {
 		go way.run(pathCtx, d)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	watchCtx, cancel := context.WithCancel(context.Background())
 	m.set(func() {
 		m.tunnel, m.session, m.config, m.hooks, m.stop, m.stopPath = t, session, config, hooks, cancel, stopPath
 		m.checked, m.badSince = time.Now(), time.Time{}
 	})
-	if session != nil {
-		log.Printf("%s: tunnel is up, session ends %s", name, session.Expires.Format(time.DateTime))
-	} else {
-		log.Printf("%s: tunnel is up", name)
+	steps.info("the tunnel is up: interface %s, networks %s", t.Name(), strings.Join(texts(config.AllowedIPs()), ", "))
+	if len(config.DNS) > 0 {
+		steps.info("DNS servers of the VPN: %s", strings.Join(texts(config.DNS), ", "))
 	}
 
 	// Report success only if the tunnel really works. Without a server there
 	// is nothing to wait for.
 	for deadline := time.Now().Add(grace); len(config.servers()) > 0; time.Sleep(100 * time.Millisecond) {
 		if stats, err := t.Stats(); err == nil && !stats.LastHandshake.IsZero() {
+			steps.info("key exchange with the server is complete: %s", keyExchange(config, session))
 			break
 		}
 		if time.Now().After(deadline) {
-			m.disconnect(false)
+			m.disconnect(false, noAnswer)
 			return fmt.Errorf("%w: no handshake with %s", ErrUnreachable, endpoints(config))
 		}
 	}
 	for _, peer := range quiet {
 		if err := t.SetKeepalive(peer, 0); err != nil {
-			log.Printf("turning off the keepalive: %v", err)
+			steps.warn("turning off the keepalive: %v", err)
 		}
 	}
 	err = hooks.afterUp(t.Name())
 	m.set(func() { m.state = ipc.Connected })
 	if err != nil {
-		m.disconnect(true)
+		m.disconnect(true, "disconnecting, because a command has failed")
 		return err
 	}
+	m.set(func() { m.counted = true })
+	m.history.connected(name)
+	steps.info("connected")
 	if session != nil {
-		go m.watch(ctx, session, t)
+		go m.watch(watchCtx, session, t)
 	} else {
-		go m.watchWireGuard(ctx, t)
+		go m.watchWireGuard(watchCtx, t)
 	}
 	return nil
 }
@@ -553,8 +586,16 @@ func (m *Manager) set(f func()) {
 	f()
 }
 
-// disconnect removes the tunnel. The caller holds m.op.
-func (m *Manager) disconnect(logout bool) {
+// Reasons for disconnect.
+const (
+	newLogin = "disconnecting, because a new login starts"
+	noAnswer = "disconnecting, because the server does not answer"
+)
+
+// disconnect removes the tunnel, if there is one, and logs the reason. The
+// caller holds m.op.
+func (m *Manager) disconnect(logout bool, reason string) {
+	name, canceled := "", false
 	var t tunnel
 	var s *Session
 	var h *hooks
@@ -564,7 +605,8 @@ func (m *Manager) disconnect(logout bool) {
 		if m.stopPath != nil {
 			stopPath, m.stopPath = m.stopPath, nil
 		}
-		t, s, h = m.tunnel, m.session, m.hooks
+		name, t, s, h = m.name, m.tunnel, m.session, m.hooks
+		canceled = m.state == ipc.Browser
 		if m.stop != nil {
 			m.stop()
 		}
@@ -572,29 +614,44 @@ func (m *Manager) disconnect(logout bool) {
 		m.state, m.notice, m.loginURL, m.stop, m.waiting = ipc.Disconnected, nil, "", nil, nil
 		m.tunnel, m.session, m.config, m.hooks = nil, nil, nil, nil
 	})
+	steps := m.steps(name)
+	if canceled {
+		steps.info("the login was canceled")
+	}
 	if t == nil {
 		return
 	}
+	defer m.countEnd(name)
+	steps.info("%s", reason)
 	h.beforeDown()
 	if logout {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := s.Logout(ctx); err != nil {
-			log.Printf("logout: %v", err)
+			steps.warn("logout: %v", err)
 		}
 		cancel()
 	}
 	if err := t.Close(); err != nil {
-		log.Printf("removing the tunnel: %v", err)
+		steps.warn("removing the tunnel: %v", err)
 	}
-	log.Print("tunnel is down")
+	steps.info("the tunnel is down")
 	h.afterDown()
+}
+
+// countEnd remembers the end of a connection once.
+func (m *Manager) countEnd(name string) {
+	counted := false
+	m.set(func() { counted, m.counted = m.counted, false })
+	if counted {
+		m.history.disconnected(name)
+	}
 }
 
 // Close removes the tunnel when the service stops.
 func (m *Manager) Close() {
 	m.op.Lock()
 	defer m.op.Unlock()
-	m.disconnect(true)
+	m.disconnect(true, "disconnecting, because the service stops")
 }
 
 // watch renews the key and notices when a new login is required. In that case
@@ -602,6 +659,7 @@ func (m *Manager) Close() {
 func (m *Manager) watch(ctx context.Context, s *Session, t tunnel) {
 	interval := time.Duration(s.RenewEvery) * time.Second
 	renewAt := time.Now().Add(interval)
+	tls := s.Path.TLS
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -619,6 +677,13 @@ func (m *Manager) watch(ctx context.Context, s *Session, t tunnel) {
 		if err != nil {
 			m.requireLogin(ctx, toIPC(err))
 			return
+		}
+		if now := s.Path.usesTLS(stats.Endpoint); now != tls && stats.Endpoint.IsValid() {
+			if tls = now; tls {
+				m.activeSteps().warn("UDP is blocked, using TLS to %s", s.Path.FallbackAddress)
+			} else {
+				m.activeSteps().info("UDP works again")
+			}
 		}
 		fresh := now.Round(0).Sub(stats.LastHandshake) < staleAfter
 		alive := m.checkAlive(ctx, fresh, ipc.LoginRequired, now)
@@ -641,7 +706,7 @@ func (m *Manager) watch(ctx context.Context, s *Session, t tunnel) {
 			// The server may already use the new key, so try again soon.
 			renewAt = time.Now().Add(5 * time.Second)
 			if ctx.Err() == nil {
-				log.Printf("renewing the key: %v", err)
+				m.activeSteps().warn("renewing the key: %v", err)
 			}
 		}
 	}
@@ -681,6 +746,9 @@ func (m *Manager) checkAlive(ctx context.Context, fresh bool, bad string, now ti
 	m.checked = now
 	if fresh {
 		m.badSince = time.Time{}
+		if m.state != ipc.Connected {
+			m.steps(m.name).info("the connection works again")
+		}
 		m.state, m.notice = ipc.Connected, nil
 		return true
 	}
@@ -690,6 +758,9 @@ func (m *Manager) checkAlive(ctx context.Context, fresh bool, bad string, now ti
 	if now.Sub(m.badSince) > handshakeGrace {
 		// WireGuard keeps trying, so this ends by itself if the network
 		// comes back. If the server lost the session, only a login helps.
+		if m.state == ipc.Connected {
+			m.steps(m.name).warn("the connection is interrupted")
+		}
 		m.state = bad
 		m.notice = &ipc.Error{Code: ipc.ErrInterrupted, Message: "the connection is interrupted"}
 	}
@@ -701,18 +772,29 @@ func (m *Manager) requireLogin(ctx context.Context, reason *ipc.Error) {
 }
 
 func (m *Manager) interrupt(ctx context.Context, state string, reason *ipc.Error) {
+	name := ""
+	m.set(func() {
+		if ctx.Err() == nil {
+			name, m.state, m.notice = m.name, state, reason
+		}
+	})
+	if name != "" {
+		m.steps(name).warn("disconnected automatically: %s", reason.Message)
+		m.countEnd(name)
+	}
+}
+
+// activeSteps is for the profile of the tunnel, which may get a new name.
+func (m *Manager) activeSteps() steps {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ctx.Err() == nil {
-		log.Printf("%s: %s", strings.ReplaceAll(state, "_", " "), reason.Message)
-		m.state, m.notice = state, reason
-	}
+	return m.steps(m.name)
 }
 
 func (m *Manager) status() *ipc.Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL}
+	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL, LastLog: m.journal.lastID()}
 	if m.state != ipc.Disconnected {
 		st.Active = m.name
 	}
@@ -721,6 +803,7 @@ func (m *Manager) status() *ipc.Status {
 		if err != nil {
 			continue
 		}
+		st.Details = append(st.Details, details(name, p, m.history.of(name)))
 		if p.LocalNetwork {
 			st.LocalNetwork = append(st.LocalNetwork, name)
 		}
@@ -731,17 +814,13 @@ func (m *Manager) status() *ipc.Status {
 	if c := m.config; c != nil {
 		st.Server = endpoints(c)
 		st.Addresses, st.Routes, st.DNS = texts(c.Addresses), texts(c.AllowedIPs()), texts(c.DNS)
-		st.KeyExchange = "X25519"
-		if c.Peers[0].PresharedKey != (wgtypes.Key{}) {
-			st.KeyExchange += " + PSK"
-		}
+		st.KeyExchange = keyExchange(c, m.session)
 		if s := m.session; s != nil {
 			st.Expires = s.Expires.Unix()
 			st.Register = s.Session.Register && m.state == ipc.Connected
 			if m.state == ipc.Connected {
 				st.Biometrics = s.Biometrics
 			}
-			st.KeyExchange = proto.KeyExchange
 			st.Routes = texts(s.Routes)
 		}
 		if stats, err := m.tunnel.Stats(); err == nil {
@@ -755,6 +834,35 @@ func (m *Manager) status() *ipc.Status {
 		}
 	}
 	return st
+}
+
+func keyExchange(c *tunnelConfig, s *Session) string {
+	switch {
+	case s != nil:
+		return proto.KeyExchange
+	case c.Peers[0].PresharedKey != (wgtypes.Key{}):
+		return "X25519 + PSK"
+	}
+	return "X25519"
+}
+
+func details(name string, p *conf.Profile, last connectionTimes) *ipc.Details {
+	d := &ipc.Details{
+		Name: name, PublicKey: p.PrivateKey.PublicKey().String(), Connected: last.Connected, Disconnected: last.Disconnected,
+	}
+	if p.WireGuard == nil {
+		d.Endpoint, d.ServerKeys = p.Endpoint, []string{p.ServerKey.String()}
+		return d
+	}
+	var servers []string
+	for _, peer := range p.WireGuard.Peers {
+		d.ServerKeys = append(d.ServerKeys, peer.PublicKey.String())
+		if peer.Endpoint != "" {
+			servers = append(servers, peer.Endpoint)
+		}
+	}
+	d.Endpoint = strings.Join(servers, ", ")
+	return d
 }
 
 func texts[T fmt.Stringer](items []T) []string {

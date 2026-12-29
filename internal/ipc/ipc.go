@@ -38,6 +38,9 @@ const (
 	// security key is added twice.
 	CmdSecurityKeys = "security_keys"
 
+	// CmdLog returns the steps of the last connections that are newer than After.
+	CmdLog = "log"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
 )
 
@@ -49,6 +52,13 @@ const (
 	Connected     = "connected"
 	LoginRequired = "login_required" // the tunnel exists but carries nothing
 	Interrupted   = "interrupted"    // the same with a WireGuard profile, where a login does not help
+)
+
+// Levels of a LogEntry. An empty one is for usual steps.
+const (
+	LogWarning = "warning"
+	LogError   = "error"
+	LogOutput  = "output" // of a command in commands.conf
 )
 
 // Error codes in addition to those of the login protocol.
@@ -75,7 +85,12 @@ type Request struct {
 	Signature        []byte `json:"signature,omitempty"`  // CmdConnect
 	Credential       []byte `json:"credential,omitempty"` // CmdRegisterBiometric, CmdConnect; ID of a security key
 	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, signed by a security key
+	After            int64  `json:"after,omitempty"`      // CmdLog
 	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
+
+	// Admin is set by Serve for CmdLog: The request is from an administrator, who
+	// may read the log of the service anyway.
+	Admin bool `json:"-"`
 }
 
 type Error struct {
@@ -86,25 +101,46 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+// LogEntry is one step of a connection.
+type LogEntry struct {
+	ID      int64  `json:"id"`   // grows with every entry
+	Time    int64  `json:"time"` // milliseconds since 1970
+	Profile string `json:"profile"`
+	Level   string `json:"level,omitempty"`
+	Text    string `json:"text"`
+}
+
+// Details of a profile, also while it is not connected.
+type Details struct {
+	Name         string   `json:"name"`
+	Endpoint     string   `json:"endpoint,omitempty"`     // as in the profile, several for WireGuard
+	PublicKey    string   `json:"public_key"`             // of this computer
+	ServerKeys   []string `json:"server_keys"`            // several for WireGuard
+	Connected    int64    `json:"connected,omitempty"`    // the last time, seconds since 1970
+	Disconnected int64    `json:"disconnected,omitempty"` // the last time
+}
+
 type Status struct {
-	State         string   `json:"state"`
-	Active        string   `json:"active,omitempty"`
-	Profiles      []string `json:"profiles"`
-	LocalNetwork  []string `json:"local_network,omitempty"` // profiles that allow it
-	WireGuard     []string `json:"wireguard,omitempty"`     // profiles that connect without a login
-	Notice        *Error   `json:"notice,omitempty"`        // why there is no connection
-	LoginURL      string   `json:"login_url,omitempty"`
-	Server        string   `json:"server,omitempty"`
-	Addresses     []string `json:"addresses,omitempty"`
-	Routes        []string `json:"routes,omitempty"`
-	DNS           []string `json:"dns,omitempty"`
-	KeyExchange   string   `json:"key_exchange,omitempty"`
-	Expires       int64    `json:"expires,omitempty"`
-	Register      bool     `json:"register,omitempty"`   // CmdRegister works
-	Biometrics    []string `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
-	LastHandshake int64    `json:"last_handshake,omitempty"`
-	Rx            uint64   `json:"rx"`
-	Tx            uint64   `json:"tx"`
+	State         string     `json:"state"`
+	Active        string     `json:"active,omitempty"`
+	Profiles      []string   `json:"profiles"`
+	LocalNetwork  []string   `json:"local_network,omitempty"` // profiles that allow it
+	WireGuard     []string   `json:"wireguard,omitempty"`     // profiles that connect without a login
+	Details       []*Details `json:"details,omitempty"`       // of all profiles that are valid
+	LastLog       int64      `json:"last_log,omitempty"`      // ID of the newest entry of CmdLog
+	Notice        *Error     `json:"notice,omitempty"`        // why there is no connection
+	LoginURL      string     `json:"login_url,omitempty"`
+	Server        string     `json:"server,omitempty"`
+	Addresses     []string   `json:"addresses,omitempty"`
+	Routes        []string   `json:"routes,omitempty"`
+	DNS           []string   `json:"dns,omitempty"`
+	KeyExchange   string     `json:"key_exchange,omitempty"`
+	Expires       int64      `json:"expires,omitempty"`
+	Register      bool       `json:"register,omitempty"`   // CmdRegister works
+	Biometrics    []string   `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
+	LastHandshake int64      `json:"last_handshake,omitempty"`
+	Rx            uint64     `json:"rx"`
+	Tx            uint64     `json:"tx"`
 }
 
 type Response struct {
@@ -114,6 +150,8 @@ type Response struct {
 	URL         string   `json:"url,omitempty"`
 	Message     []byte   `json:"message,omitempty"`     // to be signed, of CmdBiometric
 	Credentials [][]byte `json:"credentials,omitempty"` // of CmdBiometric, CmdSecurityKeys
+
+	Log []LogEntry `json:"log,omitempty"` // of CmdLog
 
 	// Of an import: the name of the new profile, and the settings that are
 	// ignored.
@@ -145,6 +183,7 @@ func Serve(l net.Listener, handle func(*Request) *Response) error {
 				return
 			}
 			c.SetDeadline(time.Now().Add(2 * time.Minute))
+			req.Admin = req.Command == CmdLog && isAdmin(c)
 			if err := json.NewEncoder(c).Encode(handle(&req)); err != nil {
 				log.Printf("ipc: %v", err)
 			}

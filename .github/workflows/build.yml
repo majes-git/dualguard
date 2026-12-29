@@ -83,7 +83,7 @@ jobs:
       - run: go build -o bin/ ./cmd/dualguard-server ./test/server ./test/biometric
       - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
       - name: Smoke test of the installed service
-        run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
+        run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
       - name: Without a security key
         run: echo '{"action":"find"}' | /Library/PrivilegedHelperTools/io.github.majes-git.dualguard security-key-helper | tee /dev/stderr | grep "there is no security key"
       - name: Update while the old service takes long to stop

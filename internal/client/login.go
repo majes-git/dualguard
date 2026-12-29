@@ -6,10 +6,10 @@ import (
 	"crypto/mlkem"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/biometric"
@@ -129,6 +129,9 @@ func resolve(ctx context.Context, endpoint string) (netip.AddrPort, error) {
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		stepsOf(ctx).info("DNS: %s has the address %s", host, strings.Join(texts(addrs), ", "))
+	}
 	best := addrs[0].Unmap()
 	for _, a := range addrs {
 		if a = a.Unmap(); a.Is4() { // works in more networks
@@ -155,9 +158,11 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	if p.Fallback == "" {
+		stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
 		resp, err := way.login(ctx, way.LoginEndpoint, req, connectTimeout)
 		return resp, way, err
 	}
+	stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
 	resp, err := way.login(ctx, way.LoginEndpoint, req, udpTimeout)
 	if !errors.Is(err, errNoHandshake) {
 		return resp, way, err
@@ -166,7 +171,7 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 		way.TLS = true
 		return resp, way, err
 	}
-	log.Printf("%v", err)
+	stepsOf(ctx).warn("%v", err)
 	resp, err = way.login(ctx, way.LoginEndpoint, req, connectTimeout) // maybe it was only slow
 	return resp, way, err
 }
@@ -175,6 +180,7 @@ func (w *path) loginOverTLS(ctx context.Context, req *proto.Request) (*proto.Res
 	if err := w.resolveFallback(ctx); err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
 	}
+	stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", w.FallbackAddress)
 	r, err := relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
@@ -214,6 +220,7 @@ func (w *path) login(ctx context.Context, endpoint netip.AddrPort, req *proto.Re
 	if !tunnel.WaitForHandshake(ctx, timeout) {
 		return nil, errNoHandshake
 	}
+	stepsOf(ctx).info("key exchange with the login port of the server is complete")
 	conn, err := tunnel.Dial(ctx, netip.AddrPortFrom(proto.LoginServerAddr, proto.Port))
 	if err != nil {
 		return nil, ErrUnreachable
