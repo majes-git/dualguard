@@ -88,6 +88,7 @@ if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
 ran "PreUp PostUp dualguard PreDown PostDown"
 echo "the steps for the main window"
 "$biometric" - log 0 | tee "$tmp/steps"
+[[ -z ${MSYSTEM:-} ]] || grep "the metric of the tunnel is 100 (IPv4).*, set by the server" "$tmp/steps" || { echo "FAILED: no metric in the log"; exit 1; }
 for step in ":error: the code is wrong" "key exchange with the server is complete" "smoke:output: password: (hidden)" "PreUp: command 2 returned 0" "smoke:: connected" "the tunnel is down"; do
 	grep -qF -- "$step" "$tmp/steps" || { echo "FAILED: no step $step"; exit 1; }
 done
