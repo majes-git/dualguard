@@ -2,9 +2,6 @@ package main
 
 import (
 	"fmt"
-	"image"
-	"image/color"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -16,31 +13,6 @@ import (
 	"github.com/majes-git/dualguard/internal/ipc"
 	"golang.org/x/sys/windows/registry"
 )
-
-// led draws a round lamp of 16 pixels, in more detail for large screens.
-func led(c color.NRGBA) (*walk.Icon, error) {
-	const scale, size = 4, 64
-	im := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := range size {
-		for x := range size {
-			distance := math.Hypot(float64(x)+0.5-size/2, float64(y)+0.5-size/2)
-			c.A = uint8(255 * min(max(5*scale-distance+0.5, 0), 1))
-			im.SetNRGBA(x, y, c)
-		}
-	}
-	return walk.NewIconFromImageForDPI(im, scale*96)
-}
-
-func (a *app) createLEDs() error {
-	for name, c := range map[string]color.NRGBA{"green": {R: 40, G: 167, B: 69}, "orange": {R: 240, G: 140}, "grey": {R: 170, G: 170, B: 170}} {
-		icon, err := led(c)
-		if err != nil {
-			return err
-		}
-		a.leds[name] = icon
-	}
-	return nil
-}
 
 func (a *app) led(profile string) *walk.Icon {
 	switch {
