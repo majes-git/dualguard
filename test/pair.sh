@@ -222,9 +222,37 @@ wait_for 10 "it does not start" has 1 ready
 known 1 pair && known 2 pair || fail "users are missing"
 [[ $(key 1) == $(key 2) ]] || fail "different keys"
 for n in 1 2; do grep -q public_key "$tmp/$n/state/biometrics.json" || fail "server $n has lost the biometric key"; done
+[[ -z ${NODE_PATH:-} ]] || for n in 1 2; do grep -q publicKey "$tmp/$n/state/passkeys.json" || fail "server $n has lost the passkey"; done
+
+step "a reset on one server makes everything invalid on both"
+"$bin/dualguard" down || true
+"$bin/biometric" "$tmp/biometric" up pair
+reach >/dev/null || fail "not reachable"
+wait_for 5 "the session is missing" connected 1 pair
+manage 1 user reset pair --out reset.dualguard >/dev/null
+for n in 1 2; do
+	disconnected $n pair || fail "the session continues on server $n"
+	! grep -q public_key "$tmp/$n/state/biometrics.json" || fail "server $n still has the biometric key"
+	! grep -qs publicKey "$tmp/$n/state/passkeys.json" || fail "server $n still has the passkey"
+done
+! reach || fail "still reachable after the reset"
+"$bin/dualguard" down || true
+for n in 1 2; do
+	use $n
+	if "$bin/dualguard" up pair --code "$(code)" >/dev/null 2>&1; then fail "the old profile works on server $n"; fi
+done
+"$bin/dualguard" remove pair
+mv "$tmp/reset.dualguard" "$tmp/pair.dualguard"
+"$bin/dualguard" import "$tmp/pair.dualguard" >/dev/null
+if "$bin/biometric" "$tmp/biometric" up pair 2>/dev/null; then fail "the old biometric key works with the new profile"; fi
+"$bin/dualguard" up pair --code "$(code)" >/dev/null
+reach >/dev/null || fail "not reachable with the new profile"
+
+step "a biometric key is removed on both"
+wait_for 70 "the key is refused" register
+wait_for 5 "the key is missing" grep -q public_key "$tmp/1/state/biometrics.json"
 manage 1 user biometrics pair --remove all
 wait_for 5 "the removed key is still on the other server" bash -c "! grep -q public_key '$tmp/2/state/biometrics.json'"
-[[ -z ${NODE_PATH:-} ]] || for n in 1 2; do grep -q publicKey "$tmp/$n/state/passkeys.json" || fail "server $n has lost the passkey"; done
 
 step "a different certificate"
 stop 1 TERM

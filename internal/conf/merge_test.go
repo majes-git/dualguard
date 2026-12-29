@@ -56,6 +56,23 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+// Whoever has the old keys must stay out, whatever else has changed.
+func TestMergeNewKeys(t *testing.T) {
+	user := func(lines string) []byte { return []byte("[Server]\nPrivateKey = k\n\n[User]\nName = a\n" + lines) }
+	base, reset := user("PublicKey = m\n"), ""
+	for _, key := range []string{"b", "z"} { // before and after the old one
+		reset = "PublicKey = " + key + "\n"
+		for _, other := range []string{"PublicKey = m\nDisabled = yes\n", "PublicKey = m\nTOTP = 2\n"} {
+			for i, sides := range [][2]string{{reset, other}, {other, reset}} {
+				got, err := Merge(base, user(sides[0]), user(sides[1]))
+				if err != nil || !strings.Contains(string(got), reset) || strings.Contains(string(got), "= m") {
+					t.Errorf("side %d: got %s, %v", i, got, err)
+				}
+			}
+		}
+	}
+}
+
 func TestMergeUnrelated(t *testing.T) {
 	empty, used := mergeText("x"), mergeText("k", "a=1")
 	for _, pair := range [][2][]byte{{nil, used}, {used, nil}, {empty, used}, {used, empty}} {

@@ -85,6 +85,13 @@ type apiUser struct {
 	BytesSent     uint64           `json:"bytes_sent"`
 }
 
+// userAccess is a user with new credentials. The API shows them only once.
+type userAccess struct {
+	*apiUser
+	Profile string `json:"profile"`
+	TOTPURL string `json:"totp_url,omitempty"`
+}
+
 // syncState is everything a standby server needs.
 type syncState struct {
 	Config     string          `json:"config"`
@@ -196,11 +203,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		u, err := d.user(req.Name)
-		return http.StatusCreated, struct {
-			*apiUser
-			Profile string `json:"profile"`
-			TOTPURL string `json:"totp_url,omitempty"`
-		}{u, string(created.profile), created.totpURL}, err
+		return http.StatusCreated, userAccess{u, string(created.profile), created.totpURL}, err
 	})
 	handle("PATCH /v1/users/{name}", func(r *http.Request) (int, any, error) {
 		req := struct {
@@ -229,6 +232,31 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		return http.StatusNoContent, nil, d.reload()
+	})
+	// For a lost device: nothing that the user had before works any longer.
+	handle("POST /v1/users/{name}/reset", func(r *http.Request) (int, any, error) {
+		req := struct {
+			Language string `json:"language"` // of the comments in the profile
+		}{}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil && err != io.EOF { // the body is optional
+			return 0, nil, inputError{err}
+		}
+		german, err := isGerman(req.Language)
+		if err != nil {
+			return 0, nil, err
+		}
+		name := r.PathValue("name")
+		reset, err := resetUser(name, german)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := d.reload(); err != nil {
+			return 0, nil, err
+		}
+		u, err := d.user(name)
+		return http.StatusOK, userAccess{u, string(reset.profile), reset.totpURL}, err
 	})
 	handle("POST /v1/users/{name}/totp", func(r *http.Request) (int, any, error) {
 		url, err := resetTOTP(r.PathValue("name"))
