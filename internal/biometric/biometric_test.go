@@ -17,6 +17,15 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
+func add(t *testing.T, s *Service, user wgtypes.Key, public []byte, name string, now time.Time) (*Info, error) {
+	t.Helper()
+	key, err := s.Check(TouchID, public, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Add(user, key, name)
+}
+
 func TestService(t *testing.T) {
 	server, user, other := wgtypes.Key{1}, wgtypes.Key{2}, wgtypes.Key{3}
 	file := filepath.Join(t.TempDir(), "biometrics.json")
@@ -42,7 +51,7 @@ func TestService(t *testing.T) {
 	private, public := newKey()
 	now := time.Now()
 	s := open(file, server)
-	if _, err := s.Add(user, TouchID, public, "Mac", now); err != nil {
+	if _, err := add(t, s, user, public, "Mac", now); err != nil {
 		t.Fatal(err)
 	}
 	s = open(file, server) // like a restart
@@ -99,7 +108,7 @@ func TestService(t *testing.T) {
 
 	for range maxKeys {
 		_, public := newKey()
-		if _, err := s.Add(user, TouchID, public, "", now); err != nil {
+		if _, err := add(t, s, user, public, "", now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -137,7 +146,7 @@ func TestChangedAfterSave(t *testing.T) {
 		}
 		seen = append(seen, len(saved.List(user)))
 	}
-	if _, err := s.Add(user, TouchID, public, "Mac", time.Now()); err != nil {
+	if _, err := add(t, s, user, public, "Mac", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Remove(user, ""); err != nil {

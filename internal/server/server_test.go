@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/mlkem"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
@@ -363,6 +364,11 @@ func TestBiometricLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hello, err := x509.MarshalPKIXPublicKey(must(rsa.GenerateKey(rand.Reader, 2048)).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.biometrics.RequireTPM.Store(true)
 	for _, test := range []struct {
 		name, want string
 		change     func(*proto.Request)
@@ -371,6 +377,11 @@ func TestBiometricLogin(t *testing.T) {
 		{"unknown kind", proto.ErrBadRequest, func(r *proto.Request) { r.KeyKind = "nose" }},
 		{"no key", proto.ErrBadRequest, func(r *proto.Request) { r.BiometricKey = nil }},
 		{"other curve", proto.ErrBadRequest, func(r *proto.Request) { r.BiometricKey = other }},
+		{"Windows Hello without a proof", proto.ErrNoTPM, func(r *proto.Request) { r.KeyKind, r.BiometricKey = biometric.WindowsHello, hello }},
+		{"Windows Hello with a wrong proof", proto.ErrNoTPM, func(r *proto.Request) {
+			r.KeyKind, r.BiometricKey = biometric.WindowsHello, hello
+			r.Attestation, r.AttestationChain = make([]byte, 2<<10), make([]byte, 50<<10) // larger than a real one
+		}},
 		{"wrong code", proto.ErrWrongCode, func(r *proto.Request) { r.Code = "000000" }},
 	} {
 		if got := register(test.change); got != test.want {

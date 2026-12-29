@@ -41,7 +41,7 @@ const texts = {
   linkHint: tr("The link works once, for 24 hours or until the server restarts. Send it over a secure channel.", "Der Link gilt einmal, 24 Stunden lang oder bis zum Neustart des Servers. Schicke ihn über einen sicheren Weg."),
   passkeyLink: tr("Create link", "Link erzeugen"),
   passkeyRemove: tr("Delete passkeys…", "Passkeys löschen…"),
-  biometrics: tr("Touch ID", "Touch ID"),
+  biometrics: tr("Touch ID and Windows Hello", "Touch ID und Windows Hello"),
   biometricsText: tr("These computers confirm the login themselves. The user sets this up in the app.", "Diese Computer bestätigen die Anmeldung selbst. Der Benutzer richtet das in der App ein."),
   kick: tr("End session", "Sitzung beenden"),
   disable: tr("Disable…", "Sperren…"),
@@ -212,11 +212,13 @@ function state(u) {
   return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
 }
 
+const kindName = (key) => ({ touch_id: "Touch ID", windows_hello: "Windows Hello" })[key.kind] || key.kind;
+
 function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");
   const list = u.totp ? ["TOTP"] : [];
   if (u.passkeys) list.push(u.passkeys === 1 ? "1 Passkey" : `${u.passkeys} Passkeys`);
-  if (u.biometric_keys.length) list.push("Touch ID");
+  list.push(...new Set(u.biometric_keys.map(kindName)));
   return list.join(", ") || tr("none", "keiner");
 }
 
@@ -308,7 +310,8 @@ function renderFacts() {
     const button = make("button", tr("Delete…", "Löschen…"));
     button.setAttribute("aria-label", tr(`Delete ${key.name}`, `${key.name} löschen`));
     button.addEventListener("click", () => act($("user"), () => removeBiometric(u.name, key)));
-    row.append(make("span", tr(`${key.name}, since ${time(key.added)}`, `${key.name}, seit ${time(key.added)}`)), button);
+    const unproved = key.kind === "windows_hello" && !key.tpm ? tr(", without proof from the TPM", ", ohne Nachweis vom TPM") : "";
+    row.append(make("span", tr(`${key.name}, ${kindName(key)} since ${time(key.added)}`, `${key.name}, ${kindName(key)} seit ${time(key.added)}`) + unproved), button);
     return row;
   }));
   $("biometric-list").dataset.keys = keys;
@@ -406,7 +409,7 @@ onUser("passkey-remove", async (name) => {
 
 async function removeBiometric(name, key) {
   if (!await ask(
-    tr(`Delete Touch ID of ${key.name}?`, `Touch ID von ${key.name} löschen?`),
+    tr(`Delete ${kindName(key)} of ${key.name}?`, `${kindName(key)} von ${key.name} löschen?`),
     tr("The user can no longer log in with it.", "Der Benutzer kann sich damit nicht mehr anmelden."),
     tr("Delete", "Löschen"))) return;
   await request("DELETE", userPath(name, "/biometric-keys/" + encodeURIComponent(key.id)));

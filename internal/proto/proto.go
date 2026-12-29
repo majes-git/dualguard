@@ -31,8 +31,8 @@ import (
 
 const (
 	Version        = 1
-	Port           = 51821 // TCP port of the service inside the tunnels
-	MaxMessageSize = 16 << 10
+	Port           = 51821    // TCP port of the service inside the tunnels
+	MaxMessageSize = 96 << 10 // the proof from a TPM has a revocation list
 	Timeout        = 10 * time.Second
 	LoginMTU       = 1280
 	MaxMetric      = 9999
@@ -51,7 +51,7 @@ const (
 	TypeRegister = "register"
 
 	// TypeBiometric asks for a challenge that a computer signs for its login
-	// after it has checked the user, for example a Mac with Touch ID.
+	// after it has checked the user, for example with Touch ID.
 	// TypeRegisterBiometric adds the key for that. It needs a session and a new
 	// code. Older servers answer both with ErrBadRequest.
 	TypeBiometric         = "biometric"
@@ -65,6 +65,7 @@ const (
 	ErrLocked      = "locked"
 	ErrNoPasskey   = "no_passkey"
 	ErrNoBiometric = "no_biometric" // the server does not know the key of this computer
+	ErrNoTPM       = "no_tpm"       // the key of Windows Hello has no proof from the TPM
 	ErrNoCode      = "no_code"      // the user can only use a passkey
 	ErrNoSession   = "no_session"
 	ErrBadRequest  = "bad_request"
@@ -84,6 +85,8 @@ type Request struct {
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`          // register_biometric, see package biometric
+	Attestation      []byte `json:"attestation,omitempty"`       // register_biometric, proof from the TPM
+	AttestationChain []byte `json:"attestation_chain,omitempty"` // register_biometric, certificates for that
 	Challenge        []byte `json:"challenge,omitempty"`         // login with biometrics, instead of the code
 	Signature        []byte `json:"signature,omitempty"`         // login with biometrics, of BiometricMessage
 	Device           string `json:"device,omitempty"`            // register_biometric, name of the computer

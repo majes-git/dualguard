@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/server"
 	"github.com/skip2/go-qrcode"
@@ -35,8 +36,8 @@ const usage = `Usage: dualguard-server COMMAND
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
   user biometrics NAME [--remove ID|all]
-                         list the computers that log in with Touch ID, or delete
-                         one or all of them
+                         list the computers that log in with Touch ID or
+                         Windows Hello, or delete one or all of them
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
@@ -215,6 +216,9 @@ SessionLifetime = 12h
 #WebURL = https://%s
 # The VPN over TLS on TCP port 443, for clients in networks that block UDP.
 #Fallback = yes
+# Windows Hello needs a key in the TPM, and the TPM has to prove that. With "no",
+# computers without such a proof can also use it.
+#RequireTPM = yes
 # REST API for the users and for a standby server. It needs a certificate.
 #APIListen = :8444
 #APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
@@ -356,7 +360,11 @@ func biometrics(name string, remove string) error {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
 		fmt.Fprintln(w, "ID\tKIND\tCOMPUTER\tADDED")
 		for _, key := range u.Biometrics {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", key.ID, key.Kind, key.Name, key.Added.Local().Format(time.DateTime))
+			kind := key.Kind
+			if kind == biometric.WindowsHello && !key.TPM {
+				kind += " (no TPM)"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", key.ID, kind, key.Name, key.Added.Local().Format(time.DateTime))
 		}
 		return w.Flush()
 	}
