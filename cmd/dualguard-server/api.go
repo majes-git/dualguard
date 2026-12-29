@@ -33,7 +33,8 @@ type vpn interface {
 type daemon struct {
 	server    vpn
 	tokens    atomic.Pointer[[]*conf.Token]
-	admin     atomic.Pointer[conf.Admin] // of the management UI, may be nil
+	admin     atomic.Pointer[conf.Admin]  // of the management UI, may be nil
+	config    atomic.Pointer[conf.Server] // what the server works with
 	reloading sync.Mutex
 	changed   func() // waits for the other server of a pair, may be nil
 }
@@ -42,6 +43,7 @@ func newDaemon(s vpn, c *conf.Server) *daemon {
 	d := &daemon{server: s}
 	d.tokens.Store(&c.Tokens)
 	d.admin.Store(c.Admin)
+	d.config.Store(c)
 	return d
 }
 
@@ -64,7 +66,23 @@ func (d *daemon) apply() error {
 	}
 	d.tokens.Store(&c.Tokens)
 	d.admin.Store(c.Admin)
-	return d.server.Reload(c)
+	if err := d.server.Reload(c); err != nil {
+		return err
+	}
+	d.config.Store(reloaded(d.config.Load(), c))
+	return nil
+}
+
+// reloaded returns the configuration after server.Reload. Everything else in
+// next only applies after a restart.
+func reloaded(running, next *conf.Server) *conf.Server {
+	c := *running
+	if next.TunnelKey != (wgtypes.Key{}) {
+		c.TunnelKey = next.TunnelKey
+	}
+	c.RequireTPM = next.RequireTPM
+	c.Admin, c.Tokens, c.Users = next.Admin, next.Tokens, next.Users
+	return &c
 }
 
 // apiUser is a user in the API.
