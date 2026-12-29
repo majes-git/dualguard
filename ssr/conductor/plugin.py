@@ -11,16 +11,27 @@ FILE is the configuration, in JSON or, for generate_pillar, in XML.
 """
 
 import argparse
+import base64
+import hashlib
 import ipaddress
 import json
 import logging
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ElementTree
 
 NAME = "dualguard"  # also the interface and its network namespace
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
+# Certificates and keys that the conductor made for the REST API, by router.
+CERTIFICATE_DIR = pathlib.Path("/etc/128technology/dualguard-certificates")
+CERTIFICATE_DAYS = 3650
+RENEW_DAYS = 365  # only a commit renews, so this is early
+# The public keys of the routers, which are Salt minions.
+MINION_DIRS = [pathlib.Path(p) for p in (
+    "/etc/128technology/salt/pki/master/minions", "/etc/salt/pki/master/minions")]
 LOG_FILE = pathlib.Path("/var/log/128technology/plugins/dualguard.log")
 DEFAULTS = {
     "enabled": True,
@@ -64,6 +75,12 @@ class Settings:
     def subnet(self):
         """The network of the users."""
         return ipaddress.ip_network(self["tunnel-subnet"], strict=False)
+
+    @property
+    def own_certificate(self):
+        """Whether the administrator puts a certificate on the router. Browsers
+        only accept passkeys with one that they trust."""
+        return self["passkey"] or any(self[n] != DEFAULTS[n] for n in ("tls-cert", "tls-key"))
 
     def loopback(self, number):
         """The addresses of the SSR and of the server on a node, 0 or 1."""
@@ -184,6 +201,97 @@ def generate_config(config):
     return operations
 
 
+def openssl(*args, data=None):
+    result = subprocess.run(["openssl"] + [str(a) for a in args], input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise RuntimeError("openssl %s: %s" % (args[0], result.stderr.decode(errors="replace").strip()))
+    return result.stdout
+
+
+def write(path, text, mode):
+    """Replaces a file at once."""
+    new = path.with_name("." + path.name + ".new")
+    if new.exists():
+        new.unlink()
+    with os.fdopen(os.open(str(new), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as f:
+        f.write(text)
+    new.replace(path)
+
+
+def certificate(name, s):
+    """Returns the files with the certificate and the key for the REST API of a
+    router. The key always stays the same, because the nodes recognize each
+    other by it. A new endpoint or service-address needs a new certificate."""
+    CERTIFICATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cert, key, names_file = (CERTIFICATE_DIR / (name + suffix) for suffix in (".pem", ".key", ".names"))
+    addresses = [str(ipaddress.ip_interface(a).ip) for a in s["service-address"]]
+    if is_address(s["endpoint"]):
+        addresses.insert(0, str(ipaddress.ip_address(s["endpoint"])))
+    names = ["IP:" + a for a in dict.fromkeys(addresses)]
+    if not is_address(s["endpoint"]):
+        names.insert(0, "DNS:" + s["endpoint"])
+    names = ",".join(names)
+
+    current = cert.exists() and names_file.exists() and names_file.read_text() == names
+    if not key.exists():
+        current = False
+        write(key, openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                           "-pkeyopt", "ec_param_enc:named_curve"), 0o600)
+    if current:
+        try:
+            openssl("x509", "-in", cert, "-noout", "-checkend", RENEW_DAYS * 86400)
+        except RuntimeError:
+            current = False
+    if not current:
+        with tempfile.NamedTemporaryFile("w", suffix=".cnf") as f:
+            f.write("""[req]
+distinguished_name = name
+x509_extensions = extensions
+prompt = no
+[name]
+CN = DualGuard REST API
+[extensions]
+subjectAltName = %s
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+""" % names)
+            f.flush()
+            write(cert, openssl("req", "-x509", "-new", "-sha256", "-key", key, "-days", CERTIFICATE_DAYS,
+                                "-config", f.name), 0o644)
+        write(names_file, names.encode(), 0o644)
+        log.info("new certificate for %s: %s", name, names)
+    return cert, key
+
+
+def encrypted_certificate(name, s, asset, old):
+    """Returns the certificate, and its key so that only this node can read it."""
+    cert, key = certificate(name, s)
+    result = {"certificate": cert.read_text(), "key": None}
+    public = next((d / asset for d in MINION_DIRS if (d / asset).is_file()), None)
+    if not public:
+        log.warning("the Salt key of %s is unknown", asset)
+        return result
+    # The result is different each time, so keep it while nothing has changed.
+    source = hashlib.sha256(public.read_bytes() + key.read_bytes()).hexdigest()
+    result["source"] = source
+    if (old or {}).get("source") == source and old.get("key"):
+        result["key"] = old["key"]
+        return result
+    der = openssl("pkcs8", "-topk8", "-nocrypt", "-in", key, "-outform", "DER")
+    with tempfile.NamedTemporaryFile() as f:
+        # Some versions of Salt leave out the last line break or add spaces.
+        f.write(public.read_bytes().strip() + b"\n")
+        f.flush()
+        result["key"] = base64.b64encode(openssl(
+            "pkeyutl", "-encrypt", "-pubin", "-inkey", f.name, "-pkeyopt", "rsa_padding_mode:oaep",
+            "-pkeyopt", "rsa_oaep_md:sha256", "-pkeyopt", "rsa_mgf1_md:sha256", data=der)).decode()
+    return result
+
+
 def generate_pillar(config):
     """Writes the settings of all nodes and returns the asset IDs with changes."""
     changed = []
@@ -194,19 +302,23 @@ def generate_pillar(config):
         for node in router.get("node", []):
             if not node.get("asset-id"):
                 continue
+            path = DATA_DIR / (node["asset-id"] + ".sls")
+            before = path.read_text() if path.exists() else None
             data = {}
             if s:
                 data["server"] = server_settings(s)
                 data["tls"] = [s["tls-cert"], s["tls-key"]]
+                if not s.own_certificate:
+                    old = json.loads(before).get("certificate") if before else None
+                    data["certificate"] = encrypted_certificate(router["name"], s, node["asset-id"], old)
                 for other in s.nodes:
                     if other["name"] != node["name"]:
                         data["pair"] = [
                             {"node": n["name"], "address": control_address(n)} for n in (node, other)
                         ]
-            path = DATA_DIR / (node["asset-id"] + ".sls")
             text = json.dumps(data, indent=2, sort_keys=True) + "\n"  # JSON is also YAML
-            if not path.exists() or path.read_text() != text:
-                # Every router can read these files, so no secrets belong here.
+            if before != text:
+                # Every router can read these files, so secrets must be encrypted.
                 path.write_text(text)
                 changed.append(node["asset-id"])
     return changed

@@ -17,7 +17,7 @@ systemctl restart 128T
 
 Das Paket enthält den Server. Die Router bekommen ihn vom Conductor und brauchen dafür kein Internet.
 
-**2. Zertifikat und Schlüssel auf den Router legen**, für Passkeys und die REST-API. Bei einem HA-Router kommen dieselben Dateien auf beide Nodes.
+**2. Nur für Passkeys: Zertifikat und Schlüssel auf den Router legen.** Ohne Passkeys kannst du das überspringen, dann [erzeugt der Conductor ein Zertifikat](#zertifikat-der-rest-api) für die REST-API. Bei einem HA-Router kommen dieselben Dateien auf beide Nodes.
 
 ```sh
 mkdir -p /etc/tls
@@ -76,7 +76,7 @@ Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 84
 | `tunnel-tenant` | erforderlich | Tenant der Benutzer |
 | `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server. Der zweite Node benutzt das nächste Netz gleicher Größe |
 | `passkey` | `false` | [Passkeys](../README.md#passkeys) erlauben. Öffnet TCP 443 |
-| `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router |
+| `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router. Fehlen sie, gilt ohne Passkeys das [Zertifikat vom Conductor](#zertifikat-der-rest-api) |
 
 Unter `advanced`:
 
@@ -96,6 +96,21 @@ Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer ku
 
 Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
 
+## Zertifikat der REST-API
+
+Sind Passkeys aus und weder `tls-cert` noch `tls-key` gesetzt, erzeugt der Conductor beim Commit für jeden Router ein eigenes Zertifikat und verteilt es an alle Nodes. Es gilt für `endpoint` und alle Adressen in `service-address`. Liegen auf dem Router schon Dateien am Standardort, benutzt er weiter diese. Passkeys brauchen immer ein eigenes Zertifikat, weil die Browser dem vom Conductor nicht vertrauen.
+
+**Dem Zertifikat vertrauen:** Kopiere `/etc/128technology/dualguard-certificates/ROUTER.pem` vom Conductor zum Verwaltungsprogramm und trage die Datei dort als vertrauenswürdiges Zertifikat (CA) ein. Sie ist nicht geheim. Mit `curl` sieht das so aus:
+
+```sh
+curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.10:8444/v1/users
+```
+
+- **Schlüssel:** Er liegt in `ROUTER.key` neben dem Zertifikat, nur für root lesbar. Zu den Nodes kommt er verschlüsselt. Lesen kann ihn nur der jeweilige Node mit seinem Salt-Schlüssel.
+- **Laufzeit:** Das Zertifikat gilt zehn Jahre. Im letzten Jahr erneuert es der nächste Commit. Auch eine andere Adresse oder ein anderer `endpoint` führt zu einem neuen Zertifikat, das du wieder kopieren musst. Der Schlüssel bleibt dabei gleich.
+- **Neuer Schlüssel:** Lösche auf dem Conductor `ROUTER.pem` und `ROUTER.key`, ändere etwas an der Konfiguration und führe den Commit aus.
+- **Zwei Conductor-Knoten:** Beide brauchen denselben Schlüssel. Kopiere nach dem ersten Commit das Verzeichnis `/etc/128technology/dualguard-certificates` vom einen auf den anderen und führe noch einen Commit mit einer Änderung aus. Sonst bekommen die Nodes je nach Conductor verschiedene Zertifikate und erkennen einander nicht.
+
 ## Zustand
 
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dualguard` zeigt den Zustand.
@@ -106,7 +121,7 @@ Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-RO
 
 Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Einstellung. Beide Server haben dieselben Schlüssel, Benutzer, Passkeys und Sitzungen und tauschen Änderungen sofort aus. Es ist deshalb egal, auf welchem Node du etwas änderst und zu welchem der SSR einen Client leitet. Fällt ein Node aus, macht der Client nach etwa 15 Sekunden mit dem anderen weiter, ohne neue Anmeldung.
 
-- Auf beiden Nodes müssen dieselben Dateien für `tls-cert` und `tls-key` liegen. Die Server erkennen einander am Schlüssel des Zertifikats. Tausche den Schlüssel deshalb auf beiden kurz nacheinander.
+- Eigene Dateien für `tls-cert` und `tls-key` müssen auf beiden Nodes gleich sein. Die Server erkennen einander am Schlüssel des Zertifikats. Tausche den Schlüssel deshalb auf beiden kurz nacheinander.
 - Die Nodes erreichen sich über das Interface, über das sie auch sonst miteinander sprechen (`forwarding false`, Typ `fabric` oder `shared`), auf TCP-Port 8446. In firewalld gibt das Plugin den Port für den anderen Node frei.
 - Bei der ersten Einrichtung wartet jeder Node auf den anderen, bevor es neue Schlüssel gibt. So lange ist der Zustand `starting`.
 - Ein neuer oder ausgetauschter Node bekommt alles vom anderen.
@@ -116,7 +131,7 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 
 - **Neue Version:** Installiere das neue Paket auf dem Conductor und starte `128T` neu. Die Router bekommen den neuen Server vom Conductor.
 - **Image-Upgrade des SSR:** Das Plugin meldet seine Dateien an, damit das Upgrade sie übernimmt, auf den Routern auch Schlüssel und Benutzer. Das ist nicht getestet. Sichere vorher auf den Routern `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` und exportiere die Konfiguration. Nach einem Upgrade des Conductors installierst du das Paket erneut.
-- **Entfernen:** Lösche `dualguard` aus allen Routern und führe den Commit aus. Erst wenn der State überall angewendet ist, folgen auf dem Conductor `dnf remove 128T-dualguard` und ein Neustart von `128T`. `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` bleiben auf den Routern liegen.
+- **Entfernen:** Lösche `dualguard` aus allen Routern und führe den Commit aus. Erst wenn der State überall angewendet ist, folgen auf dem Conductor `dnf remove 128T-dualguard` und ein Neustart von `128T`. `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` bleiben auf den Routern liegen, `/etc/128technology/dualguard-certificates` auf dem Conductor.
 
 ## Umstieg von TunSafe
 

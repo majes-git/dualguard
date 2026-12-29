@@ -17,7 +17,7 @@ systemctl restart 128T
 
 The package contains the server. The routers get it from the conductor and need no Internet access for it.
 
-**2. Put the certificate and its key on the router**, for passkeys and the REST API. On an HA router, the same files go on both nodes.
+**2. Only for passkeys: put the certificate and its key on the router.** Without passkeys you can skip this, and the [conductor makes a certificate](#certificate-of-the-rest-api) for the REST API. On an HA router, the same files go on both nodes.
 
 ```sh
 mkdir -p /etc/tls
@@ -76,7 +76,7 @@ Everything else is then done through the [REST API](../README.en.md#rest-api) on
 | `tunnel-tenant` | required | Tenant of the users |
 | `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server. The second node uses the next network of the same size |
 | `passkey` | `false` | Allow [passkeys](../README.en.md#passkeys). Opens TCP 443 |
-| `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router |
+| `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router. If they are missing and passkeys are off, the [certificate from the conductor](#certificate-of-the-rest-api) is used |
 
 Below `advanced`:
 
@@ -96,6 +96,21 @@ A change restarts the server. Existing sessions continue after a short interrupt
 
 The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-ROUTER-api`. The first service is public. To change a generated element, set `override-generated true` on it.
 
+## Certificate of the REST API
+
+If passkeys are off and neither `tls-cert` nor `tls-key` is set, the conductor makes a certificate for each router on a commit and hands it out to all of its nodes. It is valid for `endpoint` and all addresses in `service-address`. If there already are files in the default place on the router, it keeps using those. Passkeys always need a certificate of your own, because browsers do not trust the one from the conductor.
+
+**Trusting the certificate:** Copy `/etc/128technology/dualguard-certificates/ROUTER.pem` from the conductor to the management tool and add the file there as a trusted certificate (CA). It is not secret. With `curl`, this looks like this:
+
+```sh
+curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.10:8444/v1/users
+```
+
+- **Key:** It is in `ROUTER.key` next to the certificate, and only root can read it. It is encrypted on its way to the nodes. Only the node itself can read it, with its Salt key.
+- **Validity:** The certificate is valid for ten years. In the last year, the next commit renews it. A different address or `endpoint` also leads to a new certificate, which you have to copy again. The key stays the same.
+- **New key:** Delete `ROUTER.pem` and `ROUTER.key` on the conductor, change something in the configuration and commit.
+- **Two conductor nodes:** Both need the same key. After the first commit, copy the directory `/etc/128technology/dualguard-certificates` from one to the other and commit another change. Otherwise the nodes get different certificates depending on the conductor and do not recognize each other.
+
 ## State
 
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` lists the users, `show device-interface router ROUTER name dualguard` shows the state.
@@ -106,7 +121,7 @@ The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-
 
 If the router has two nodes, the server runs on both. There is no setting for this. Both servers have the same keys, users, passkeys and sessions and exchange changes at once. So it does not matter on which node you change something and to which one the SSR sends a client. If a node fails, the client continues with the other one after about 15 seconds, without a new login.
 
-- Both nodes need the same files for `tls-cert` and `tls-key`. The servers recognize each other by the key of the certificate. So replace the key on both shortly after one another.
+- Your own files for `tls-cert` and `tls-key` must be the same on both nodes. The servers recognize each other by the key of the certificate. So replace the key on both shortly after one another.
 - The nodes reach each other through the interface that they also use otherwise (`forwarding false`, type `fabric` or `shared`), on TCP port 8446. The plugin opens the port in firewalld for the other node.
 - At the first setup, each node waits for the other one before there are new keys. The state is `starting` until then.
 - A new or replaced node gets everything from the other one.
@@ -116,7 +131,7 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 - **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
-- **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers.
+- **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers, `/etc/128technology/dualguard-certificates` on the conductor.
 
 ## Migrating from TunSafe
 

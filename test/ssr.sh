@@ -38,11 +38,12 @@ unchanged() { apply $1; grep -q 'changed=' "$tmp/salt" && { cat "$tmp/salt"; fai
 
 node='{"name": "node0", "asset-id": "router"}'
 none='{"config": {"authority": {"router": [{"name": "r1", "node": ['$node']}]}}}'
+tls=', "tls-cert": "/etc/tls/cert.pem", "tls-key": "/etc/tls/key.pem"'
 config() { # SETTINGS [NODES]
 	cat <<-JSON
 		{"config": {"authority": {"router": [{"name": "r1", "node": [${2:-$node}],
 		"dualguard": {"endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"], "tunnel-subnet": "10.0.0.0/24",
-		"tunnel-tenant": "vpn", "tls-cert": "/etc/tls/cert.pem", "tls-key": "/etc/tls/key.pem"$1}}]}}}
+		"tunnel-tenant": "vpn"$tls$1}}]}}}
 	JSON
 }
 advanced() { echo ", \"advanced\": {\"issuer\": \"$1\", \"api-access\": [\"admin\"]}"; }
@@ -122,6 +123,49 @@ unchanged $one
 in_one systemctl is-active --quiet dualguard-server || fail "the server is gone"
 in_one mv /tmp/data $data
 unchanged $one
+
+echo "== passkeys need a certificate of the administrator"
+tls=""
+commit $one "$(config ', "passkey": true')" >/dev/null
+apply $one may-fail && fail "the state passed without a certificate"
+grep -q "tls.key is missing" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+
+echo "== the conductor makes a certificate"
+commit $one "$(config "$(advanced Other)")" >/dev/null
+apply $one may-fail && fail "the state passed without a Salt key"
+grep -q "did not know the Salt key" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+for box in $one $two; do # the conductor has accepted the router
+	docker exec $box sh -c 'cd /etc/salt/pki/minion 2>/dev/null || { mkdir -p /etc/salt/pki/minion && cd /etc/salt/pki/minion; }
+		[ -e minion.pem ] || openssl genrsa -out minion.pem 2048 2>/dev/null
+		mkdir -p /etc/128technology/salt/pki/master/minions && openssl rsa -in minion.pem -pubout -out /etc/128technology/salt/pki/master/minions/router 2>/dev/null'
+done
+commit $one "$(config "$(advanced Other)")" | grep -qx router || fail "the key was not reported"
+apply $one
+wait_for in_one dualguard-server status
+unchanged $one
+[[ $(in_one stat -c %a /etc/dualguard/conductor.key) == 600 ]] || fail "others can read the key"
+in_one grep -rq "PRIVATE KEY" /var/lib/128technology/plugins/salt/data && fail "every router can read the key"
+api() { # HOST, trusts only the certificate on the conductor
+	in_one curl -s -m 5 --cacert /etc/128technology/dualguard-certificates/r1.pem --connect-to $1:8444:169.254.141.6:8444 \
+		-H "Authorization: Bearer $token" https://$1:8444/v1/users
+}
+for host in vpn.example.com 203.0.113.10; do api $host | grep -q '"name":"alice"' || fail "the certificate is not valid for $host"; done
+
+echo "== a new address, without a restart"
+before=$(pid)
+commit $one "$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.113.11\/32"/')" >/dev/null
+apply $one
+api 203.0.113.11 | grep -q '"name":"alice"' || fail "the certificate has no new address"
+[[ $(pid) == "$before" ]] || fail "a new certificate restarts the server"
+
+echo "== files in the default place win"
+in_one sh -c 'cp /etc/tls/cert.pem /etc/dualguard/tls.certificate && cp /etc/tls/key.pem /etc/dualguard/tls.key'
+apply $one
+in_one grep -q "WebTLS = /etc/128technology/dualguard/tls.certificate" /etc/dualguard/local.conf || fail "the files are ignored"
+in_one rm /etc/dualguard/tls.certificate /etc/dualguard/tls.key
+apply $one
+docker cp -q $one:/etc/128technology/dualguard-certificates "$tmp/certificates" # both nodes have one conductor
+docker cp -q "$tmp/certificates/." $two:/etc/128technology/dualguard-certificates/
 
 echo "== a second node"
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $1; }
