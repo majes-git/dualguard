@@ -91,7 +91,7 @@ jobs:
       - name: Smoke test of the installed service
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
       - name: IPv4 and IPv6 in one client
-        run: sudo test/ipv6.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
+        run: sudo test/ipv6.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
       - name: Without a security key
         run: echo '{"action":"find"}' | /Library/PrivilegedHelperTools/io.github.majes-git.dualguard security-key-helper | tee /dev/stderr | grep "there is no security key"
       - name: Update while the old service takes long to stop

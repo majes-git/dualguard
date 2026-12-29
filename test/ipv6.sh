@@ -12,6 +12,8 @@ system=$(uname)
 if [[ -n ${MSYSTEM:-} ]]; then
 	system=Windows hosts=/c/Windows/System32/drivers/etc/hosts tmp=$(cygpath -m "$tmp")
 	adapter=$(powershell -c '(Get-NetIPConfiguration | ? IPv4DefaultGateway | select -First 1).InterfaceIndex' | tr -d '\r')
+elif [[ $system == Darwin ]]; then # lo0 does not count as a local network
+	adapter=$(route -n get default | sed -n 's/ *interface: //p')
 fi
 export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 cp "$hosts" "$tmp/hosts"
@@ -19,8 +21,8 @@ address() { # add|remove
 	case $system-$1 in
 	Linux-add) ip addr add $outer/64 dev lo nodad ;;
 	Linux-remove) ip addr del $outer/64 dev lo ;;
-	Darwin-add) ifconfig lo0 inet6 $outer prefixlen 64 alias ;;
-	Darwin-remove) ifconfig lo0 inet6 $outer -alias ;;
+	Darwin-add) ifconfig "$adapter" inet6 $outer prefixlen 64 alias ;;
+	Darwin-remove) ifconfig "$adapter" inet6 $outer -alias ;;
 	Windows-add) netsh interface ipv6 add address "$adapter" $outer/64 store=active ;;
 	Windows-remove) netsh interface ipv6 delete address "$adapter" $outer store=active ;;
 	esac
@@ -65,6 +67,7 @@ dns() {
 }
 
 address add
+sleep 2 # until the system has checked that nobody else has it
 printf '\n192.0.2.1 %s\n%s %s\n' $name $outer $name >>"$hosts" # nobody has 192.0.2.1
 "$cli" init --endpoint $name --address "10.99.0.1/24, $inner/64" --routes "0.0.0.0/0, ::/0" --dns "10.99.0.1, $inner"
 sed -i.bak 's/^SessionLifetime = .*/&\
