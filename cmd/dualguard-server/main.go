@@ -37,8 +37,8 @@ const usage = `Usage: dualguard-server COMMAND
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
   user biometrics NAME [--remove ID|all]
-                         list the computers that log in with Touch ID or
-                         Windows Hello, or delete one or all of them
+                         list the keys for Touch ID, Windows Hello and
+                         security keys, or delete one or all of them
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
