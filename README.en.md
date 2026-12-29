@@ -415,7 +415,7 @@ Everything else stays blocked, including DNS servers in the local network as lon
 
 ### Metric on Windows
 
-The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server.
+The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server. After connecting, the log of the main window has the metric in use and where it comes from.
 
 The full tunnel and its leak protection stay in place. If the VPN sets a DNS server, other DNS servers remain blocked with a full tunnel. Resolving names may then take a little longer. macOS and Linux ignore the metric.
 
