@@ -90,7 +90,7 @@ func TestOnDemandSelected(t *testing.T) {
 	if err := m.trust(guest.id(), "Guests", ipc.OnDemandSelected, true); err != nil {
 		t.Fatal(err)
 	}
-	if st := o.status(); !st.Selected || st.Trusted || len(st.Chosen) != 1 {
+	if st := o.status(); !st.Selected || st.Trusted || st.Network.Name != "Guests" || len(st.Chosen) != 1 {
 		t.Errorf("got %+v", st)
 	}
 	if o.wanted(now) != "" {

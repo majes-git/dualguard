@@ -237,6 +237,15 @@ func (o *onDemand) status() *ipc.OnDemand {
 	if st.Profile != "" && o.current.Gateway != "" {
 		st.Network = &ipc.Network{ID: o.current.id(), Name: o.current.label()}
 		st.Known, st.Trusted, st.Selected = o.current.MAC != "", contains(o.settings.Trusted, o.current), contains(o.settings.Chosen, o.current)
+		list := o.settings.Trusted
+		if st.Mode == ipc.OnDemandSelected {
+			list = o.settings.Chosen
+		}
+		for _, n := range list { // the user may have given it another name
+			if n.ID == st.Network.ID {
+				st.Network.Name = n.Name
+			}
+		}
 	}
 	return st
 }
