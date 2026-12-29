@@ -53,7 +53,7 @@ connect() { # FILE, like the WireGuard app
 		ip -n dev-phone link add wg0 type wireguard
 	fi
 	ip netns exec dev-phone wg setconf wg0 <(wg-quick strip "$1")
-	ip -n dev-phone addr add "$(sed -n 's/^Address = //p' "$1")" dev wg0
+	for address in $(sed -n 's/^Address = //p' "$1" | tr -d ,); do ip -n dev-phone addr add "$address" dev wg0; done
 	ip -n dev-phone link set wg0 up mtu "$(sed -n 's/^MTU = //p' "$1")"
 	ip -n dev-phone route add 10.99.0.0/24 dev wg0
 }
