@@ -24,7 +24,7 @@ const (
 	CmdRegister   = "register" // returns a page that adds a passkey, needs a connection and a new code
 	CmdDisconnect = "disconnect"
 
-	// A login that this computer confirms itself, for example with Touch ID:
+	// A login that this computer confirms itself, with Touch ID or Windows Hello:
 	// CmdBiometric returns a message, and CmdConnect takes its signature
 	// instead of a code. CmdRegisterBiometric adds the key for it, with a
 	// connection and a new code.
@@ -54,17 +54,19 @@ const (
 )
 
 type Request struct {
-	Command   string `json:"command"`
-	Name      string `json:"name,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Profile   string `json:"profile,omitempty"`
-	File      string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
-	Allow     bool   `json:"allow,omitempty"`
-	Key       []byte `json:"key,omitempty"`       // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
-	KeyKind   string `json:"key_kind,omitempty"`  // CmdRegisterBiometric
-	Device    string `json:"device,omitempty"`    // CmdRegisterBiometric, name of this computer
-	Signature []byte `json:"signature,omitempty"` // CmdConnect
-	Lang      string `json:"lang,omitempty"`      // for messages, "de" or English
+	Command          string `json:"command"`
+	Name             string `json:"name,omitempty"`
+	Code             string `json:"code,omitempty"`
+	Profile          string `json:"profile,omitempty"`
+	File             string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
+	Allow            bool   `json:"allow,omitempty"`
+	Key              []byte `json:"key,omitempty"`         // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
+	KeyKind          string `json:"key_kind,omitempty"`    // CmdRegisterBiometric
+	Attestation      []byte `json:"attestation,omitempty"` // CmdRegisterBiometric, proof from the TPM
+	AttestationChain []byte `json:"attestation_chain,omitempty"`
+	Device           string `json:"device,omitempty"`    // CmdRegisterBiometric, name of this computer
+	Signature        []byte `json:"signature,omitempty"` // CmdConnect
+	Lang             string `json:"lang,omitempty"`      // for messages, "de" or English
 }
 
 type Error struct {
@@ -109,7 +111,7 @@ type Response struct {
 	Ignored []string `json:"ignored,omitempty"`
 }
 
-const maxMessage = 64 << 10
+const maxMessage = 128 << 10
 
 // newDecoder reads a whole message at once. A pipe on Windows has no buffer: the
 // other side waits until everything is read, but a json.Decoder leaves the line

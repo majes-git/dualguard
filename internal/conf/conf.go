@@ -211,6 +211,7 @@ type Server struct {
 	WebListen  string
 	WebTLS     string // "auto", "off", or the files with certificate and key
 	Fallback   bool   // offer the VPN over TLS on WebListen
+	RequireTPM bool   // for new and stored keys of Windows Hello
 	APIListen  string // empty without the REST API
 	APITLS     string // like WebTLS, which is the default
 	UIListen   string // empty without the management UI
@@ -288,7 +289,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 	c := &Server{
 		Interface: DefaultInterface, Port: DefaultPort, LoginPort: DefaultLoginPort,
 		MTU: DefaultMTU, Lifetime: DefaultLifetime, KeyRenewal: DefaultRenewal, Issuer: "VPN",
-		WebListen: ":443", WebTLS: "auto",
+		WebListen: ":443", WebTLS: "auto", RequireTPM: true,
 	}
 	tlsMode := func(dst *string) func(string) error {
 		return func(s string) error {
@@ -339,13 +340,14 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 					c.WebURL = strings.TrimSuffix(s, "/")
 					return checkWebURL(c.WebURL)
 				},
-				"weblisten": listen(&c.WebListen),
-				"webtls":    tlsMode(&c.WebTLS),
-				"fallback":  yesNo(&c.Fallback),
-				"apilisten": listen(&c.APIListen),
-				"apitls":    tlsMode(&c.APITLS),
-				"uilisten":  listen(&c.UIListen),
-				"uitls":     tlsMode(&c.UITLS),
+				"weblisten":  listen(&c.WebListen),
+				"webtls":     tlsMode(&c.WebTLS),
+				"fallback":   yesNo(&c.Fallback),
+				"requiretpm": yesNo(&c.RequireTPM),
+				"apilisten":  listen(&c.APIListen),
+				"apitls":     tlsMode(&c.APITLS),
+				"uilisten":   listen(&c.UIListen),
+				"uitls":      tlsMode(&c.UITLS),
 			})
 		case "admin":
 			if c.Admin != nil {

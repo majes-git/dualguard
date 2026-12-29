@@ -30,15 +30,17 @@ type app struct {
 	connect *walk.PushButton
 	edit    *walk.PushButton
 	passkey *walk.PushButton
+	hello   *walk.PushButton
 	remove  *walk.PushButton
 	local   *walk.CheckBox
 	icons   map[string]*walk.Icon
 	about   *walk.Dialog // nil unless it is open
 
-	status   *ipc.Status // nil if the service does not respond
-	busy     bool
-	menu     string // what the tray menu shows
-	lastSeen string // last state that the tray reported
+	status      *ipc.Status // nil if the service does not respond
+	busy        bool
+	canAddHello bool   // see canAddHello
+	menu        string // what the tray menu shows
+	lastSeen    string // last state that the tray reported
 }
 
 func main() {
@@ -66,7 +68,11 @@ func main() {
 	go func() {
 		for {
 			st, _ := ipc.Call(&ipc.Request{Command: ipc.CmdStatus})
-			a.window.Synchronize(func() { a.update(st) })
+			add := canAddHello(st)
+			a.window.Synchronize(func() {
+				a.canAddHello = add
+				a.update(st)
+			})
 			time.Sleep(time.Second)
 		}
 	}()
@@ -128,9 +134,14 @@ func (a *app) create() error {
 						},
 						HSpacer{},
 					}},
+					// In their own row, because all buttons do not fit into one.
+					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+						PushButton{AssignTo: &a.passkey, Text: tr("Add passkey…", "Passkey einrichten…"), OnClicked: func() { a.addPasskey("") }, Visible: false, MinSize: Size{Width: 130, Height: 30}},
+						PushButton{AssignTo: &a.hello, Text: tr("Set up Windows Hello…", "Windows Hello einrichten…"), OnClicked: a.addHello, Visible: false, MinSize: Size{Width: 170, Height: 30}},
+						HSpacer{},
+					}},
 					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 						PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
-						PushButton{AssignTo: &a.passkey, Text: tr("Add passkey…", "Passkey einrichten…"), OnClicked: func() { a.addPasskey("") }, Visible: false, MinSize: Size{Width: 130, Height: 30}},
 						HSpacer{},
 						PushButton{AssignTo: &a.connect, OnClicked: a.toggle, MinSize: Size{Width: 130, Height: 30}},
 					}},
@@ -276,6 +287,8 @@ func (a *app) refresh() {
 	a.edit.SetEnabled(!a.busy && a.selected() != "")
 	a.passkey.SetVisible(a.status != nil && a.status.Register && a.selected() == a.status.Active)
 	a.passkey.SetEnabled(!a.busy)
+	a.hello.SetVisible(a.canAddHello && a.status != nil && len(a.status.Biometrics) > 0 && a.selected() == a.status.Active)
+	a.hello.SetEnabled(!a.busy)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
 
@@ -354,6 +367,8 @@ func (a *app) report(err error) {
 	walk.MsgBox(a.window, title, text, walk.MsgBoxIconWarning)
 }
 
+func (a *app) inform(text string) { walk.MsgBox(a.window, title, text, walk.MsgBoxIconInformation) }
+
 func (a *app) toggle() {
 	if name := a.selected(); name != "" && a.connect.Enabled() {
 		a.toggleProfile(name)
@@ -372,7 +387,7 @@ func (a *app) toggleProfile(name string) {
 		a.do(&ipc.Request{Command: ipc.CmdConnect, Name: name}, a.report)
 		return
 	}
-	a.logIn(name, "")
+	a.logIn(name)
 }
 
 // needsNoLogin reports whether the profile is for a common WireGuard server.
@@ -382,8 +397,8 @@ func (a *app) needsNoLogin(name string) bool {
 
 func (a *app) disconnect() { a.do(&ipc.Request{Command: ipc.CmdDisconnect}, a.report) }
 
-// logIn asks for the code until it is right or the user gives up.
-func (a *app) logIn(name, problem string) {
+// askAndLogIn asks for the code until it is right or the user gives up.
+func (a *app) askAndLogIn(name, problem string) {
 	code, passkey, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, true)
 	if !ok {
 		return
@@ -400,7 +415,7 @@ func (a *app) logIn(name, problem string) {
 	a.do(&ipc.Request{Command: ipc.CmdConnect, Name: name, Code: code}, func(err error) {
 		var reported *ipc.Error
 		if errors.As(err, &reported) && (reported.Code == "wrong_code" || reported.Code == "code_reused") {
-			a.logIn(name, errorText(reported))
+			a.askAndLogIn(name, errorText(reported))
 			return
 		}
 		a.report(err)
