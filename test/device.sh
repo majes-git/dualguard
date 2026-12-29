@@ -121,6 +121,12 @@ server user enable phone
 connect "$tmp/phone.conf"
 reach dev-phone 30 || fail "the device is not connected again"
 
+step "after a reset, only the new profile works"
+server user reset phone --out new.conf | grep "no second factor"
+reach dev-phone 8 && fail "the old profile still works"
+connect "$tmp/new.conf"
+reach dev-phone 30 || fail "the new profile does not work"
+
 step "a removed device is out"
 server user remove phone
 reach dev-phone 8 && fail "the device is still connected"
