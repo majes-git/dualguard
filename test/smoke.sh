@@ -139,6 +139,7 @@ if grep -q PrivateKey "$tmp/export.zip"; then echo "FAILED: not encrypted"; exit
 "$client" remove smoke-wg
 if echo wrong | "$client" import "$tmp/export.zip"; then echo "FAILED: wrong password"; exit 1; fi
 echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/imported"
-grep -q "Imported: smoke-wg" "$tmp/imported" && grep -q "Already there: [1-9]" "$tmp/imported" || { echo "FAILED: import"; exit 1; }
+echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/again"
+grep -q "Imported: smoke-wg" "$tmp/imported" && grep -q "Already there: 1" "$tmp/again" || { echo "FAILED: import"; exit 1; }
 "$client" remove smoke-wg
 if grep -q "refused.*wrong code" "$tmp/log" && grep -q "session ended (logout)" "$tmp/log"; then echo passed; else echo FAILED; exit 1; fi
