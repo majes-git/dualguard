@@ -192,7 +192,7 @@ func toIPC(err error) *ipc.Error {
 	var server *ServerError
 	switch {
 	case errors.As(err, &server):
-		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter}
+		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter, Forbidden: server.Forbidden}
 	case errors.Is(err, ErrUnreachable):
 		return &ipc.Error{Code: ipc.ErrUnreachable, Message: err.Error()}
 	}

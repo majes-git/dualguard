@@ -89,6 +89,7 @@ Unter `advanced`:
 | `mtu` | `1420` | MTU des VPN |
 | `client-scripts` | `false` | Den Clients [eigene Skripte](../README.md#skripte-beim-verbinden) erlauben. Die Befehle selbst stehen auf den Clients |
 | `client-metric` | | [Metrik des Tunnels](../README.md#metrik-unter-windows) auf Windows-Clients |
+| `forbid-2fa` | | [Zweite Faktoren](../README.md#zweite-faktoren-verbieten), die für alle verboten sind: `passkey`, `touch-id`, `windows-hello`, `security-key`. Ausnahmen für einzelne Benutzer setzt die REST-API. Ohne `passkey true` gibt es gar keine Passkeys |
 | `session-lifetime` | `12` | Stunden bis zur nächsten Anmeldung |
 | `web-url` | `https://ENDPOINT` | Adresse der Seite für Passkeys |
 

@@ -76,6 +76,9 @@ type apiUser struct {
 	TOTP          bool             `json:"totp"`
 	Passkeys      int              `json:"passkeys"`
 	Biometrics    []biometric.Info `json:"biometric_keys"` // keys that can log in without a browser
+	Forbid        []string         `json:"forbid_2fa"`     // second factors, by the rules of the user
+	Allow         []string         `json:"allow_2fa"`      // although they are forbidden for all
+	Forbidden     []string         `json:"forbidden_2fa"`  // the result, with the rules for all
 	ProfileStored bool             `json:"profile_stored"` // for the management UI
 	Connected     bool             `json:"connected"`
 	SessionEnds   *time.Time       `json:"session_ends,omitempty"`
@@ -154,6 +157,38 @@ func (f endpoint) serve(w http.ResponseWriter, r *http.Request, who string) {
 
 // handleUsers adds what the REST API and the management UI have in common.
 func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
+	settings := func() (int, any, error) {
+		c, err := load()
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string][]string{"forbid_2fa": notNull(c.Forbid)}, nil
+	}
+	handle("GET /v1/settings", func(*http.Request) (int, any, error) { return settings() })
+	handle("PATCH /v1/settings", func(r *http.Request) (int, any, error) {
+		req := struct {
+			Forbid []string `json:"forbid_2fa"`
+		}{}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return 0, nil, inputError{err}
+		}
+		if req.Forbid == nil {
+			return 0, nil, inputError{errors.New("forbid_2fa is missing")}
+		}
+		forbid, err := parseFactors(req.Forbid)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := setForbidden(forbid); err != nil {
+			return 0, nil, err
+		}
+		if err := d.reload(); err != nil {
+			return 0, nil, err
+		}
+		return settings()
+	})
 	handle("GET /v1/users", func(*http.Request) (int, any, error) {
 		users, err := d.users()
 		return http.StatusOK, map[string]any{"users": users}, err
@@ -169,6 +204,8 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			TOTP      *bool    `json:"totp"` // true by default
 			WireGuard bool     `json:"wireguard"`
 			Language  string   `json:"language"` // of the comments in the profile
+			Forbid    []string `json:"forbid_2fa"`
+			Allow     []string `json:"allow_2fa"`
 		}{}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -179,8 +216,17 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 		if err != nil {
 			return 0, nil, err
 		}
+		var rules factorRules
+		if rules.forbid, err = parseFactors(req.Forbid); err != nil {
+			return 0, nil, err
+		}
+		if rules.allow, err = parseFactors(req.Allow); err != nil {
+			return 0, nil, err
+		}
 		second := withTOTP
 		switch {
+		case req.WireGuard && len(rules.forbid)+len(rules.allow) > 0:
+			return 0, nil, inputError{errors.New("a WireGuard device has no second factor")}
 		case req.WireGuard && req.TOTP != nil && *req.TOTP:
 			return 0, nil, inputError{errors.New("a WireGuard device cannot have TOTP")}
 		case req.WireGuard:
@@ -188,7 +234,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 		case req.TOTP != nil && !*req.TOTP:
 			second = withPasskey
 		}
-		created, err := createUser(req.Name, req.Addresses, second, german)
+		created, err := createUser(req.Name, req.Addresses, second, rules, german)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -204,19 +250,38 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 	})
 	handle("PATCH /v1/users/{name}", func(r *http.Request) (int, any, error) {
 		req := struct {
-			Enabled *bool `json:"enabled"`
+			Enabled *bool    `json:"enabled"`
+			Forbid  []string `json:"forbid_2fa"`
+			Allow   []string `json:"allow_2fa"`
 		}{}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
 			return 0, nil, inputError{err}
 		}
-		if req.Enabled == nil {
-			return 0, nil, inputError{errors.New("enabled is missing")}
+		if req.Enabled == nil && req.Forbid == nil && req.Allow == nil {
+			return 0, nil, inputError{errors.New("enabled, forbid_2fa or allow_2fa is missing")}
 		}
 		name := r.PathValue("name")
-		if err := setEnabled(name, *req.Enabled); err != nil {
-			return 0, nil, err
+		if req.Forbid != nil || req.Allow != nil { // first, because it can be refused
+			var lists [2][]string
+			for i, names := range [][]string{req.Forbid, req.Allow} {
+				if names == nil {
+					continue
+				}
+				var err error
+				if lists[i], err = parseFactors(names); err != nil {
+					return 0, nil, err
+				}
+			}
+			if err := setUserFactors(name, lists[0], lists[1]); err != nil {
+				return 0, nil, err
+			}
+		}
+		if req.Enabled != nil {
+			if err := setEnabled(name, *req.Enabled); err != nil {
+				return 0, nil, err
+			}
 		}
 		if err := d.reload(); err != nil {
 			return 0, nil, err
@@ -297,6 +362,10 @@ func (d *daemon) users() ([]*apiUser, error) {
 	users := []*apiUser{}
 	for _, cu := range c.Users {
 		u := &apiUser{Name: cu.Name, Biometrics: []biometric.Info{}, Enabled: !cu.Disabled, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
+		u.Forbid, u.Allow, u.Forbidden = notNull(cu.Forbid), notNull(cu.Allow), []string{}
+		if !cu.WireGuard {
+			u.Forbidden = cu.Forbidden(c.Forbid)
+		}
 		for _, a := range cu.Addresses {
 			u.Addresses = append(u.Addresses, a.Addr().String())
 		}
@@ -326,6 +395,14 @@ func (d *daemon) user(name string) (*apiUser, error) {
 	return nil, conf.ErrNotFound
 }
 
+// notNull makes JSON show an empty list.
+func notNull(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
 func optional(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
@@ -353,7 +430,8 @@ func errorStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, conf.ErrNotFound), errors.Is(err, biometric.ErrNone):
 		return http.StatusNotFound
-	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice):
+	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice),
+		errors.Is(err, server.ErrForbidden), errors.Is(err, errLockedOut), errors.Is(err, errLocalFactors):
 		return http.StatusConflict
 	}
 	return http.StatusInternalServerError

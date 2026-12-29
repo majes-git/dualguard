@@ -28,9 +28,11 @@ struct ServiceError: Decodable, Error, Equatable {
     var code: String
     var message: String
     var retryAfter: Int?
+    /// The administrator does not allow this second factor.
+    var forbidden: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case code, message
+        case code, message, forbidden
         case retryAfter = "retry_after"
     }
 

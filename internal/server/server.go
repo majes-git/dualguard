@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/subtle"
@@ -14,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +34,7 @@ const maxConnections = 64
 var (
 	ErrNoWebURL     = errors.New("passkeys need WebURL in the configuration and a restart of the server")
 	ErrNotConnected = errors.New("not connected")
+	ErrForbidden    = errors.New("this second factor is forbidden for the user")
 	ErrDevice       = errors.New("this is a WireGuard device, which has no login and no second factor. It stays admitted until you disable or remove it")
 )
 
@@ -67,6 +70,7 @@ type Server struct {
 	conf                  *conf.Server
 	users                 map[wgtypes.Key]*user // without the disabled ones
 	disabled              []*conf.User
+	forbid                []string // second factors for all users without an exception
 	dev                   wg.Device
 	login                 *wg.Netstack
 	file                  string // for the sessions, may be empty
@@ -115,7 +119,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *b
 	}
 	l, err := login.Listen(proto.Port)
 	if err == nil {
-		err = s.setUsers(c.Users)
+		err = s.setUsers(c)
 	}
 	if err != nil {
 		login.Close()
@@ -185,7 +189,7 @@ func (s *Server) Reload(c *conf.Server) error {
 		return err
 	}
 	s.biometrics.RequireTPM.Store(c.RequireTPM)
-	return s.setUsers(c.Users)
+	return s.setUsers(c)
 }
 
 // setTunnelKey changes the key of the data tunnel. The first WireGuard device
@@ -207,9 +211,17 @@ func (s *Server) setTunnelKey(key wgtypes.Key) error {
 	return nil
 }
 
-func (s *Server) setUsers(users []*conf.User) error {
+func (s *Server) setUsers(c *conf.Server) error {
+	users := c.Users
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !slices.Equal(s.forbid, c.Forbid) {
+		log.Printf("forbidden second factors: %s", cmp.Or(strings.Join(c.Forbid, ", "), "none"))
+	}
+	s.forbid = c.Forbid
+	for _, name := range c.LockedOut() {
+		log.Printf("%s: cannot log in, because passkeys are forbidden and there is no TOTP", name)
+	}
 	next := map[wgtypes.Key]*user{}
 	var disabled []*conf.User
 	for _, cu := range users {
@@ -220,6 +232,7 @@ func (s *Server) setUsers(users []*conf.User) error {
 		u := &user{User: cu, verifier: totp.NewVerifier(cu.TOTP)}
 		if old := s.users[cu.PublicKey]; old != nil && old.same(cu) {
 			u = old
+			u.User = cu // what is forbidden may differ
 		} else if old != nil {
 			s.endSession(old, "user changed")
 		}
@@ -232,6 +245,11 @@ func (s *Server) setUsers(users []*conf.User) error {
 	if s.passkeys != nil {
 		if err := s.passkeys.SetUsers(people); err != nil {
 			return fmt.Errorf("passkeys: %w", err)
+		}
+		for _, u := range people {
+			if u.Forbids(conf.Passkey, s.forbid) { // links that are already open
+				s.passkeys.Cancel(u.PublicKey)
+			}
 		}
 	}
 	for key, old := range s.users {
@@ -387,6 +405,9 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 	case req.Type == proto.TypeLogin && loginTunnel:
 		return s.logIn(u, req, time.Now())
 	case req.Type == proto.TypePasskey && loginTunnel:
+		if refused := s.refuse(u, conf.Passkey, "login"); refused != nil {
+			return refused
+		}
 		if s.passkeys == nil {
 			return &proto.Response{Error: proto.ErrNoPasskey}
 		}
@@ -398,6 +419,9 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 		}
 		return &proto.Response{URL: url}
 	case req.Type == proto.TypeBiometric && loginTunnel && req.KeyKind == biometric.SecurityKey:
+		if refused := s.refuse(u, conf.SecurityKey, "login"); refused != nil {
+			return refused
+		}
 		challenge, credentials, err := s.biometrics.ChallengeSecurityKey(u.PublicKey, time.Now())
 		if err != nil {
 			return &proto.Response{Error: proto.ErrNoSecurityKey}
@@ -407,8 +431,14 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 		if !u.owns(req.Token) {
 			return &proto.Response{Error: proto.ErrNoSession}
 		}
+		if refused := s.refuse(u, conf.SecurityKey, "new security key"); refused != nil {
+			return refused
+		}
 		return &proto.Response{Credentials: s.biometrics.Credentials(u.PublicKey)}
 	case req.Type == proto.TypeBiometric && loginTunnel:
+		if refused := s.refuse(u, s.biometrics.Kind(u.PublicKey, req.BiometricKey), "login"); refused != nil {
+			return refused
+		}
 		challenge, err := s.biometrics.Challenge(u.PublicKey, req.BiometricKey, time.Now())
 		if err != nil {
 			return &proto.Response{Error: proto.ErrNoBiometric}
@@ -460,6 +490,23 @@ func (u *user) owns(token []byte) bool {
 		subtle.ConstantTimeCompare(u.session.token, token) == 1
 }
 
+// refuse returns nil if the user may use a second factor. The caller holds the
+// lock.
+func (s *Server) refuse(u *user, factor, purpose string) *proto.Response {
+	if !u.Forbids(factor, s.forbid) {
+		return nil
+	}
+	log.Printf("%s: %s refused: %s is forbidden", u.Name, purpose, factor)
+	code := proto.ErrNoBiometric
+	switch factor {
+	case conf.Passkey:
+		code = proto.ErrNoPasskey
+	case conf.SecurityKey:
+		code = proto.ErrNoSecurityKey
+	}
+	return &proto.Response{Error: code, Forbidden: true}
+}
+
 // checkCode uses up a TOTP code. It returns nil if the code is right.
 func (u *user) checkCode(code string, now time.Time, purpose string) *proto.Response {
 	if u.TOTP == nil {
@@ -492,6 +539,9 @@ func (s *Server) register(u *user, req *proto.Request, now time.Time) *proto.Res
 	if s.passkeys == nil {
 		return &proto.Response{Error: proto.ErrNoPasskey}
 	}
+	if refused := s.refuse(u, conf.Passkey, "new passkey"); refused != nil {
+		return refused
+	}
 	if refused := u.checkCode(req.Code, now, "new passkey"); refused != nil {
 		return refused
 	}
@@ -506,6 +556,9 @@ func (s *Server) registerBiometric(u *user, req *proto.Request, now time.Time) *
 		return &proto.Response{Error: proto.ErrNoSession}
 	}
 	// Before it uses up the code.
+	if refused := s.refuse(u, req.KeyKind, "new biometric key"); refused != nil {
+		return refused
+	}
 	key, err := s.biometrics.Check(req.KeyKind, req.BiometricKey, req.Credential, &biometric.Attestation{Statement: req.Attestation, Chain: req.AttestationChain}, now)
 	if errors.Is(err, biometric.ErrNoTPM) {
 		log.Printf("%s: new biometric key refused: %v", u.Name, err)
@@ -544,6 +597,18 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 		}
 	}
 
+	factor := "" // TOTP
+	switch {
+	case len(req.Proof) > 0:
+		factor = conf.Passkey
+	case len(req.Signature) > 0 && len(req.Credential) > 0:
+		factor = conf.SecurityKey
+	case len(req.Signature) > 0:
+		factor = s.biometrics.Kind(u.PublicKey, req.BiometricKey)
+	}
+	if refused := s.refuse(u, factor, "login"); refused != nil {
+		return refused
+	}
 	if len(req.Proof) > 0 {
 		if s.passkeys == nil || !s.passkeys.Redeem(u.PublicKey, req.Proof) {
 			log.Printf("%s: login refused: invalid proof of the passkey", u.Name)
@@ -585,11 +650,15 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 			Routes: s.conf.Routes, DNS: s.conf.DNS, MTU: s.conf.MTU,
 			Commands: s.conf.ClientCommands, Metric: s.conf.ClientMetric,
 			Lifetime: int(s.conf.Lifetime.Seconds()), RenewEvery: int(s.conf.KeyRenewal.Seconds()),
-			Register: s.passkeys != nil && u.TOTP != nil, Fallback: s.conf.FallbackURL(),
+			Register: s.passkeys != nil && u.TOTP != nil && !u.Forbids(conf.Passkey, s.forbid), Fallback: s.conf.FallbackURL(),
 		},
 	}
 	if u.TOTP != nil {
-		resp.Session.Biometrics = biometric.Kinds
+		for _, kind := range biometric.Kinds {
+			if !u.Forbids(kind, s.forbid) {
+				resp.Session.Biometrics = append(resp.Session.Biometrics, kind)
+			}
+		}
 	}
 	return resp
 }
@@ -690,6 +759,9 @@ func (s *Server) Passkey(name string, remove bool) (string, error) {
 	}
 	if remove {
 		return "", s.passkeys.Remove(u.PublicKey)
+	}
+	if u.Forbids(conf.Passkey, s.forbid) {
+		return "", fmt.Errorf("user %q: %w: passkey", name, ErrForbidden)
 	}
 	return s.passkeys.Register(u, passkey.AdminRegistrationTimeout), nil
 }

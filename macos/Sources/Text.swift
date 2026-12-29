@@ -22,7 +22,8 @@ func stateText(_ status: Status?) -> String {
 }
 
 func errorText(_ error: ServiceError) -> String {
-    switch error.code {
+    // The texts below would tell the user to set it up.
+    switch error.forbidden == true ? "forbidden" : error.code {
     case "wrong_code":
         return tr("The code is wrong.", "Der Code ist falsch.")
     case "clock":

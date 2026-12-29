@@ -19,7 +19,11 @@ import (
 // The commands and the REST API both change the configuration file with the
 // functions in this file.
 
-var errExists = errors.New("already exists")
+var (
+	errExists       = errors.New("already exists")
+	errLockedOut    = errors.New("without passkeys, these users cannot log in, because they have no TOTP")
+	errLocalFactors = errors.New("Forbid2FA is set in local.conf, which replaces this setting")
+)
 
 // inputError is a mistake of the caller.
 type inputError struct{ error }
@@ -70,7 +74,11 @@ const (
 	withNone           // a WireGuard device
 )
 
-func createUser(name string, addresses []string, second factor, german bool) (*newUser, error) {
+// factorRules are the second factors that a user may not use, and those that the
+// user may use although they are forbidden for all.
+type factorRules struct{ forbid, allow []string }
+
+func createUser(name string, addresses []string, second factor, rules factorRules, german bool) (*newUser, error) {
 	if err := conf.CheckName(name); err != nil {
 		return nil, inputError{err}
 	}
@@ -86,7 +94,7 @@ func createUser(name string, addresses []string, second factor, german bool) (*n
 		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name }) {
 			return nil, fmt.Errorf("user %q: %w", name, errExists)
 		}
-		u := &conf.User{Name: name, WireGuard: second == withNone}
+		u := &conf.User{Name: name, WireGuard: second == withNone, Forbid: rules.forbid, Allow: rules.allow}
 		for _, s := range addresses {
 			a, err := netip.ParseAddr(strings.TrimSpace(s))
 			if err != nil {
@@ -135,10 +143,7 @@ func createUser(name string, addresses []string, second factor, german bool) (*n
 			return nil, err
 		}
 		data = append(data, conf.FormatUser(u, secret)...)
-		if _, err := parse(data); err != nil { // the old data was fine
-			return nil, inputError{err}
-		}
-		return data, nil
+		return data, checkFactors(data, c)
 	})
 	if err != nil {
 		return nil, err
@@ -196,6 +201,78 @@ func setEnabled(name string, enabled bool) error {
 		value = "no"
 	}
 	return changeConfig(func(data []byte) ([]byte, error) { return conf.SetUserKey(data, name, "Disabled", value) })
+}
+
+// parseFactors checks a list from a request.
+func parseFactors(names []string) ([]string, error) {
+	list := []string{}
+	for _, name := range names {
+		f, err := conf.ParseFactor(name)
+		if err != nil {
+			return nil, inputError{err}
+		}
+		if !slices.Contains(list, f) {
+			list = append(list, f)
+		}
+	}
+	return list, nil
+}
+
+// checkFactors refuses a change of a valid configuration that leaves a user
+// without any way to log in.
+func checkFactors(data []byte, old *conf.Server) error {
+	c, err := parse(data)
+	if err != nil {
+		return inputError{err}
+	}
+	before := old.LockedOut()
+	names := slices.DeleteFunc(c.LockedOut(), func(name string) bool { return slices.Contains(before, name) })
+	if len(names) > 0 {
+		return fmt.Errorf("%w: %s", errLockedOut, strings.Join(names, ", "))
+	}
+	return nil
+}
+
+// setUserFactors changes the rules of a user. A nil list stays as it is.
+func setUserFactors(name string, forbid, allow []string) error {
+	return changeConfig(func(data []byte) ([]byte, error) {
+		c, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name && u.WireGuard }) {
+			return nil, fmt.Errorf("user %q: %w", name, server.ErrDevice)
+		}
+		for _, line := range []struct {
+			key  string
+			list []string
+		}{{"Forbid2FA", forbid}, {"Allow2FA", allow}} {
+			if line.list == nil {
+				continue
+			}
+			if data, err = conf.SetUserKey(data, name, line.key, strings.Join(line.list, ", ")); err != nil {
+				return nil, err
+			}
+		}
+		return data, checkFactors(data, c)
+	})
+}
+
+// setForbidden changes what is forbidden for all users without an exception.
+func setForbidden(forbid []string) error {
+	return changeConfig(func(data []byte) ([]byte, error) {
+		c, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		if data, err = conf.SetServerKey(data, "Forbid2FA", strings.Join(forbid, ", ")); err != nil {
+			return nil, err
+		}
+		if next, err := parse(data); err == nil && !slices.Equal(next.Forbid, forbid) {
+			return nil, errLocalFactors
+		}
+		return data, checkFactors(data, c)
+	})
 }
 
 // resetTOTP gives a user a new secret and returns its URL.

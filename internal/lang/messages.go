@@ -18,6 +18,8 @@ var messages = []struct{ english, german string }{
 	{"too many wrong codes, try again in *", "zu viele falsche Codes, neuer Versuch in $1 möglich"},
 	{"the server has no passkey for this profile, or does not support them",
 		"der Server hat keinen Passkey für dieses Profil oder unterstützt keine Passkeys"},
+	{"the administrator does not allow this second factor for this profile",
+		"der Administrator erlaubt diesen zweiten Faktor für dieses Profil nicht"},
 	{"the server does not know the biometrics of this computer for this profile",
 		"der Server kennt Touch ID oder Windows Hello dieses Computers für dieses Profil nicht"},
 	{"the server does not let this profile log in with the biometrics of this computer",

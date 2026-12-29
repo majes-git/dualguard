@@ -62,6 +62,7 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
 | `RequireTPM` | `yes` | See [Touch ID and Windows Hello without a browser](#touch-id-and-windows-hello-without-a-browser) |
+| `Forbid2FA` | | See [Forbidding second factors](#forbidding-second-factors) |
 | `Fallback` | `no` | See [VPN over TLS](#vpn-over-tls) |
 | `ClientCommands` | `no` | `yes` lets the clients run their own scripts, see [Scripts when connecting](#scripts-when-connecting) |
 | `ClientMetric` | | Metric of the tunnel on Windows clients, 1 to 9999, see [Metric on Windows](#metric-on-windows) |
@@ -69,7 +70,7 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `UIListen`, `UITLS` | | See [Management UI](#management-ui) |
 | `PostUp`, `PostDown` | | Shell commands, `%i` is the interface |
 
-`reload` only applies users, API tokens, the access to the management UI and `RequireTPM`. Other changes need a restart.
+`reload` only applies users, API tokens, the access to the management UI, `RequireTPM` and `Forbid2FA`. Other changes need a restart.
 
 **Restart and upgrade:** Existing sessions continue, even while a new package is installed. The new process takes over the session keys from `/run/dualguard-server/sessions.json` and contacts the clients on its own. They only notice a short interruption. They receive new `Routes`, `DNS` and `MTU` values at the next login. Users have to log in again after a reboot of the machine, when `Port` or the first address in `Address` changes, and when their own entry was changed. `kick NAME` ends a single session. To end all of them:
 
@@ -160,6 +161,36 @@ dualguard up max-laptop --security-key
 - **Passkeys:** A passkey that was created on the security key in the browser is not valid here. The key has to be set up in the app once.
 - **Manufacturer:** The server does not check who made the key. Every signature says that the key has checked the PIN or the finger.
 - **Linux:** The user logged in at the screen can usually use the key directly. Otherwise, for example over SSH, it takes `sudo`.
+
+## Forbidding second factors
+
+Every second factor except TOTP can be forbidden, for all users or for single ones:
+
+```ini
+[Server]
+Forbid2FA = passkey, touch_id
+
+[User]
+Name = max-laptop
+Allow2FA = passkey
+Forbid2FA = security_key
+```
+
+The names are `passkey`, `touch_id`, `windows_hello` and `security_key`. The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
+
+After a change in the file, `sudo dualguard-server reload` applies it. For a single user there is also a command, which without options shows what applies. `none` removes a rule:
+
+```sh
+sudo dualguard-server user 2fa max-laptop --forbid security_key --allow passkey
+```
+
+The [REST API](#rest-api) changes both as well. The management UI only shows what is forbidden for a user.
+
+- **Effect:** The server refuses the login and the setup, whatever the version of the app. The app then asks for the code. Links for passkeys that are still open end.
+- **Nothing is deleted:** Passkeys and keys that are already set up work again as soon as the rule is gone.
+- **Running sessions** continue until they expire. `kick NAME` ends one early.
+- **TOTP** cannot be forbidden, because setting up the others takes a code. Users without TOTP need passkeys. The command and the API therefore refuse to forbid passkeys for them. After a change in the file, the log names these users.
+- **Passkeys on other devices:** `passkey` stands for every login in the browser, also if the browser uses Touch ID, Windows Hello or a security key for it. The other three names only stand for the login in the app without a browser.
 
 ## VPN over TLS
 
@@ -267,16 +298,18 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Request | Effect |
 | --- | --- |
-| `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `enabled` is `false` for disabled ones |
+| `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `enabled` is `false` for disabled ones. `forbidden_2fa` lists the second factors that the user may not use, with the rules for all |
 | `GET /v1/users/NAME` | One user |
-| `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay |
+| `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |
 | `POST /v1/users/NAME/passkey-link` | Link for setting up a passkey, valid for 24 hours |
 | `DELETE /v1/users/NAME/passkeys` | Deletes all passkeys of the user |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Deletes Touch ID or Windows Hello of one computer, or a security key. Without `/ID`, it deletes all of the user |
 | `DELETE /v1/users/NAME/session` | Ends the session |
+| `GET /v1/settings` | The second factors that are forbidden for all, as `forbid_2fa` |
+| `PATCH /v1/settings` | Changes them, for example `{"forbid_2fa": ["passkey"]}`. An empty list allows everything. If `local.conf` has `Forbid2FA`, that one applies and the answer is 409 |
 
 When a user is created, the response contains the content of the profile file in `profile` (for WireGuard devices that of the `.conf` and the QR code) and the content of the QR code in `totp_url`. The API hands out both only this once. The server stores the private key only for the management UI. Errors come with a matching HTTP status as `{"error": "…"}`, for example 409 for a name that already exists.
 

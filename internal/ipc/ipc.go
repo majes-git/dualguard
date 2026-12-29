@@ -97,6 +97,7 @@ type Error struct {
 	Code       string `json:"code"`
 	Message    string `json:"message"`
 	RetryAfter int    `json:"retry_after,omitempty"`
+	Forbidden  bool   `json:"forbidden,omitempty"` // the administrator does not allow this second factor
 }
 
 func (e *Error) Error() string { return e.Message }
