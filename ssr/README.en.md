@@ -130,7 +130,7 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 ## Upgrades and removal
 
-- **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor.
+- **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor. They restart it, and existing sessions continue.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
 - **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers, `/etc/128technology/dualguard-certificates` on the conductor.
 
