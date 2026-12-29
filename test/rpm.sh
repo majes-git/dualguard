@@ -37,6 +37,8 @@ sleep 2
 before=$(pid)
 [[ $before != 0 ]] || fail "the server does not run"
 in_box dualguard-server status
+version=$(in_box rpm -q --qf '%{VERSION}' dualguard-server)
+in_box dualguard-server version | grep -Fx "dualguard-server $version" || fail "the version is wrong"
 in_box dualguard status
 
 echo "== $image: upgrade"
