@@ -41,6 +41,11 @@
 {% for path in tls if not certificate and not exists(path) %}
 {% do problem.append("The file " ~ path ~ " is missing. The server needs a certificate and its key" ~ (", the same on both nodes." if pair else ".")) %}
 {% endfor %}
+{% if problem and not certificate and server.get("WebURL") %}
+{% do problem.append("Because passkey is on, the conductor makes no certificate: browsers accept passkeys only with a certificate that they trust. Put your own on the router, or turn passkey off and commit.") %}
+{% elif problem and not certificate and tls == [config_dir ~ "/tls.certificate", config_dir ~ "/tls.key"] %}
+{% do problem.append("The conductor can make them: change something in the configuration and commit again.") %}
+{% endif %}
 
 {# The SSR knows the addresses in its configuration, or it was installed with them. #}
 {% set addresses = [] %}
