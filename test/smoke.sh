@@ -16,7 +16,7 @@ Linux) commands=/etc/dualguard/commands.conf ;;
 esac
 export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 # A full tunnel that stays would cut off the computer that runs this test.
-trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 "$cli" init --endpoint "$address" --routes 10.99.0.0/24 --dns 10.99.0.1
 (cd "$tmp" && "$cli" user add smoke >/dev/null)
