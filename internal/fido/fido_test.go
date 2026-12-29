@@ -95,7 +95,7 @@ func TestKey(t *testing.T) {
 			}
 			credential := object.AuthData.AttData
 			creation.Exclude = [][]byte{credential.CredentialID}
-			if _, err := k.Create(ctx, f.pin, creation); !errors.Is(err, ErrAlreadyExists) {
+			if _, err := k.Create(ctx, f.pin, creation); !errors.Is(err, ErrAlreadyExists) || err.Error() != ErrAlreadyExists.Error() {
 				t.Error("second creation:", err)
 			}
 			id, spki, err := a.Credential(rp)

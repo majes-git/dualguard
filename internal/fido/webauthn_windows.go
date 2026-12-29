@@ -137,25 +137,31 @@ var (
 type WindowsStatus uint32
 
 func (s WindowsStatus) Error() string {
+	if err := s.known(); err != nil {
+		return err.Error()
+	}
 	return fmt.Sprintf("Windows reports error 0x%08x for the security key", uint32(s))
 }
 
-func (s WindowsStatus) Is(target error) bool {
+func (s WindowsStatus) Unwrap() error { return s.known() }
+
+// known returns the error that callers and translations know, or nil.
+func (s WindowsStatus) known() error {
 	switch s {
 	case 0x80090036, 0x800704c7: // NTE_USER_CANCELLED, ERROR_CANCELLED
-		return target == ErrCancelled
+		return ErrCancelled
 	case 0x80090011: // NTE_NOT_FOUND
-		return target == ErrNoCredential
+		return ErrNoCredential
 	case 0x80090035: // NTE_DEVICE_NOT_FOUND
-		return target == ErrNoKey
+		return ErrNoKey
 	case 0x8009000f: // NTE_EXISTS
-		return target == ErrAlreadyExists
+		return ErrAlreadyExists
 	case 0x80090029: // NTE_NOT_SUPPORTED
-		return target == ErrNotSupported
+		return ErrNotSupported
 	case 0x800705b4: // ERROR_TIMEOUT
-		return target == ErrTimeout
+		return ErrTimeout
 	}
-	return false
+	return nil
 }
 
 // Version returns the version of the interface, or 0 on Windows before 10 1903.

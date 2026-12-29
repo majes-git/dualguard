@@ -40,30 +40,38 @@ const (
 // Status is an error code of the key.
 type Status byte
 
-func (s Status) Error() string { return fmt.Sprintf("the security key reports error 0x%02x", byte(s)) }
+func (s Status) Error() string {
+	if err := s.known(); err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("the security key reports error 0x%02x", byte(s))
+}
 
-func (s Status) Is(target error) bool {
+func (s Status) Unwrap() error { return s.known() }
+
+// known returns the error that callers and translations know, or nil.
+func (s Status) known() error {
 	switch s {
 	case 0x19:
-		return target == ErrAlreadyExists
+		return ErrAlreadyExists
 	case 0x2d:
-		return target == ErrCancelled
+		return ErrCancelled
 	case 0x2e:
-		return target == ErrNoCredential
+		return ErrNoCredential
 	case 0x2f, 0x3a:
-		return target == ErrTimeout
+		return ErrTimeout
 	case 0x31:
-		return target == ErrPIN
+		return ErrPIN
 	case 0x32:
-		return target == ErrPINBlocked
+		return ErrPINBlocked
 	case 0x34:
-		return target == ErrPINLocked
+		return ErrPINLocked
 	case 0x35:
-		return target == ErrNoPIN
+		return ErrNoPIN
 	case 0x2b, 0x2c:
-		return target == ErrNotSupported
+		return ErrNotSupported
 	}
-	return false
+	return nil
 }
 
 // Info describes a key.
