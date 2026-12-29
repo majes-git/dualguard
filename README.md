@@ -71,6 +71,8 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 
 `reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI und `RequireTPM`. Andere Änderungen brauchen einen Neustart.
 
+`config` zeigt die Konfiguration, mit der der laufende Server arbeitet, im Format der `server.conf`. Darin stehen auch die Einstellungen aus `local.conf` und alle Vorgaben. Änderungen, die noch einen Neustart brauchen, erscheinen noch nicht. Statt der Schlüssel, TOTP-Geheimnisse und Hashes steht dort `(hidden)`, `config --secrets` zeigt auch sie.
+
 **Neustart und Upgrade:** Bestehende Sitzungen laufen weiter, auch beim Einspielen eines neuen Pakets. Der neue Prozess übernimmt die Schlüssel der Sitzungen aus `/run/dualguard-server/sessions.json` und meldet sich von selbst bei den Clients. Diese merken nur eine kurze Unterbrechung. Neue `Routes`, `DNS` und `MTU` erhalten sie erst bei der nächsten Anmeldung. Neu anmelden muss man sich nach einem Neustart des Rechners, wenn sich `Port` oder die erste Adresse in `Address` ändert und wenn der eigene Eintrag geändert wurde. Einzelne Sitzungen beendet `kick NAME`, alle zusammen dieser Weg:
 
 ```sh

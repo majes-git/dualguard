@@ -49,6 +49,10 @@ const usage = `Usage: dualguard-server COMMAND
   user remove NAME       remove a user and end the session
   user list              list the users
   status [--json]        show who is connected
+  config [--secrets]     show the configuration that the running server uses,
+                         with the settings from local.conf and all default
+                         values. Keys and other secrets are hidden without
+                         --secrets
   kick NAME              end the session of a user
   ui setup               set the password of the management UI and show the QR
                          code for its second factor
@@ -153,6 +157,10 @@ func command(name string, args []string) error {
 		}
 		if len(args) == 1 && args[0] == "--json" {
 			return statusJSON()
+		}
+	case "config":
+		if len(args) == 0 || len(args) == 1 && args[0] == "--secrets" {
+			return showConfig(len(args) == 1)
 		}
 	case "reload":
 		_, err := admin(adminRequest{Command: "reload"})
@@ -541,15 +549,29 @@ func statusJSON() error {
 	return json.NewEncoder(os.Stdout).Encode(users)
 }
 
+// showConfig prints what the server works with, which may differ from the files.
+func showConfig(secrets bool) error {
+	resp, err := admin(adminRequest{Command: "config", Secrets: secrets})
+	if err != nil {
+		return err
+	}
+	fmt.Print(resp.Config)
+	return nil
+}
+
 // The administration socket carries one JSON request and response per
 // connection. Only root can open it.
 
-type adminRequest struct{ Command, Name, ID string }
+type adminRequest struct {
+	Command, Name, ID string
+	Secrets           bool // for the command config
+}
 
 type adminResponse struct {
-	Error string
-	URL   string
-	Users []server.UserStatus
+	Error  string
+	URL    string
+	Config string
+	Users  []server.UserStatus
 }
 
 var errNotRunning = errors.New("the server is not running")
@@ -596,6 +618,8 @@ func serveAdmin(l net.Listener, d *daemon) {
 				resp.URL, err = d.server.Passkey(req.Name, req.Command == "passkey-remove")
 			case "biometric-remove":
 				err = d.server.RemoveBiometric(req.Name, req.ID)
+			case "config":
+				resp.Config = string(d.config.Load().Format(req.Secrets))
 			case "reload":
 				err = d.reload()
 			default:

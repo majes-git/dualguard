@@ -101,6 +101,7 @@ Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-RO
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dualguard` zeigt den Zustand.
 - Router: `dualguard-server status` und `journalctl -u dualguard-server`. In der Zeile mit `ready` steht, ob WireGuard im Kernel oder das eingebaute wireguard-go läuft.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
+- Einstellungen, die auf dem Router angekommen sind: `dualguard-server config` zeigt die Konfiguration, mit der der laufende Server arbeitet.
 
 ## HA-Router
 
