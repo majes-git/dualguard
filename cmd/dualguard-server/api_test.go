@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/server"
+	"github.com/majes-git/dualguard/internal/totp"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // fakeVPN remembers the users of the last reload.
@@ -98,6 +101,52 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 			t.Errorf("enabled %s: %+v", enabled, u)
 		}
 	}
+	for name, want := range map[string]string{"b": "[Profile]", "passkey": "[Profile]", "phone": "[Interface]"} {
+		find := func() *conf.User {
+			c, err := load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return c.Users[slices.IndexFunc(c.Users, func(u *conf.User) bool { return u.Name == name })]
+		}
+		if w := request("PATCH", "/v1/users/"+name, `{"enabled": false}`); w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+		}
+		// A key that is left from the management UI must not stay.
+		old := find()
+		private, preshared, err := newKeys()
+		if err == nil {
+			err = changeConfig(func(data []byte) ([]byte, error) { return setKeys(data, name, private, preshared, true) })
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := request("POST", "/v1/users/"+name+"/reset", "")
+		var answer struct {
+			Profile string
+			TOTPURL string `json:"totp_url"`
+			Enabled bool
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || answer.Enabled || !strings.Contains(answer.Profile, want) {
+			t.Errorf("reset %s: %d %s, %v", name, w.Code, w.Body, err)
+		}
+		u := find()
+		if u.PublicKey == old.PublicKey || u.PublicKey == private.PublicKey() || u.PresharedKey == preshared || u.PrivateKey != (wgtypes.Key{}) {
+			t.Errorf("reset %s: the keys are still there", name)
+		}
+		if !u.Disabled || u.WireGuard != old.WireGuard || !slices.Equal(u.Addresses, old.Addresses) || (u.TOTP == nil) != (old.TOTP == nil) {
+			t.Errorf("reset %s: %+v, before %+v", name, u, old)
+		}
+		if u.TOTP != nil && (string(u.TOTP) == string(old.TOTP) || !strings.Contains(answer.TOTPURL, totp.FormatSecret(u.TOTP))) || (u.TOTP == nil) != (answer.TOTPURL == "") {
+			t.Errorf("reset %s: wrong secret", name)
+		}
+		if name != "phone" {
+			p, err := conf.ParseProfile([]byte(answer.Profile))
+			if err != nil || p.PrivateKey.PublicKey() != u.PublicKey || p.PresharedKey != u.PresharedKey {
+				t.Errorf("reset %s: the profile does not fit, %v", name, err)
+			}
+		}
+	}
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -107,6 +156,10 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		{"POST", "/v1/users/phone/totp", "", http.StatusConflict},
 		{"POST", "/v1/users/a/totp", "", http.StatusOK},
 		{"POST", "/v1/users/nobody/totp", "", http.StatusNotFound},
+		{"POST", "/v1/users/a/reset", `{"language": "de"}`, http.StatusOK},
+		{"POST", "/v1/users/a/reset", `{"language": "xx"}`, http.StatusBadRequest},
+		{"POST", "/v1/users/a/reset", `{"totp": true}`, http.StatusBadRequest},
+		{"POST", "/v1/users/nobody/reset", "", http.StatusNotFound},
 		{"PATCH", "/v1/users/a", `{}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/a", `{"enabled": true, "name": "z"}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/nobody", `{"enabled": true}`, http.StatusNotFound},
