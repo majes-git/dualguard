@@ -62,11 +62,24 @@ func (n network) label() string {
 // connected at a time, so only one can connect by itself.
 type onDemandSettings struct {
 	Profile string        `json:"profile,omitempty"`
+	Mode    string        `json:"mode,omitempty"`
 	Trusted []ipc.Network `json:"trusted,omitempty"`
+	Chosen  []ipc.Network `json:"chosen,omitempty"` // for ipc.OnDemandSelected
 }
 
-func (s *onDemandSettings) trusts(n network) bool {
-	return n.MAC != "" && slices.ContainsFunc(s.Trusted, func(t ipc.Network) bool { return t.ID == n.id() })
+func contains(list []ipc.Network, n network) bool {
+	return n.MAC != "" && slices.ContainsFunc(list, func(t ipc.Network) bool { return t.ID == n.id() })
+}
+
+// connectsIn reports whether the profile belongs into this network.
+func (s *onDemandSettings) connectsIn(n network) bool {
+	if n.Gateway == "" {
+		return false
+	}
+	if s.Mode == ipc.OnDemandSelected {
+		return contains(s.Chosen, n)
+	}
+	return !contains(s.Trusted, n)
 }
 
 // onDemand decides when a profile connects without a click. For a login it only
@@ -166,7 +179,7 @@ func (o *onDemand) enter(n network) {
 func (o *onDemand) wanted(now time.Time) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.current.Gateway == "" || o.current.id() == o.quiet || o.settings.trusts(o.current) || o.due != 0 || now.Before(o.retryAt) {
+	if !o.settings.connectsIn(o.current) || o.current.id() == o.quiet || o.due != 0 || now.Before(o.retryAt) {
 		return ""
 	}
 	return o.settings.Profile
@@ -185,7 +198,7 @@ func (o *onDemand) failed(now time.Time) {
 func (o *onDemand) askUser(in network) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.current.id() != in.id() || o.settings.Profile == "" || o.quiet == in.id() || o.settings.trusts(in) {
+	if o.current.id() != in.id() || o.settings.Profile == "" || o.quiet == in.id() || !o.settings.connectsIn(in) {
 		return false
 	}
 	o.due = max(time.Now().UnixMilli(), o.due+1) // also new for interfaces that knew the last run of the service
@@ -220,10 +233,10 @@ func (o *onDemand) status() *ipc.OnDemand {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	st := &ipc.OnDemand{Profile: o.settings.Profile, Networks: o.settings.Trusted, Due: o.due}
+	st := &ipc.OnDemand{Profile: o.settings.Profile, Mode: o.settings.Mode, Networks: o.settings.Trusted, Chosen: o.settings.Chosen, Due: o.due}
 	if st.Profile != "" && o.current.Gateway != "" {
 		st.Network = &ipc.Network{ID: o.current.id(), Name: o.current.label()}
-		st.Known, st.Trusted = o.current.MAC != "", o.settings.trusts(o.current)
+		st.Known, st.Trusted, st.Selected = o.current.MAC != "", contains(o.settings.Trusted, o.current), contains(o.settings.Chosen, o.current)
 	}
 	return st
 }
@@ -231,8 +244,11 @@ func (o *onDemand) status() *ipc.OnDemand {
 func (m *Manager) onDemandPath() string { return filepath.Join(filepath.Dir(m.dir), onDemandFile) }
 
 // setOnDemand turns it on for one profile, and off for the others. It starts
-// with the next network, so that the user can say first that this one is trusted.
-func (m *Manager) setOnDemand(name string, on bool) error {
+// with the next network, so that the user can say first what to do in this one.
+func (m *Manager) setOnDemand(name, mode string, on bool) error {
+	if mode != ipc.OnDemandForeign && mode != ipc.OnDemandSelected {
+		return errors.New("unknown command")
+	}
 	p, err := m.load(name)
 	if err != nil {
 		return err
@@ -252,7 +268,7 @@ func (m *Manager) setOnDemand(name string, on bool) error {
 	defer o.mu.Unlock()
 	s := o.settings
 	if s.Profile = ""; on {
-		s.Profile = name
+		s.Profile, s.Mode = name, mode
 	}
 	if err := o.change(s); err != nil {
 		return err
@@ -261,7 +277,11 @@ func (m *Manager) setOnDemand(name string, on bool) error {
 		o.enter(n)
 		o.next = n
 		o.quiet = n.id()
-		m.steps(name).info("on demand: connects by itself in networks that are not trusted, from the next one on")
+		if mode == ipc.OnDemandSelected {
+			m.steps(name).info("on demand: connects by itself in the chosen networks, from the next time on")
+		} else {
+			m.steps(name).info("on demand: connects by itself in networks that are not trusted, from the next one on")
+		}
 	} else {
 		o.due = 0
 		m.steps(name).info("on demand: off")
@@ -269,14 +289,20 @@ func (m *Manager) setOnDemand(name string, on bool) error {
 	return nil
 }
 
-// trust adds the current network to the trusted ones, or removes any of them.
-func (m *Manager) trust(id, name string, trusted bool) error {
+// trust adds the current network to the trusted or the chosen ones, or removes
+// any of them.
+func (m *Manager) trust(id, name, mode string, add bool) error {
 	o := m.onDemand
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	s := o.settings
-	s.Trusted = slices.DeleteFunc(slices.Clone(s.Trusted), func(n ipc.Network) bool { return n.ID == id })
-	if trusted {
+	list := &s.Trusted
+	if mode == ipc.OnDemandSelected {
+		list = &s.Chosen
+	}
+	before := len(*list)
+	*list = slices.DeleteFunc(slices.Clone(*list), func(n ipc.Network) bool { return n.ID == id })
+	if add {
 		if o.current.Gateway == "" || o.current.id() != id {
 			return errors.New("the computer is not in this network anymore")
 		}
@@ -289,12 +315,12 @@ func (m *Manager) trust(id, name string, trusted bool) error {
 		if len(name) > 100 {
 			return errors.New("the name is too long")
 		}
-		if len(s.Trusted) >= 100 {
-			return errors.New("there are too many trusted networks")
+		if len(*list) >= 100 {
+			return errors.New("there are too many networks")
 		}
-		s.Trusted = append(s.Trusted, ipc.Network{ID: id, Name: name})
-	} else if len(s.Trusted) == len(o.settings.Trusted) {
-		return errors.New("this network is not trusted")
+		*list = append(*list, ipc.Network{ID: id, Name: name})
+	} else if len(*list) == before {
+		return errors.New("this network is not in the list")
 	}
 	if err := o.change(s); err != nil {
 		return err
@@ -343,6 +369,10 @@ func (m *Manager) reportNetwork() {
 	st := o.status()
 	switch {
 	case st.Profile == "" || st.Network == nil:
+	case st.Mode == ipc.OnDemandSelected && st.Selected:
+		m.steps(st.Profile).info("on demand: the network %s is a chosen one", st.Network.Name)
+	case st.Mode == ipc.OnDemandSelected:
+		m.steps(st.Profile).info("on demand: the network %s is not a chosen one", st.Network.Name)
 	case st.Trusted:
 		m.steps(st.Profile).info("on demand: the network %s is trusted", st.Network.Name)
 	case o.network().id() != o.quieted():

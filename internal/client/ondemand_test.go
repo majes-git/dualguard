@@ -24,11 +24,11 @@ func TestOnDemand(t *testing.T) {
 	check("off", "")
 	o.settings.Profile = "work"
 	check("on", "work")
-	if err := m.trust(home.id(), "", true); err != nil {
+	if err := m.trust(home.id(), "", ipc.OnDemandForeign, true); err != nil {
 		t.Fatal(err)
 	}
 	check("trusted", "")
-	if err := m.trust(hotel.id(), "", true); err == nil {
+	if err := m.trust(hotel.id(), "", ipc.OnDemandForeign, true); err == nil {
 		t.Error("trusts a network from elsewhere")
 	}
 	if !o.observe(hotel) || o.observe(hotel) {
@@ -61,7 +61,7 @@ func TestOnDemand(t *testing.T) {
 			t.Error("too early")
 		}
 	}
-	if !o.observe(unknown) || o.status().Known || m.trust(unknown.id(), "", true) == nil {
+	if !o.observe(unknown) || o.status().Known || m.trust(unknown.id(), "", ipc.OnDemandForeign, true) == nil {
 		t.Error("a router without a hardware address must stay unknown")
 	}
 	check("unknown router", "work")
@@ -74,6 +74,43 @@ func TestOnDemand(t *testing.T) {
 	o.rename("other", "")
 	if o.profile() != "office" {
 		t.Error("not renamed")
+	}
+}
+
+func TestOnDemandSelected(t *testing.T) {
+	o := loadOnDemand(filepath.Join(t.TempDir(), onDemandFile))
+	m := &Manager{onDemand: o, journal: newJournal()}
+	now := time.Now()
+	guest, home := network{"192.168.1.1", "02:00:00:00:00:01", ""}, network{"192.168.1.1", "02:00:00:00:00:02", ""}
+	o.settings.Profile, o.settings.Mode = "work", ipc.OnDemandSelected
+	o.observe(guest)
+	if o.wanted(now) != "" || o.askUser(guest) {
+		t.Error("connects in a network that was not chosen")
+	}
+	if err := m.trust(guest.id(), "Guests", ipc.OnDemandSelected, true); err != nil {
+		t.Fatal(err)
+	}
+	if st := o.status(); !st.Selected || st.Trusted || len(st.Chosen) != 1 {
+		t.Errorf("got %+v", st)
+	}
+	if o.wanted(now) != "" {
+		t.Error("connects right after the choice")
+	}
+	o.observe(home)
+	if o.wanted(now) != "" {
+		t.Error("connects at home")
+	}
+	o.observe(guest)
+	if o.wanted(now) != "work" {
+		t.Error("does not connect in the chosen network")
+	}
+	// The other mode has its own list.
+	o.settings.Mode = ipc.OnDemandForeign
+	if o.wanted(now) != "work" || m.trust(guest.id(), "", ipc.OnDemandForeign, false) == nil {
+		t.Error("the lists are mixed up")
+	}
+	if err := m.trust(guest.id(), "", ipc.OnDemandSelected, false); err != nil || len(o.status().Chosen) != 0 {
+		t.Error("not removed", err)
 	}
 }
 

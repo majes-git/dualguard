@@ -4,9 +4,10 @@ struct ProfilesView: View {
     @ObservedObject var model: Model
     @State private var selection: String?
     @State private var edited: EditedProfile?
+    @AppStorage("showLog") private var showLog = false
 
     var body: some View {
-        VSplitView {
+        VStack(spacing: 0) {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     List(model.status?.profiles ?? [], id: \.self, selection: $selection) { name in
@@ -35,10 +36,11 @@ struct ProfilesView: View {
                 Divider()
                 detail.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(minHeight: 260, idealHeight: 450)
-            LogView(model: model).frame(minHeight: 90, idealHeight: 170)
+            .frame(minHeight: 340)
+            Divider()
+            LogView(model: model, visible: $showLog)
         }
-        .frame(minWidth: 740, minHeight: 400)
+        .frame(minWidth: 740)
         .sheet(item: $edited) { EditorView(model: model, profile: $0) }
         .onAppear(perform: selectFirst)
         .onChange(of: model.status?.profiles) { _ in selectFirst() }
@@ -114,15 +116,22 @@ struct ProfilesView: View {
 
     @ViewBuilder private func onDemand(_ name: String) -> some View {
         let state = model.status?.onDemand
+        let choice: OnDemandChoice = state?.profile != name ? .off : state?.mode == "selected" ? .selected : .foreign
         VStack(alignment: .leading, spacing: 6) {
-            Toggle(tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"),
-                   isOn: Binding(get: { state?.profile == name }, set: { model.setOnDemand(name, $0) }))
-                .help(tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
-                         "Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."))
-            if state?.profile == name, state?.known == true, let network = state?.network {
-                Toggle(tr("Trust the current network (\(network.name))", "Dem aktuellen Netz vertrauen (\(network.name))"),
-                       isOn: Binding(get: { state?.trusted == true }, set: { model.setTrusted(network, $0) }))
-                    .help(tr("In trusted networks, DualGuard does not connect by itself.", "In vertrauten Netzen verbindet sich DualGuard nicht von selbst."))
+            Picker(tr("Connect by itself:", "Selbst verbinden (On-Demand):"),
+                   selection: Binding(get: { choice }, set: { model.setOnDemand(name, $0) })) {
+                Text(tr("Off", "Aus")).tag(OnDemandChoice.off)
+                Text(tr("In other networks", "In fremden Netzen")).tag(OnDemandChoice.foreign)
+                Text(tr("Only in selected networks", "Nur in ausgewählten Netzen")).tag(OnDemandChoice.selected)
+            }
+            .fixedSize()
+            .help(tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+                     "Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."))
+            if choice != .off, state?.known == true, let network = state?.network {
+                Toggle(choice == .selected ? tr("Connect in the current network (\(network.name))", "Im aktuellen Netz verbinden (\(network.name))")
+                                           : tr("Trust the current network (\(network.name))", "Dem aktuellen Netz vertrauen (\(network.name))"),
+                       isOn: Binding(get: { (choice == .selected ? state?.selected : state?.trusted) == true },
+                                     set: { model.setListed(network, $0, selected: choice == .selected) }))
             }
         }
     }

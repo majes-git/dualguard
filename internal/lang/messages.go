@@ -49,6 +49,10 @@ var messages = []struct{ english, german string }{
 		"unter Linux gibt es keine App, die nach dem zweiten Faktor fragen könnte, deshalb gehen dort nur WireGuard-Profile On-Demand"},
 	{"on demand: connects by itself in networks that are not trusted, from the next one on",
 		"On-Demand: verbindet sich in nicht vertrauten Netzen von selbst, ab dem nächsten Netz"},
+	{"on demand: connects by itself in the chosen networks, from the next time on",
+		"On-Demand: verbindet sich in den ausgewählten Netzen von selbst, ab dem nächsten Mal"},
+	{"on demand: the network * is a chosen one", "On-Demand: Das Netz $1 ist ausgewählt"},
+	{"on demand: the network * is not a chosen one", "On-Demand: Das Netz $1 ist nicht ausgewählt"},
 	{"on demand: off", "On-Demand: aus"},
 	{"on demand: the network * is trusted", "On-Demand: Das Netz $1 ist vertraut"},
 	{"on demand: the network * is not trusted", "On-Demand: Das Netz $1 ist nicht vertraut"},
@@ -57,8 +61,8 @@ var messages = []struct{ english, german string }{
 	{"the computer is not in this network anymore", "der Computer ist nicht mehr in diesem Netz"},
 	{"the router of this network cannot be recognized again", "der Router dieses Netzes lässt sich nicht wiedererkennen"},
 	{"the name is too long", "der Name ist zu lang"},
-	{"there are too many trusted networks", "es gibt zu viele vertraute Netze"},
-	{"this network is not trusted", "dieses Netz ist nicht vertraut"},
+	{"there are too many networks", "es sind zu viele Netze"},
+	{"this network is not in the list", "dieses Netz steht nicht in der Liste"},
 
 	// security keys, see package fido
 	{"there is no security key", "es ist kein Sicherheitsschlüssel angeschlossen"},

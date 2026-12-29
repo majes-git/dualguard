@@ -41,9 +41,12 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
                          add a security key for the connected profile
   down                   disconnect
   on-demand NAME|off     connect by itself in networks that are not trusted
+  on-demand NAME --selected
+                         connect by itself only in selected networks
   on-demand              show the networks
   trust [NAME]           trust the current network
-  forget NAME            stop trusting a network
+  select [NAME]          select the current network
+  forget NAME            remove a trusted or selected network
   version                show the version
   service                run the service (done by the system)
 `, `Aufruf: dualguard BEFEHL
@@ -64,9 +67,12 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
                          richtet einen Sicherheitsschlüssel für das verbundene Profil ein
   down                   trennt die Verbindung
   on-demand NAME|off     verbindet sich in nicht vertrauten Netzen von selbst
+  on-demand NAME --selected
+                         verbindet sich nur in ausgewählten Netzen von selbst
   on-demand              zeigt die Netze
   trust [NAME]           vertraut dem aktuellen Netz
-  forget NAME            vertraut einem Netz nicht mehr
+  select [NAME]          wählt das aktuelle Netz aus
+  forget NAME            entfernt ein vertrautes oder ausgewähltes Netz
   version                zeigt die Version
   service                startet den Dienst (macht das System)
 `)
@@ -169,7 +175,7 @@ func command(name string, args []string) error {
 		return addPasskey(args)
 	case "security-key":
 		return addSecurityKey(args)
-	case "on-demand", "trust", "forget":
+	case "on-demand", "trust", "select", "forget":
 		return onDemand(name, args)
 	case "down":
 		_, err := call(&ipc.Request{Command: ipc.CmdDisconnect})

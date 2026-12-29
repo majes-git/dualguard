@@ -84,6 +84,15 @@ step "connects again in the next network"
 move $station
 within 40 connected || fail "not connected at the station"
 
+step "connects only in selected networks"
+client down
+client on-demand od-phone --selected | grep -q "(not selected)" || fail "wrong mode"
+client select station | grep -q "Selected: station (router 203.0.113.1 $station)" || fail "not selected"
+move $hotel; sleep 8; connected && fail "connected in a network that was not selected"
+move $station
+within 40 connected || fail "not connected in the selected network"
+client forget station >/dev/null
+
 step "on demand is off"
 client on-demand off | grep -q "On demand: off" || fail "not off"
 client down

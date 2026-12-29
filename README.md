@@ -369,16 +369,18 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 **Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
 
-**On-Demand:** Mit „In fremden Netzen selbst verbinden“ startet ein Profil die Verbindung ohne Klick, sobald der Computer in ein anderes Netz kommt. Die Einstellung ist anfangs aus und gilt immer nur für ein Profil.
+**On-Demand:** Ein Profil kann die Verbindung ohne Klick starten, sobald der Computer in ein anderes Netz kommt, entweder überall außer in vertrauten Netzen oder nur in ausgewählten Netzen. Die Einstellung ist anfangs aus und gilt immer nur für ein Profil.
 
 - Braucht das Profil einen zweiten Faktor, fragt die App danach, zum Beispiel mit Touch ID oder Windows Hello. **Bis zur Bestätigung geht der Verkehr am VPN vorbei.** Herkömmliche WireGuard-Profile verbinden sich ohne Frage.
-- In vertrauten Netzen wie zu Hause oder im Büro passiert nichts. Dafür gibt es „Dem aktuellen Netz vertrauen“. Eine bestehende Verbindung bleibt dort bestehen.
+- Mit „In fremden Netzen“ passiert in vertrauten Netzen wie zu Hause oder im Büro nichts. Dafür gibt es „Dem aktuellen Netz vertrauen“.
+- Mit „Nur in ausgewählten Netzen“ verbindet sich das Profil nur dort, wo du „Im aktuellen Netz verbinden“ angehakt hast. **Überall sonst bleibt der Verkehr ohne VPN.**
+- Beides stellst du ein, während der Computer in dem Netz ist. Es gilt ab dem nächsten Mal. Eine bestehende Verbindung trennt On-Demand nie.
 - Gefragt wird erst, wenn der Server erreichbar ist, in Gastnetzen also oft erst nach deren Anmeldeseite. Wer die Frage abbricht oder die Verbindung trennt, hat bis zum nächsten Netz Ruhe. Läuft eine Sitzung ab, fragt die App erneut.
-- Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt nicht als vertraut, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du dem Netz neu vertrauen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
+- Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt als anderes Netz, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du das Netz neu hinzufügen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
 - Netze ohne IPv4-Router lösen keine Verbindung aus.
-- `dualguard on-demand` zeigt die vertrauten Netze, `dualguard forget NAME` entfernt eines. Unter Linux geht On-Demand nur mit WireGuard-Profilen, weil dort keine App nach dem zweiten Faktor fragt.
+- `dualguard on-demand` zeigt die Netze, `dualguard forget NAME` entfernt eines. `dualguard on-demand NAME --selected`, `trust` und `select` entsprechen den Einstellungen im Fenster. Unter Linux geht On-Demand nur mit WireGuard-Profilen, weil dort keine App nach dem zweiten Faktor fragt.
 
-**Protokoll:** Unten im Fenster stehen die Schritte beim Verbinden und Trennen, zum Beispiel DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
+**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
 „Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 

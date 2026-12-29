@@ -27,6 +27,8 @@ type app struct {
 	lamp        *walk.ImageView
 	fields      []detail
 	log         *walk.TextEdit
+	showLog     *walk.PushButton
+	copyLog     *walk.PushButton
 	logLines    []string
 	notice      *walk.Label
 	connect     *walk.PushButton
@@ -38,7 +40,7 @@ type app struct {
 	remove      *walk.PushButton
 	export      *walk.PushButton
 	local       *walk.CheckBox
-	onDemand    *walk.CheckBox
+	onDemand    *walk.ComboBox
 	trust       *walk.CheckBox
 	icons       map[string]*walk.Icon
 	leds        map[string]*walk.Icon
@@ -119,18 +121,18 @@ func (a *app) create() error {
 	}
 	err := MainWindow{
 		AssignTo: &a.window, Title: title, Icon: a.icons["app"], Visible: false,
-		MinSize: Size{Width: 700, Height: 560}, Size: Size{Width: 740, Height: 680},
+		MinSize: Size{Width: 700, Height: 480}, Size: Size{Width: 740, Height: 540},
 		Font:   Font{Family: "Segoe UI", PointSize: 9},
 		Layout: VBox{},
 		Children: []Widget{
 			Composite{Layout: HBox{MarginsZero: true}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-				Label{Text: tr("Log", "Protokoll")},
+				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
 				HSpacer{},
-				PushButton{Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
+				PushButton{AssignTo: &a.copyLog, Visible: false, Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
 			}},
 			TextEdit{
-				AssignTo: &a.log, ReadOnly: true, VScroll: true, MaxLength: 1 << 22, StretchFactor: 1,
+				AssignTo: &a.log, Visible: false, ReadOnly: true, VScroll: true, MaxLength: 1 << 22, StretchFactor: 1,
 				MinSize: Size{Height: 110}, Font: Font{Family: "Consolas", PointSize: 9},
 			},
 		},
@@ -140,6 +142,7 @@ func (a *app) create() error {
 	}
 	a.window.StatusBar().SetVisible(false)
 	a.flatten()
+	a.setLogVisible(logWanted())
 	a.center()
 	// Closing hides the window, the icon in the taskbar stays.
 	a.window.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
@@ -199,14 +202,18 @@ func (a *app) detailPane() Widget {
 				},
 				HSpacer{},
 			}},
-			CheckBox{
-				AssignTo: &a.onDemand, Alignment: AlignHNearVCenter, Text: tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"), OnClicked: a.toggleOnDemand,
-				ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
-					"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
-			},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				Label{Text: tr("Connect by itself:", "Selbst verbinden (On-Demand):")},
+				ComboBox{
+					AssignTo: &a.onDemand, MinSize: Size{Width: 200}, OnCurrentIndexChanged: a.changeOnDemand,
+					Model: []string{tr("Off", "Aus"), tr("In other networks", "In fremden Netzen"), tr("Only in selected networks", "Nur in ausgewählten Netzen")},
+					ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+						"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
+				},
+				HSpacer{},
+			}},
 			CheckBox{
 				AssignTo: &a.trust, Alignment: AlignHNearVCenter, Visible: false, OnClicked: a.toggleTrust,
-				ToolTipText: tr("In trusted networks, DualGuard does not connect by itself.", "In vertrauten Netzen verbindet sich DualGuard nicht von selbst."),
 			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},

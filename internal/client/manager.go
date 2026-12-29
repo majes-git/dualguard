@@ -157,9 +157,9 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 		m.onDemand.stayQuiet()
 		m.op.Unlock()
 	case ipc.CmdOnDemand:
-		err = m.setOnDemand(req.Name, req.Allow)
+		err = m.setOnDemand(req.Name, req.Mode, req.Allow)
 	case ipc.CmdTrust:
-		err = m.trust(req.Network, req.Name, req.Allow)
+		err = m.trust(req.Network, req.Name, req.Mode, req.Allow)
 	case ipc.CmdAllowExport:
 		err = m.allowExport(req)
 	case ipc.CmdExport:

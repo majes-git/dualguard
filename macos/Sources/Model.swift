@@ -268,30 +268,36 @@ final class Model: ObservableObject {
         logIn(name)
     }
 
-    func setOnDemand(_ name: String, _ on: Bool) {
-        perform(Request(command: "on_demand", name: name, allow: on), completion: report)
+    func setOnDemand(_ name: String, _ choice: OnDemandChoice) {
+        perform(Request(command: "on_demand", name: name, allow: choice != .off, mode: choice == .selected ? "selected" : nil), completion: report)
     }
 
-    /// Trusts the current network, or stops that.
-    func setTrusted(_ network: Network, _ trusted: Bool) {
+    /// Adds the current network to the trusted or the selected ones, or removes it.
+    func setListed(_ network: Network, _ listed: Bool, selected: Bool) {
         var name: String?
-        if trusted {
+        if listed {
             // The name of the WLAN would need access to the location.
-            guard let text = askNetworkName(network) else { return }
+            guard let text = askNetworkName(network, selected: selected) else { return }
             name = text
         }
-        perform(Request(command: "trust", name: name, allow: trusted, network: network.id), completion: report)
+        perform(Request(command: "trust", name: name, allow: listed, network: network.id, mode: selected ? "selected" : nil), completion: report)
     }
 
-    private func askNetworkName(_ network: Network) -> String? {
+    private func askNetworkName(_ network: Network, selected: Bool) -> String? {
         let alert = NSAlert()
-        alert.messageText = tr("Trust this network?", "Diesem Netz vertrauen?")
-        alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will not connect by itself there. Give it a name.",
-                                   "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort nicht von selbst. Gib ihm einen Namen.")
-        alert.addButton(withTitle: tr("Trust", "Vertrauen"))
+        if selected {
+            alert.messageText = tr("Connect by itself in this network?", "In diesem Netz selbst verbinden?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will connect by itself there from the next time on. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort ab dem nächsten Mal von selbst. Gib ihm einen Namen.")
+        } else {
+            alert.messageText = tr("Trust this network?", "Diesem Netz vertrauen?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will not connect by itself there. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort nicht von selbst. Gib ihm einen Namen.")
+        }
+        alert.addButton(withTitle: selected ? tr("Add", "Hinzufügen") : tr("Trust", "Vertrauen"))
         alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.placeholderString = tr("Office", "Büro")
+        field.placeholderString = selected ? "Hotel" : tr("Office", "Büro")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)

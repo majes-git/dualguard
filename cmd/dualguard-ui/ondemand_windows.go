@@ -8,22 +8,44 @@ import (
 	"github.com/majes-git/dualguard/internal/ipc"
 )
 
-func (a *app) refreshOnDemand() {
-	name := a.selected()
-	var o *ipc.OnDemand
-	if a.status != nil {
-		o = a.status.OnDemand
+// Positions in the list of a.onDemand.
+const (
+	onDemandOff = iota
+	onDemandForeign
+	onDemandSelected
+)
+
+func (a *app) onDemandChoice() int {
+	switch o := a.status.OnDemand; {
+	case o == nil || a.selected() == "" || o.Profile != a.selected():
+		return onDemandOff
+	case o.Mode == ipc.OnDemandSelected:
+		return onDemandSelected
 	}
-	on := o != nil && name != "" && o.Profile == name
-	a.onDemand.SetChecked(on)
-	a.onDemand.SetEnabled(!a.busy && name != "" && o != nil)
-	visible := on && o.Network != nil && o.Known
+	return onDemandForeign
+}
+
+func (a *app) refreshOnDemand() {
+	choice := onDemandOff
+	usable := a.status != nil && a.status.OnDemand != nil && a.selected() != ""
+	if usable {
+		choice = a.onDemandChoice()
+	}
+	a.onDemand.SetEnabled(!a.busy && usable)
+	if a.onDemand.CurrentIndex() != choice && !a.busy && a.onDemand.SendMessage(win.CB_GETDROPPEDSTATE, 0, 0) == 0 {
+		a.onDemand.SetCurrentIndex(choice)
+	}
+	visible := choice != onDemandOff && a.status.OnDemand.Network != nil && a.status.OnDemand.Known
 	if visible {
-		text := fmt.Sprintf(tr("Trust the current network (%s)", "Dem aktuellen Netz vertrauen (%s)"), strings.ReplaceAll(o.Network.Name, "&", "&&"))
-		if a.trust.Text() != text {
+		o := a.status.OnDemand
+		text, checked := tr("Trust the current network (%s)", "Dem aktuellen Netz vertrauen (%s)"), o.Trusted
+		if choice == onDemandSelected {
+			text, checked = tr("Connect in the current network (%s)", "Im aktuellen Netz verbinden (%s)"), o.Selected
+		}
+		if text = fmt.Sprintf(text, strings.ReplaceAll(o.Network.Name, "&", "&&")); a.trust.Text() != text {
 			a.trust.SetText(text)
 		}
-		a.trust.SetChecked(o.Trusted)
+		a.trust.SetChecked(checked)
 		a.trust.SetEnabled(!a.busy)
 	}
 	if a.trust.Visible() != visible {
@@ -31,17 +53,24 @@ func (a *app) refreshOnDemand() {
 	}
 }
 
-func (a *app) toggleOnDemand() {
-	if name := a.selected(); name != "" && !a.busy {
-		a.do(&ipc.Request{Command: ipc.CmdOnDemand, Name: name, Allow: a.onDemand.Checked()}, a.report)
+// changeOnDemand is also called when refreshOnDemand shows the setting.
+func (a *app) changeOnDemand() {
+	name, choice := a.selected(), a.onDemand.CurrentIndex()
+	if name == "" || a.busy || choice < 0 || a.status.OnDemand == nil || choice == a.onDemandChoice() {
+		return
 	}
+	req := &ipc.Request{Command: ipc.CmdOnDemand, Name: name, Allow: choice != onDemandOff}
+	if choice == onDemandSelected {
+		req.Mode = ipc.OnDemandSelected
+	}
+	a.do(req, a.report)
 }
 
 func (a *app) toggleTrust() {
 	if a.busy || a.status == nil || a.status.OnDemand == nil || a.status.OnDemand.Network == nil {
 		return
 	}
-	a.do(&ipc.Request{Command: ipc.CmdTrust, Network: a.status.OnDemand.Network.ID, Allow: a.trust.Checked()}, a.report)
+	a.do(&ipc.Request{Command: ipc.CmdTrust, Network: a.status.OnDemand.Network.ID, Mode: a.status.OnDemand.Mode, Allow: a.trust.Checked()}, a.report)
 }
 
 // logInOnDemand asks for a login that is due, once and not in front of another
