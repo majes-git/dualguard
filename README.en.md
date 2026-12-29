@@ -340,7 +340,7 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 ![Prompt for the code on Windows](docs/en/windows-code.png)
 
-“About DualGuard…” in the menu of the apps and `dualguard version` on Linux show the version, the WireGuard version in use and the link to this repository.
+“About DualGuard…” in the menu of the apps and, on Linux, `dualguard version` and `dualguard-server version` show the version, the WireGuard version in use and the link to this repository.
 
 ## Language
 
