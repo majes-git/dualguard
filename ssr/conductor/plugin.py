@@ -18,9 +18,11 @@ import json
 import logging
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import xml.etree.ElementTree as ElementTree
 
 NAME = "dualguard"  # also the interface and its network namespace
@@ -202,7 +204,9 @@ def generate_config(config):
 
 
 def openssl(*args, data=None):
-    result = subprocess.run(["openssl"] + [str(a) for a in args], input=data,
+    # The conductor may bring libraries of its own, which are not for this program.
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_PRELOAD", "OPENSSL_CONF")}
+    result = subprocess.run(["openssl"] + [str(a) for a in args], input=data, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
         raise RuntimeError("openssl %s: %s" % (args[0], result.stderr.decode(errors="replace").strip()))
@@ -267,6 +271,31 @@ authorityKeyIdentifier = keyid
     return cert, key
 
 
+def public_key(text):
+    """Returns an RSA key as PEM, for OpenSSL. The SSR keeps the keys of its
+    routers in the format of SSH, a usual Salt master as PEM."""
+    match = re.search(r"-----BEGIN ([A-Z ]+)-----(.*?)-----END \1-----", text, re.DOTALL)
+    if match:
+        kind, body = match.group(1), "".join(match.group(2).split())
+    elif text.split()[:1] == ["ssh-rsa"]:
+        data, parts = base64.b64decode(text.split()[1]), []
+        while data:  # the type, the exponent and the modulus, each after its length
+            size = int.from_bytes(data[:4], "big")
+            parts.append(data[4:4 + size])
+            data = data[4 + size:]
+
+        def der(tag, value):
+            size = len(value).to_bytes(2, "big")
+            return bytes([tag]) + (size[1:] if len(value) < 128 else b"\x82" + size) + value
+
+        _, exponent, modulus = parts
+        kind = "RSA PUBLIC KEY"
+        body = base64.b64encode(der(0x30, der(0x02, modulus) + der(0x02, exponent))).decode()
+    else:
+        raise RuntimeError("the Salt key of the node has an unknown format")
+    return "-----BEGIN {0}-----\n{1}\n-----END {0}-----\n".format(kind, "\n".join(textwrap.wrap(body, 64)))
+
+
 def encrypted_certificate(name, s, asset, old):
     """Returns the certificate, and its key so that only this node can read it."""
     cert, key = certificate(name, s)
@@ -283,8 +312,7 @@ def encrypted_certificate(name, s, asset, old):
         return result
     der = openssl("pkcs8", "-topk8", "-nocrypt", "-in", key, "-outform", "DER")
     with tempfile.NamedTemporaryFile() as f:
-        # Some versions of Salt leave out the last line break or add spaces.
-        f.write(public.read_bytes().strip() + b"\n")
+        f.write(public_key(public.read_text(errors="replace")).encode())
         f.flush()
         result["key"] = base64.b64encode(openssl(
             "pkeyutl", "-encrypt", "-pubin", "-inkey", f.name, "-pkeyopt", "rsa_padding_mode:oaep",
@@ -310,7 +338,11 @@ def generate_pillar(config):
                 data["tls"] = [s["tls-cert"], s["tls-key"]]
                 if not s.own_certificate:
                     old = json.loads(before).get("certificate") if before else None
-                    data["certificate"] = encrypted_certificate(router["name"], s, node["asset-id"], old)
+                    try:
+                        data["certificate"] = encrypted_certificate(router["name"], s, node["asset-id"], old)
+                    except Exception as err:  # the other settings and routers still get their data
+                        log.exception("certificate for %s", router["name"])
+                        data["certificate"] = {"error": str(err).splitlines()[0] if str(err) else repr(err)}
                 for other in s.nodes:
                     if other["name"] != node["name"]:
                         data["pair"] = [

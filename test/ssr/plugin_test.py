@@ -179,10 +179,25 @@ class PluginTest(unittest.TestCase):
             salt_key("node0")  # a replaced router
             self.assertEqual(decrypt("node0", data("node0")), decrypt("node1", second))
 
+            path = root / "asset-node0"
+            salt_key("node0")
+            path.write_bytes(subprocess.run(["ssh-keygen", "-i", "-m", "PKCS8", "-f", str(path)],
+                                            stdout=subprocess.PIPE, check=True).stdout.strip() + b" root@node0")  # like the SSR
+            self.assertTrue(path.read_text().startswith("ssh-rsa "))
+            self.assertEqual(decrypt("node0", data("node0")), decrypt("node1", second))
+            path.write_text("something else")
+            self.assertIn("unknown format", data("node0")["error"])
+            salt_key("node0")
+
             (plugin.CERTIFICATE_DIR / "r1.key").unlink()
             replaced = data("node0")
             public = openssl("pkey", "-inform", "DER", "-pubout", data=decrypt("node0", replaced))
             self.assertEqual(public, openssl("x509", "-noout", "-pubkey", data=replaced["certificate"].encode()))
+
+            directory, plugin.CERTIFICATE_DIR = plugin.CERTIFICATE_DIR, root / "asset-node0"  # not a directory
+            self.assertIn("asset-node0", data("node0")["error"])
+            plugin.CERTIFICATE_DIR = directory
+            self.assertEqual(data("node0")["certificate"], replaced["certificate"])
 
             self.assertIsNone(data("node0", passkey="true"))
             self.assertIsNone(data("node0", tls_cert="/etc/tls/cert.pem", tls_key="/etc/tls/key.pem"))

@@ -134,11 +134,17 @@ echo "== the conductor makes a certificate"
 commit $one "$(config "$(advanced Other)")" >/dev/null
 apply $one may-fail && fail "the state passed without a Salt key"
 grep -q "did not know the Salt key" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
-for box in $one $two; do # the conductor has accepted the router
-	docker exec $box sh -c 'cd /etc/salt/pki/minion 2>/dev/null || { mkdir -p /etc/salt/pki/minion && cd /etc/salt/pki/minion; }
-		[ -e minion.pem ] || openssl genrsa -out minion.pem 2048 2>/dev/null
-		mkdir -p /etc/128technology/salt/pki/master/minions && openssl rsa -in minion.pem -pubout -out /etc/128technology/salt/pki/master/minions/router 2>/dev/null'
+in_one sh -c 'cd /etc/128technology && mv dualguard-certificates saved && touch dualguard-certificates'
+commit $one "$(config "$(advanced Other)")" >/dev/null
+apply $one may-fail && fail "the state passed although the conductor failed"
+grep -q "could not make the certificate" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+in_one sh -c 'cd /etc/128technology && rm dualguard-certificates && mv saved dualguard-certificates'
+for box in $one $two; do # the conductor has accepted the router, the SSR keeps the keys like SSH
+	docker exec $box sh -c 'mkdir -p /etc/salt/pki/minion /etc/128technology/salt/pki/master/minions && cd /etc/salt/pki/minion &&
+		rm -f minion.pem && ssh-keygen -q -t rsa -b 4096 -N "" -f minion.pem &&
+		tr -d "\n" <minion.pem.pub >/etc/128technology/salt/pki/master/minions/router'
 done
+docker exec $two ssh-keygen -q -p -m PEM -N "" -f /etc/salt/pki/minion/minion.pem >/dev/null
 commit $one "$(config "$(advanced Other)")" | grep -qx router || fail "the key was not reported"
 apply $one
 wait_for in_one dualguard-server status

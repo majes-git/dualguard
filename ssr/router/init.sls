@@ -31,7 +31,9 @@
 {% elif certificate %}
 {% set tls = [config_dir ~ "/conductor.certificate", config_dir ~ "/conductor.key"] %}
 {% do server.update({"WebTLS": tls | join(" ")}) %}
-{% if not certificate["key"] %}
+{% if certificate.get("error") %}
+{% do problem.append("The conductor could not make the certificate for the REST API: " ~ certificate.get("error")) %}
+{% elif not certificate.get("key") %}
 {% do problem.append("The conductor did not know the Salt key of this node when it made the certificate for the REST API. Once the node is connected, change something in the configuration and commit again.") %}
 {% endif %}
 {% endif %}
@@ -91,7 +93,7 @@ dualguard settings:
       - file: {{ config_dir }}
 {% endif %}
 
-{% if certificate %}
+{% if certificate and certificate.get("key") %}
 # The conductor has encrypted the key for the Salt key of this node.
 {{ tls[1] }}:
   cmd.run:
@@ -99,9 +101,14 @@ dualguard settings:
         set -e
         umask 077
         new=$(mktemp {{ tls[1] }}.XXXXXX)
-        trap 'rm -f "$new"' EXIT
+        trap 'rm -f "$new" "$new.salt"' EXIT
+        # The SSR may keep this key in the format of SSH, which OpenSSL cannot read.
+        cat "$SALT_KEY" >"$new.salt"
+        if grep -q "BEGIN OPENSSH" "$new.salt"; then
+          ssh-keygen -q -p -m PEM -P "" -N "" -f "$new.salt" >/dev/null
+        fi
         printf %s "$ENCRYPTED" | base64 -d |
-          openssl pkeyutl -decrypt -inkey "$SALT_KEY" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 |
+          openssl pkeyutl -decrypt -inkey "$new.salt" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 |
           openssl pkey -inform DER -out "$new"
         [ -s "$new" ]
         mv "$new" {{ tls[1] }}
