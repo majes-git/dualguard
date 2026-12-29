@@ -71,6 +71,8 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 
 `reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI und `RequireTPM`. Andere Änderungen brauchen einen Neustart.
 
+`config` zeigt die Konfiguration, mit der der laufende Server arbeitet, im Format der `server.conf`. Darin stehen auch die Einstellungen aus `local.conf` und alle Vorgaben. Änderungen, die noch einen Neustart brauchen, erscheinen noch nicht. Statt der Schlüssel, TOTP-Geheimnisse und Hashes steht dort `(hidden)`, `config --secrets` zeigt auch sie.
+
 **Neustart und Upgrade:** Bestehende Sitzungen laufen weiter, auch beim Einspielen eines neuen Pakets. Der neue Prozess übernimmt die Schlüssel der Sitzungen aus `/run/dualguard-server/sessions.json` und meldet sich von selbst bei den Clients. Diese merken nur eine kurze Unterbrechung. Neue `Routes`, `DNS` und `MTU` erhalten sie erst bei der nächsten Anmeldung. Neu anmelden muss man sich nach einem Neustart des Rechners, wenn sich `Port` oder die erste Adresse in `Address` ändert und wenn der eigene Eintrag geändert wurde. Einzelne Sitzungen beendet `kick NAME`, alle zusammen dieser Weg:
 
 ```sh
@@ -367,7 +369,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 **Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
-„Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
+„Über DualGuard…“ im Menü der Apps sowie unter Linux `dualguard version` und `dualguard-server version` zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
 ## Sprache
 
