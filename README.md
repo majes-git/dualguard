@@ -396,7 +396,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 **Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
 
-**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
+**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
 „Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
@@ -425,7 +425,7 @@ Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN e
 
 ### Metrik unter Windows
 
-Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server.
+Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server. Welche Metrik gilt und woher sie kommt, steht nach dem Verbinden im Protokoll des Hauptfensters.
 
 Der volle Tunnel und sein Leckschutz bleiben dabei bestehen. Gibt das VPN einen DNS-Server vor, sind andere DNS-Server bei vollem Tunnel weiter gesperrt. Namen aufzulösen kann dann etwas länger dauern. macOS und Linux ignorieren die Metrik.
 

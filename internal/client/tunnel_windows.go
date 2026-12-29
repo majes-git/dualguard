@@ -163,11 +163,9 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	if err := startTunnelService(t.configPath); err != nil {
 		return nil, err
 	}
-	if c.Metric != 0 {
-		var ctx context.Context
-		ctx, t.stopMetric = context.WithCancel(context.Background())
-		go keepMetric(ctx, uint32(c.Metric))
-	}
+	var ctx context.Context
+	ctx, t.stopMetric = context.WithCancel(context.Background())
+	go keepMetric(ctx, c)
 	return t, nil
 }
 

@@ -25,3 +25,22 @@ func TestLoginErrorNamesWrongClock(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialReport(t *testing.T) {
+	for _, test := range []struct {
+		credential   Credential
+		system, want string
+	}{
+		{Credential{Code: "123456"}, "darwin", "login with a code from the authenticator app (TOTP)"},
+		{Credential{Proof: []byte{1}}, "darwin", "login with a passkey"},
+		{Credential{Biometric: &BiometricLogin{}}, "darwin", "login with Touch ID"},
+		{Credential{Biometric: &BiometricLogin{}}, "windows", "login with Windows Hello"},
+		{Credential{Biometric: &BiometricLogin{}, KeyID: []byte{1}}, "windows", "login with a security key"},
+	} {
+		j := newJournal()
+		test.credential.report(steps{j, "work"}, test.system)
+		if got := j.after(0, true, "en"); len(got) != 1 || got[0].Text != test.want {
+			t.Errorf("got %+v, want %q", got, test.want)
+		}
+	}
+}
