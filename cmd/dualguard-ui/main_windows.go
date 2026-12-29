@@ -38,6 +38,8 @@ type app struct {
 	remove      *walk.PushButton
 	export      *walk.PushButton
 	local       *walk.CheckBox
+	onDemand    *walk.CheckBox
+	trust       *walk.CheckBox
 	icons       map[string]*walk.Icon
 	leds        map[string]*walk.Icon
 	profiles    *profileList
@@ -48,6 +50,7 @@ type app struct {
 	canAddHello bool   // see canAddHello
 	menu        string // what the tray menu shows
 	lastSeen    string // last state that the tray reported
+	asked       int64  // the last login that was due, see ipc.OnDemand
 }
 
 func main() {
@@ -196,6 +199,15 @@ func (a *app) detailPane() Widget {
 				},
 				HSpacer{},
 			}},
+			CheckBox{
+				AssignTo: &a.onDemand, Text: tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"), OnClicked: a.toggleOnDemand,
+				ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+					"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
+			},
+			CheckBox{
+				AssignTo: &a.trust, Visible: false, OnClicked: a.toggleTrust,
+				ToolTipText: tr("In trusted networks, DualGuard does not connect by itself.", "In vertrauten Netzen verbindet sich DualGuard nicht von selbst."),
+			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
 				SplitButton{
@@ -290,6 +302,7 @@ func (a *app) update(st *ipc.Status) {
 	}
 	a.lastSeen = state
 	a.updateMenu(tip)
+	a.logInOnDemand()
 }
 
 func (a *app) refresh() {
@@ -327,6 +340,7 @@ func (a *app) refresh() {
 	a.connect.SetEnabled(!a.busy && a.selected() != "" && a.stateName() != ipc.Connecting)
 	a.local.SetChecked(a.status != nil && slices.Contains(a.status.LocalNetwork, a.selected()))
 	a.local.SetEnabled(!a.busy && a.selected() != "")
+	a.refreshOnDemand()
 	a.edit.SetEnabled(!a.busy && a.selected() != "")
 	active := a.status != nil && a.up() && a.selected() == a.status.Active
 	passkey, hello, securityKey := active && a.status.Register, active && a.canAddHello && len(a.status.Biometrics) > 0, active && a.canAddSecurityKey()

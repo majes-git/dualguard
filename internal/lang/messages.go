@@ -44,6 +44,22 @@ var messages = []struct{ english, german string }{
 	{"a WireGuard server knows no passkeys, connect without one", "ein WireGuard-Server kennt keine Passkeys, verbinde dich ohne"},
 	{"a WireGuard server knows no passkeys", "ein WireGuard-Server kennt keine Passkeys"},
 
+	// on demand
+	{"on Linux there is no app that could ask for the second factor, so only WireGuard profiles can connect on demand",
+		"unter Linux gibt es keine App, die nach dem zweiten Faktor fragen könnte, deshalb gehen dort nur WireGuard-Profile On-Demand"},
+	{"on demand: connects by itself in networks that are not trusted, from the next one on",
+		"On-Demand: verbindet sich in nicht vertrauten Netzen von selbst, ab dem nächsten Netz"},
+	{"on demand: off", "On-Demand: aus"},
+	{"on demand: the network * is trusted", "On-Demand: Das Netz $1 ist vertraut"},
+	{"on demand: the network * is not trusted", "On-Demand: Das Netz $1 ist nicht vertraut"},
+	{"on demand: asking for the login", "On-Demand: fragt nach der Anmeldung"},
+	{"on demand: connecting", "On-Demand: verbindet"},
+	{"the computer is not in this network anymore", "der Computer ist nicht mehr in diesem Netz"},
+	{"the router of this network cannot be recognized again", "der Router dieses Netzes lässt sich nicht wiedererkennen"},
+	{"the name is too long", "der Name ist zu lang"},
+	{"there are too many trusted networks", "es gibt zu viele vertraute Netze"},
+	{"this network is not trusted", "dieses Netz ist nicht vertraut"},
+
 	// security keys, see package fido
 	{"there is no security key", "es ist kein Sicherheitsschlüssel angeschlossen"},
 	{"the security key is not set up for this", "dieser Sicherheitsschlüssel ist für dieses Profil nicht eingerichtet"},

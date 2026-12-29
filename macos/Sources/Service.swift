@@ -8,6 +8,8 @@ struct Request: Encodable {
     var code: String?
     var profile: String?
     var file: String?
+    var allow: Bool?
+    var network: String?
     var key: Data?
     var keyKind: String?
     var device: String?
@@ -20,7 +22,7 @@ struct Request: Encodable {
     var lang = language
 
     enum CodingKeys: String, CodingKey {
-        case command, name, code, profile, file, key, device, signature, credential, after, password, archive, lang
+        case command, name, code, profile, file, allow, network, key, device, signature, credential, after, password, archive, lang
         case authData = "auth_data"
         case keyKind = "key_kind"
     }
@@ -62,7 +64,22 @@ struct Details: Decodable, Equatable {
     }
 }
 
+struct Network: Decodable, Equatable {
+    var id: String
+    var name: String
+}
+
+/// The profile that connects by itself, see ipc.OnDemand.
+struct OnDemand: Decodable, Equatable {
+    var profile: String?
+    var network: Network?
+    var known: Bool?
+    var trusted: Bool?
+    var due: Int64?
+}
+
 struct Status: Decodable, Equatable {
+    var onDemand: OnDemand?
     var state: String
     var active: String?
     var profiles: [String]
@@ -86,6 +103,7 @@ struct Status: Decodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
         case keyExchange = "key_exchange"
+        case onDemand = "on_demand"
         case loginURL = "login_url"
         case lastLog = "last_log"
         case lastHandshake = "last_handshake"

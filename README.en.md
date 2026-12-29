@@ -338,6 +338,7 @@ sudo dualguard passkey       # sets up a passkey while connected
 sudo dualguard security-key  # sets up a security key while connected
 sudo dualguard status
 sudo dualguard down
+sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
 ```
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.
@@ -369,6 +370,15 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 ![Prompt for the code on Windows](docs/en/windows-code.png)
 
 **Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
+
+**On demand:** With “Connect by itself in other networks”, a profile connects without a click as soon as the computer is in another network. The setting is off at first, and only one profile can have it.
+
+- If the profile needs a second factor, the app asks for it, for example with Touch ID or Windows Hello. **Until you confirm, the traffic does not go through the VPN.** Common WireGuard profiles connect without a question.
+- Nothing happens in trusted networks, such as at home or in the office. Use “Trust the current network” for them. An existing connection stays there.
+- The question only comes when the server is reachable, so in guest networks often after their login page. If you cancel it or disconnect, the client stays quiet until the next network. When a session ends, the app asks again.
+- The client recognizes a network by the IP and hardware address of its router, not by the name of the WLAN. So it needs no access to your location, another WLAN with the same name is not trusted, and it also works with a cable. With a new router or at another site, you have to trust the network again. Somebody who knows the hardware address of the router can imitate it.
+- Networks without an IPv4 router do not start a connection.
+- `dualguard on-demand` shows the trusted networks, `dualguard forget NAME` removes one. On Linux, on demand only works with WireGuard profiles, because there is no app that asks for the second factor.
 
 **Log:** The bottom of the window shows the steps of connecting and disconnecting, for example DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 

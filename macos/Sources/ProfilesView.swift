@@ -76,6 +76,7 @@ struct ProfilesView: View {
                         fields(name, active).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                onDemand(name).disabled(model.busy)
                 HStack {
                     Button(tr("Edit…", "Bearbeiten…")) {
                         model.load(name) { edited = EditedProfile(name: name, text: $0) }
@@ -107,6 +108,21 @@ struct ProfilesView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip)."))
                 Button(tr("Import profile…", "Profil importieren…")) { model.importProfile() }
+            }
+        }
+    }
+
+    @ViewBuilder private func onDemand(_ name: String) -> some View {
+        let state = model.status?.onDemand
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"),
+                   isOn: Binding(get: { state?.profile == name }, set: { model.setOnDemand(name, $0) }))
+                .help(tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+                         "Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."))
+            if state?.profile == name, state?.known == true, let network = state?.network {
+                Toggle(tr("Trust the current network (\(network.name))", "Dem aktuellen Netz vertrauen (\(network.name))"),
+                       isOn: Binding(get: { state?.trusted == true }, set: { model.setTrusted(network, $0) }))
+                    .help(tr("In trusted networks, DualGuard does not connect by itself.", "In vertrauten Netzen verbindet sich DualGuard nicht von selbst."))
             }
         }
     }
