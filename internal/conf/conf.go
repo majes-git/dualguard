@@ -717,7 +717,7 @@ func RemoveAdmin(data []byte) ([]byte, error) {
 	return []byte(strings.Join(lines, "")), nil
 }
 
-// SetUserKey replaces or adds one line of a user.
+// SetUserKey replaces or adds one line of a user. An empty value removes it.
 func SetUserKey(data []byte, name, key, value string) ([]byte, error) {
 	return setKey(data, "user", name, key, value)
 }
@@ -740,10 +740,14 @@ func setKey(data []byte, kind, name, key, value string) ([]byte, error) {
 		line, found := key+" = "+value, false
 		for i := s.first; i < s.last; i++ {
 			if k, _, _ := strings.Cut(lines[i], "="); strings.EqualFold(strings.TrimSpace(k), key) {
+				if value == "" {
+					lines = slices.Delete(lines, i, i+1)
+					break // a key exists only once
+				}
 				lines[i], found = line, true
 			}
 		}
-		if !found {
+		if !found && value != "" {
 			lines = slices.Insert(lines, s.last, line)
 		}
 		return []byte(strings.Join(lines, "\n")), nil
