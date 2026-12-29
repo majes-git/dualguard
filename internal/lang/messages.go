@@ -147,6 +147,8 @@ var messages = []struct{ english, german string }{
 	{"disconnecting, because a new login starts", "Verbindung wird getrennt, weil eine neue Anmeldung beginnt"},
 	{"disconnecting, because the server does not answer", "Verbindung wird getrennt, weil der Server nicht antwortet"},
 	{"disconnecting, because a command has failed", "Verbindung wird getrennt, weil ein Befehl fehlgeschlagen ist"},
+	{"disconnecting, because this network is trusted", "Verbindung wird getrennt, weil dieses Netz vertraut ist"},
+	{"disconnecting, because this network is not a chosen one", "Verbindung wird getrennt, weil dieses Netz nicht ausgewählt ist"},
 	{"disconnecting, because the service stops", "Verbindung wird getrennt, weil der Dienst beendet wird"},
 	{"logout: *", "Abmeldung: $1"},
 	{"removing the tunnel: *", "der Tunnel lässt sich nicht entfernen: $1"},

@@ -37,6 +37,7 @@ move() { # MAC of the router
 	ip -n od-client route replace default via 203.0.113.1
 }
 connected() { client status | grep -q "od-phone" && ip netns exec od-client ping -c 1 -W 2 10.99.0.1 >/dev/null; }
+disconnected() { client status | grep -q "State: *disconnected"; }
 within() { # SECONDS COMMAND...
 	local end=$((SECONDS + $1)); shift
 	until "$@"; do ((SECONDS < end)) || return 1; sleep 1; done
@@ -67,13 +68,26 @@ client on-demand od-phone | tee on; grep -q "203.0.113.1 (not trusted)" on || fa
 sleep 12; connected && fail "connected too early"
 client trust office | grep -q "Trusted: office (router 203.0.113.1 $office)" || fail "not trusted"
 
-step "connects in another network, and keeps the connection in the office"
+step "connects in another network, and disconnects in the office"
 move $hotel
 within 40 connected || fail "not connected"
+move $station
+sleep 8; within 20 connected || fail "the connection is gone at the station"
 move $office
-within 20 connected || fail "the connection is gone"
+within 20 disconnected || fail "still connected in the office"
+grep -q "disconnecting, because this network is trusted" "$tmp/client.log" || fail "no reason in the log"
+sleep 8; connected && fail "connected again in the office"
 
-step "stays quiet in the office"
+step "keeps a connection of the user"
+move $hotel; within 40 connected || fail "not connected in the hotel"
+client down
+client up od-phone >/dev/null
+move $office
+sleep 12; within 20 connected || fail "the connection of the user is gone"
+client down
+
+step "stays quiet after the user has disconnected"
+move $station; within 40 connected || fail "not connected at the station"
 client down
 move $hotel; within 40 connected || fail "not connected in the hotel"
 client down
@@ -91,6 +105,8 @@ client select station | grep -q "Selected: station (router 203.0.113.1 $station)
 move $hotel; sleep 8; connected && fail "connected in a network that was not selected"
 move $station
 within 40 connected || fail "not connected in the selected network"
+move $hotel
+within 20 disconnected || fail "still connected outside of the selected network"
 client forget station >/dev/null
 
 step "on demand is off"

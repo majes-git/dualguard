@@ -82,6 +82,12 @@ func (s *onDemandSettings) connectsIn(n network) bool {
 	return !contains(s.Trusted, n)
 }
 
+// leavesIn reports whether a connection on demand ends in this network. If the
+// router cannot be recognized, it stays, because it may protect the user.
+func (s *onDemandSettings) leavesIn(n network) bool {
+	return n.Gateway != "" && n.MAC != "" && !s.connectsIn(n)
+}
+
 // onDemand decides when a profile connects without a click. For a login it only
 // tells the user interfaces that one is due, because they ask the user.
 type onDemand struct {
@@ -96,6 +102,9 @@ type onDemand struct {
 	due     int64   // number of the login that is due, 0 for none
 	retryAt time.Time
 	delay   time.Duration
+
+	started string // profile that has connected by itself, not by a click of the user
+	arrived bool   // in another network, but nobody has looked yet if the connection has to go
 }
 
 func loadOnDemand(path string) *onDemand {
@@ -139,6 +148,9 @@ func (o *onDemand) rename(old, name string) {
 	}
 	s := o.settings
 	s.Profile = name
+	if o.started == old {
+		o.started = name
+	}
 	if err := o.change(s); err != nil {
 		log.Printf("%s: %v", onDemandFile, err)
 	}
@@ -164,6 +176,7 @@ func (o *onDemand) observe(n network) bool {
 		return false
 	}
 	o.enter(n)
+	o.arrived = true
 	return true
 }
 
@@ -203,6 +216,28 @@ func (o *onDemand) askUser(in network) bool {
 	}
 	o.due = max(time.Now().UnixMilli(), o.due+1) // also new for interfaces that knew the last run of the service
 	return true
+}
+
+// connects takes note of who starts the connection: the user, or the profile by
+// itself, even if the user has to confirm the login.
+func (o *onDemand) connects(name string, itself bool) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.started, o.arrived = "", false
+	if name == o.settings.Profile && (itself || o.due != 0) {
+		o.started = name
+	}
+}
+
+// leaves reports whether the connection of this profile has to end, because it
+// has started by itself and the computer came to a network without need for it.
+func (o *onDemand) leaves(active string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.arrived && active != "" && active == o.started && active == o.settings.Profile && o.settings.leavesIn(o.current)
 }
 
 func (o *onDemand) connected() {
@@ -285,7 +320,7 @@ func (m *Manager) setOnDemand(name, mode string, on bool) error {
 	if on {
 		o.enter(n)
 		o.next = n
-		o.quiet = n.id()
+		o.quiet, o.arrived = n.id(), false
 		if mode == ipc.OnDemandSelected {
 			m.steps(name).info("on demand: connects by itself in the chosen networks, from the next time on")
 		} else {
@@ -335,7 +370,7 @@ func (m *Manager) trust(id, name, mode string, add bool) error {
 		return err
 	}
 	if o.current.id() == id {
-		o.quiet, o.due = id, 0 // no surprise right after the click
+		o.quiet, o.due, o.arrived = id, 0, false // no surprise right after the click
 	}
 	return nil
 }
@@ -363,8 +398,31 @@ func (m *Manager) runOnDemand(ctx context.Context) {
 				m.reportNetwork()
 			}
 		}
+		m.leaveOnDemand()
 		m.connectOnDemand(ctx, now)
 	}
+}
+
+// leaveOnDemand ends a connection that has started by itself, when the computer
+// comes to a trusted network, or to one that is not a chosen one.
+func (m *Manager) leaveOnDemand() {
+	leaves := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.state != ipc.Disconnected && m.onDemand.leaves(m.name)
+	}
+	if !leaves() || !m.op.TryLock() { // the next look tries it again
+		return
+	}
+	defer m.op.Unlock()
+	if !leaves() {
+		return
+	}
+	reason := "disconnecting, because this network is trusted"
+	if m.onDemand.status().Mode == ipc.OnDemandSelected {
+		reason = "disconnecting, because this network is not a chosen one"
+	}
+	m.disconnect(true, reason)
 }
 
 func (o *onDemand) unsettled() bool {
@@ -446,6 +504,7 @@ func (m *Manager) connectIfIdle(ctx context.Context, p *conf.Profile, name strin
 		return nil
 	}
 	m.steps(name).info("on demand: connecting")
+	m.onDemand.connects(name, true)
 	return m.establish(p, name, Credential{})
 }
 

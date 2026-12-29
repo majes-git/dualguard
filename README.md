@@ -374,7 +374,8 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 - Braucht das Profil einen zweiten Faktor, fragt die App danach, zum Beispiel mit Touch ID oder Windows Hello. **Bis zur Bestätigung geht der Verkehr am VPN vorbei.** Herkömmliche WireGuard-Profile verbinden sich ohne Frage.
 - Mit „In fremden Netzen“ passiert in vertrauten Netzen wie zu Hause oder im Büro nichts. Dafür gibt es „Dem aktuellen Netz vertrauen“.
 - Mit „Nur in ausgewählten Netzen“ verbindet sich das Profil nur dort, wo du „Im aktuellen Netz verbinden“ angehakt hast. **Überall sonst bleibt der Verkehr ohne VPN.**
-- Beides stellst du ein, während der Computer in dem Netz ist. Es gilt ab dem nächsten Mal. Eine bestehende Verbindung trennt On-Demand nie.
+- Beides stellst du ein, während der Computer in dem Netz ist. Es gilt ab dem nächsten Mal.
+- Kommt der Computer in ein vertrautes Netz oder verlässt er die ausgewählten Netze, trennt der Client eine Verbindung wieder, die On-Demand gestartet hat, und meldet sie am Server ab. Eine von Hand gestartete Verbindung bleibt bestehen, ebenso jede Verbindung in Netzen, deren Router er nicht erkennt.
 - Gefragt wird erst, wenn der Server erreichbar ist, in Gastnetzen also oft erst nach deren Anmeldeseite. Wer die Frage abbricht oder die Verbindung trennt, hat bis zum nächsten Netz Ruhe. Läuft eine Sitzung ab, fragt die App erneut.
 - Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt als anderes Netz, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du das Netz neu hinzufügen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
 - Netze ohne IPv4-Router lösen keine Verbindung aus.

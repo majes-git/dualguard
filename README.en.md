@@ -376,7 +376,8 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 - If the profile needs a second factor, the app asks for it, for example with Touch ID or Windows Hello. **Until you confirm, the traffic does not go through the VPN.** Common WireGuard profiles connect without a question.
 - With “In other networks”, nothing happens in trusted networks, such as at home or in the office. Use “Trust the current network” for them.
 - With “Only in selected networks”, the profile only connects where you have ticked “Connect in the current network”. **Everywhere else, the traffic does not go through the VPN.**
-- You set both while the computer is in the network. It applies from the next time on. On demand never ends an existing connection.
+- You set both while the computer is in the network. It applies from the next time on.
+- When the computer comes to a trusted network or leaves the selected ones, the client ends a connection that has started on demand, and logs out of the server. A connection that you have started yourself stays, and so does any connection in networks whose router it cannot recognize.
 - The question only comes when the server is reachable, so in guest networks often after their login page. If you cancel it or disconnect, the client stays quiet until the next network. When a session ends, the app asks again.
 - The client recognizes a network by the IP and hardware address of its router, not by the name of the WLAN. So it needs no access to your location, another WLAN with the same name counts as another network, and it also works with a cable. With a new router or at another site, you have to add the network again. Somebody who knows the hardware address of the router can imitate it.
 - Networks without an IPv4 router do not start a connection.

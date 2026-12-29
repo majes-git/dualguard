@@ -361,6 +361,7 @@ func (m *Manager) connect(name string, credential Credential) error {
 
 	// An old tunnel would carry the login traffic, so it has to go first.
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	return m.establish(p, name, credential)
 }
 
@@ -379,6 +380,7 @@ func (m *Manager) connectWithBrowser(name string) error {
 		return errors.New("a WireGuard server knows no passkeys, connect without one")
 	}
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
 	login, err := startBrowserLogin(withSteps(context.Background(), m.steps(name)), p)
 	if err != nil {

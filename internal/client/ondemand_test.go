@@ -114,6 +114,65 @@ func TestOnDemandSelected(t *testing.T) {
 	}
 }
 
+func TestOnDemandLeaves(t *testing.T) {
+	o := loadOnDemand(filepath.Join(t.TempDir(), onDemandFile))
+	m := &Manager{onDemand: o, journal: newJournal()}
+	office, hotel := network{"10.0.0.1", "02:00:00:00:00:01", ""}, network{"10.0.1.1", "02:00:00:00:00:02", ""}
+	o.settings.Profile = "work"
+	o.observe(office)
+	if err := m.trust(office.id(), "", ipc.OnDemandForeign, true); err != nil {
+		t.Fatal(err)
+	}
+	check := func(step string, want bool) {
+		t.Helper()
+		if o.leaves("work") != want {
+			t.Error(step)
+		}
+	}
+	o.observe(hotel)
+	o.connects("work", true)
+	check("in the hotel", false)
+	o.observe(network{})
+	check("offline", false)
+	for range unknownLooks {
+		o.observe(network{Gateway: "10.0.0.1"})
+	}
+	check("unknown router", false)
+	o.observe(office)
+	check("in the office", true)
+	if o.leaves("other") || o.leaves("") {
+		t.Error("wrong profile")
+	}
+
+	// The user confirms the login that is due.
+	o.observe(hotel)
+	if !o.askUser(hotel) {
+		t.Fatal("login is not due")
+	}
+	o.connects("work", false)
+	o.connected()
+	o.observe(office)
+	check("after a login", true)
+
+	o.observe(hotel)
+	o.connects("work", false)
+	o.observe(office)
+	check("connected by the user", false)
+
+	// Right after the click, the connection stays.
+	o.observe(hotel)
+	o.connects("work", true)
+	if err := m.trust(hotel.id(), "", ipc.OnDemandForeign, true); err != nil {
+		t.Fatal(err)
+	}
+	check("trusted meanwhile", false)
+	o.settings.Mode = ipc.OnDemandSelected
+	o.observe(office)
+	check("not a chosen network", true)
+	o.settings.Profile = ""
+	check("off", false)
+}
+
 func TestNetworkTables(t *testing.T) {
 	routes := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +
 		"wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n" +
