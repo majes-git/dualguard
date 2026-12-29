@@ -200,12 +200,12 @@ func (a *app) detailPane() Widget {
 				HSpacer{},
 			}},
 			CheckBox{
-				AssignTo: &a.onDemand, Text: tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"), OnClicked: a.toggleOnDemand,
+				AssignTo: &a.onDemand, Alignment: AlignHNearVCenter, Text: tr("Connect by itself in other networks (on demand)", "In fremden Netzen selbst verbinden (On-Demand)"), OnClicked: a.toggleOnDemand,
 				ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
 					"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
 			},
 			CheckBox{
-				AssignTo: &a.trust, Visible: false, OnClicked: a.toggleTrust,
+				AssignTo: &a.trust, Alignment: AlignHNearVCenter, Visible: false, OnClicked: a.toggleTrust,
 				ToolTipText: tr("In trusted networks, DualGuard does not connect by itself.", "In vertrauten Netzen verbindet sich DualGuard nicht von selbst."),
 			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
