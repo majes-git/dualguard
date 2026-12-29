@@ -1,9 +1,9 @@
-// Package biometric keeps the public keys of computers that confirm a login with
-// their own biometrics, without a browser: Macs with Touch ID
-// and Windows PCs with Windows Hello.
+// Package biometric keeps the public keys that confirm a login without a browser:
+// those of computers with their own biometrics, which are Macs with Touch ID and
+// Windows PCs with Windows Hello, and those of security keys like a YubiKey.
 //
-// The private key never leaves the security chip of the computer, which only
-// signs after the computer has checked the user. The server sends a challenge, and the signature
+// The private key never leaves the security chip of the computer or the security
+// key, which only signs after a check of the user. The server sends a challenge, and the signature
 // covers it together with the keys of the new session. So a signature is of no
 // use for anybody else, not even a second time.
 package biometric
@@ -32,6 +32,7 @@ import (
 	"unicode"
 
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/fido"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -41,16 +42,20 @@ const (
 	maxClockSkew     = 30 * time.Second // between the servers of a pair
 	maxKeys          = 16               // of one user
 	maxName          = 64
+	maxCredential    = 1023 // of WebAuthn
 
 	// TouchID is a kind of key. Its private key is in the Secure Enclave.
 	TouchID = "touch_id"
 	// WindowsHello keys are usually in the TPM, but Windows can also keep them in
 	// software. So the server wants an Attestation.
 	WindowsHello = "windows_hello"
+	// SecurityKey is a FIDO2 key, which works at any computer. It has a PIN or
+	// checks a finger. See package fido.
+	SecurityKey = "security_key"
 )
 
 // Kinds are those that the server accepts. The algorithm follows from the key.
-var Kinds = []string{TouchID, WindowsHello}
+var Kinds = []string{TouchID, WindowsHello, SecurityKey}
 
 var (
 	ErrNone   = errors.New("the user has no such key for biometrics")
@@ -65,6 +70,8 @@ type Key struct {
 	Name      string    `json:"name"`       // of the computer
 	Added     time.Time `json:"added"`
 	TPM       bool      `json:"tpm,omitempty"` // WindowsHello: the TPM has proved that it has the key
+	// SecurityKey: the ID by which the security key finds its private key.
+	Credential []byte `json:"credential,omitempty"`
 }
 
 // ID is short enough to type it.
@@ -172,12 +179,12 @@ func (s *Service) List(user wgtypes.Key) []Info {
 }
 
 // Check returns a new key if the server accepts it. The attestation is only for
-// WindowsHello and may be nil.
-func (s *Service) Check(kind string, publicKey []byte, attestation *Attestation, now time.Time) (*Key, error) {
-	if !valid(kind, publicKey) {
+// WindowsHello and may be nil. The credential is only for a SecurityKey.
+func (s *Service) Check(kind string, publicKey, credential []byte, attestation *Attestation, now time.Time) (*Key, error) {
+	if !valid(kind, publicKey) || (kind == SecurityKey) != (len(credential) > 0) || len(credential) > maxCredential {
 		return nil, ErrBadKey
 	}
-	key := &Key{Kind: kind, PublicKey: slices.Clone(publicKey), Added: now.UTC().Truncate(time.Second)}
+	key := &Key{Kind: kind, PublicKey: slices.Clone(publicKey), Credential: slices.Clone(credential), Added: now.UTC().Truncate(time.Second)}
 	if kind == WindowsHello {
 		err := attestation.check(publicKey, s.root, now)
 		if err != nil && s.RequireTPM.Load() {
@@ -269,21 +276,46 @@ func (s *Service) knows(user wgtypes.Key, publicKey []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.ContainsFunc(s.keys[user.String()], func(k Key) bool {
-		return string(k.PublicKey) == string(publicKey) && (k.Kind != WindowsHello || k.TPM || !s.RequireTPM.Load())
+		return k.Kind != SecurityKey && string(k.PublicKey) == string(publicKey) && (k.Kind != WindowsHello || k.TPM || !s.RequireTPM.Load())
 	})
 }
 
-// Challenge starts a login. The challenge carries its time and a MAC, so there
-// is nothing to remember, and the other server of a pair can check it.
+// Challenge starts a login.
 func (s *Service) Challenge(user wgtypes.Key, publicKey []byte, now time.Time) ([]byte, error) {
 	if !s.knows(user, publicKey) {
 		return nil, ErrNone
 	}
+	return s.challenge(user, now), nil
+}
+
+// ChallengeSecurityKey starts a login with one of the security keys of the user.
+func (s *Service) ChallengeSecurityKey(user wgtypes.Key, now time.Time) (challenge []byte, credentials [][]byte, err error) {
+	if credentials = s.Credentials(user); len(credentials) == 0 {
+		return nil, nil, ErrNone
+	}
+	return s.challenge(user, now), credentials, nil
+}
+
+// Credentials returns the IDs of the security keys of a user.
+func (s *Service) Credentials(user wgtypes.Key) (ids [][]byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.keys[user.String()] {
+		if k.Kind == SecurityKey {
+			ids = append(ids, k.Credential)
+		}
+	}
+	return ids
+}
+
+// challenge carries its time and a MAC, so there is nothing to remember, and the
+// other server of a pair can check it.
+func (s *Service) challenge(user wgtypes.Key, now time.Time) []byte {
 	c := binary.BigEndian.AppendUint64(nil, uint64(now.Unix()))
 	random := make([]byte, 16)
 	rand.Read(random)
 	c = append(c, random...)
-	return append(c, s.mac(user, c)...), nil
+	return append(c, s.mac(user, c)...)
 }
 
 func (s *Service) mac(user wgtypes.Key, data []byte) []byte {
@@ -298,12 +330,8 @@ func (s *Service) Verify(user wgtypes.Key, publicKey, challenge, message, signat
 	if !s.knows(user, publicKey) {
 		return ErrNone
 	}
-	const data = 8 + 16
-	if len(challenge) != data+sha256.Size || !hmac.Equal(s.mac(user, challenge[:data]), challenge[data:]) {
-		return errors.New("invalid challenge")
-	}
-	if age := now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)); age > ChallengeTimeout || age < -maxClockSkew {
-		return errors.New("the challenge has expired")
+	if err := s.checkChallenge(user, challenge, now); err != nil {
+		return err
 	}
 	key, err := x509.ParsePKIXPublicKey(publicKey)
 	if err != nil {
@@ -323,6 +351,53 @@ func (s *Service) Verify(user wgtypes.Key, publicKey, challenge, message, signat
 	return nil
 }
 
+// VerifySecurityKey does the same for a security key, which signs its own data
+// together with SecurityKeyChallenge of the message.
+func (s *Service) VerifySecurityKey(user wgtypes.Key, credential, challenge, message, authData, signature []byte, now time.Time) error {
+	s.mu.Lock()
+	keys := s.keys[user.String()]
+	i := slices.IndexFunc(keys, func(k Key) bool {
+		return k.Kind == SecurityKey && string(k.Credential) == string(credential)
+	})
+	var public []byte
+	if i >= 0 {
+		public = keys[i].PublicKey
+	}
+	s.mu.Unlock()
+	if i < 0 {
+		return ErrNone
+	}
+	if err := s.checkChallenge(user, challenge, now); err != nil {
+		return err
+	}
+	key, err := x509.ParsePKIXPublicKey(public)
+	if err != nil {
+		return err
+	}
+	ec, ok := key.(*ecdsa.PublicKey)
+	if !ok {
+		return ErrBadKey
+	}
+	return fido.Verify(fido.RPID, ec, SecurityKeyChallenge(message), authData, signature)
+}
+
+// SecurityKeyChallenge is what a security key gets instead of the message.
+func SecurityKeyChallenge(message []byte) []byte {
+	sum := sha256.Sum256(message)
+	return sum[:]
+}
+
+func (s *Service) checkChallenge(user wgtypes.Key, challenge []byte, now time.Time) error {
+	const data = 8 + 16
+	if len(challenge) != data+sha256.Size || !hmac.Equal(s.mac(user, challenge[:data]), challenge[data:]) {
+		return errors.New("invalid challenge")
+	}
+	if age := now.Sub(time.Unix(int64(binary.BigEndian.Uint64(challenge)), 0)); age > ChallengeTimeout || age < -maxClockSkew {
+		return errors.New("the challenge has expired")
+	}
+	return nil
+}
+
 // valid reports whether this kind of computer has such keys.
 func valid(kind string, publicKey []byte) bool {
 	key, err := x509.ParsePKIXPublicKey(publicKey)
@@ -330,7 +405,7 @@ func valid(kind string, publicKey []byte) bool {
 		return false
 	}
 	switch kind {
-	case TouchID:
+	case TouchID, SecurityKey:
 		key, ok := key.(*ecdsa.PublicKey)
 		return ok && key.Curve == elliptic.P256()
 	case WindowsHello:

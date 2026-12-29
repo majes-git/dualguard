@@ -244,13 +244,13 @@ func TestWindowsHello(t *testing.T) {
 	s.root = f.root
 	s.RequireTPM.Store(true)
 	user := wgtypes.Key{2}
-	if _, err := s.Check(WindowsHello, public, nil, f.now); !errors.Is(err, ErrNoTPM) {
+	if _, err := s.Check(WindowsHello, public, nil, nil, f.now); !errors.Is(err, ErrNoTPM) {
 		t.Errorf("without a proof: %v", err)
 	}
-	if _, err := s.Check(TouchID, public, f.attest(), f.now); !errors.Is(err, ErrBadKey) {
+	if _, err := s.Check(TouchID, public, nil, f.attest(), f.now); !errors.Is(err, ErrBadKey) {
 		t.Errorf("as Touch ID: %v", err)
 	}
-	proved, err := s.Check(WindowsHello, public, f.attest(), f.now)
+	proved, err := s.Check(WindowsHello, public, nil, f.attest(), f.now)
 	if err != nil || !proved.TPM {
 		t.Fatalf("%+v, %v", proved, err)
 	}
@@ -270,7 +270,7 @@ func TestWindowsHello(t *testing.T) {
 	}
 
 	s.RequireTPM.Store(false)
-	unproved, err := s.Check(WindowsHello, public, nil, f.now)
+	unproved, err := s.Check(WindowsHello, public, nil, nil, f.now)
 	if err != nil || unproved.TPM {
 		t.Fatalf("%+v, %v", unproved, err)
 	}

@@ -16,10 +16,13 @@ import (
 )
 
 func systemCommand(name string, _ []string) (bool, error) {
-	if name != "service" {
-		return false, nil
+	switch name {
+	case "service":
+		return true, service()
+	case "security-key-helper":
+		return true, helper(os.Stdin, os.Stdout)
 	}
-	return true, service()
+	return false, nil
 }
 
 func service() error {

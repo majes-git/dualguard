@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
@@ -64,6 +65,8 @@ func (e *ServerError) Error() string {
 		return "the server has no passkey for this profile, or does not support them"
 	case proto.ErrNoBiometric:
 		return "the server does not know the biometrics of this computer for this profile"
+	case proto.ErrNoSecurityKey:
+		return "the server does not know this security key for this profile"
 	case proto.ErrNoTPM:
 		return "the server did not accept the proof from the TPM of this computer"
 	case proto.ErrNoCode:
@@ -232,6 +235,8 @@ type Credential struct {
 	Proof     []byte
 	Biometric *BiometricLogin
 	Signature []byte // of Biometric
+	KeyID     []byte // of the security key that has signed, if it was one
+	AuthData  []byte // what this key has signed besides
 }
 
 // loginKeys are the keys of a new session.
@@ -252,23 +257,29 @@ func newLoginKeys() (*loginKeys, error) {
 // BiometricLogin waits for a signature. That covers the keys of the session, so
 // they exist already.
 type BiometricLogin struct {
-	Message   []byte // to be signed
-	key       []byte
-	challenge []byte
-	keys      *loginKeys
+	Message     []byte   // to be signed
+	Credentials [][]byte // the security keys that can do that
+	key         []byte
+	challenge   []byte
+	keys        *loginKeys
 }
 
 // StartBiometricLogin asks the server whether it knows a key of this computer.
+// Without one, it asks for the security keys of the user.
 func StartBiometricLogin(ctx context.Context, p *conf.Profile, key []byte) (*BiometricLogin, error) {
-	resp, _, err := loginRequest(ctx, p, &proto.Request{Type: proto.TypeBiometric, BiometricKey: key})
+	req, unknown := &proto.Request{Type: proto.TypeBiometric, BiometricKey: key}, proto.ErrNoBiometric
+	if len(key) == 0 {
+		req.KeyKind, unknown = biometric.SecurityKey, proto.ErrNoSecurityKey
+	}
+	resp, _, err := loginRequest(ctx, p, req)
 	if err != nil {
 		var refused *ServerError
-		if errors.As(err, &refused) && refused.Code == proto.ErrBadRequest { // older server
-			refused.Code = proto.ErrNoBiometric
+		if errors.As(err, &refused) && (refused.Code == proto.ErrBadRequest || refused.Code == proto.ErrNoBiometric) { // older server
+			refused.Code = unknown
 		}
 		return nil, err
 	}
-	if len(resp.Challenge) == 0 {
+	if len(resp.Challenge) == 0 || len(key) == 0 && len(resp.Credentials) == 0 {
 		return nil, errors.New("invalid response from the server")
 	}
 	keys, err := newLoginKeys()
@@ -276,7 +287,7 @@ func StartBiometricLogin(ctx context.Context, p *conf.Profile, key []byte) (*Bio
 		return nil, err
 	}
 	return &BiometricLogin{
-		key: key, challenge: resp.Challenge, keys: keys,
+		key: key, challenge: resp.Challenge, keys: keys, Credentials: resp.Credentials,
 		Message: proto.BiometricMessage(resp.Challenge, p.ServerKey, p.PrivateKey.PublicKey(), keys.private.PublicKey(), keys.dk.EncapsulationKey().Bytes()),
 	}, nil
 }
@@ -288,6 +299,7 @@ func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Sessio
 	var err error
 	if b := credential.Biometric; b != nil {
 		keys, req.BiometricKey, req.Challenge, req.Signature = b.keys, b.key, b.challenge, credential.Signature
+		req.Credential, req.AuthData = credential.KeyID, credential.AuthData
 	} else if keys, err = newLoginKeys(); err != nil {
 		return nil, err
 	}
@@ -364,9 +376,26 @@ func (s *Session) Register(ctx context.Context, code string) (string, error) {
 	return checkPage(resp.URL)
 }
 
-// RegisterBiometric adds a key of this computer for later logins.
+// SecurityKeys returns the credentials of those that the user already has.
+func (s *Session) SecurityKeys(ctx context.Context) ([][]byte, error) {
+	if !slices.Contains(s.Biometrics, biometric.SecurityKey) {
+		return nil, errNoSecurityKeys
+	}
+	resp, err := s.request(ctx, &proto.Request{Type: proto.TypeSecurityKeys})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Credentials, nil
+}
+
+var errNoSecurityKeys = errors.New("the server does not let this profile log in with a security key")
+
+// RegisterBiometric adds a key of this computer or a security key for later logins.
 func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) error {
 	if !slices.Contains(s.Biometrics, req.KeyKind) {
+		if req.KeyKind == biometric.SecurityKey {
+			return errNoSecurityKeys
+		}
 		return errors.New("the server does not let this profile log in with the biometrics of this computer")
 	}
 	req.Type = proto.TypeRegisterBiometric

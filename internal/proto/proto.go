@@ -56,21 +56,27 @@ const (
 	// code. Older servers answer both with ErrBadRequest.
 	TypeBiometric         = "biometric"
 	TypeRegisterBiometric = "register_biometric"
+
+	// With the kind of a security key, TypeBiometric needs no key and returns the
+	// credentials of the user as well. TypeSecurityKeys returns only these. It
+	// needs a session, and prevents that the same security key is added twice.
+	TypeSecurityKeys = "security_keys"
 )
 
 // Error codes of a Response.
 const (
-	ErrWrongCode   = "wrong_code"
-	ErrCodeReused  = "code_reused"
-	ErrLocked      = "locked"
-	ErrNoPasskey   = "no_passkey"
-	ErrNoBiometric = "no_biometric" // the server does not know the key of this computer
-	ErrNoTPM       = "no_tpm"       // the key of Windows Hello has no proof from the TPM
-	ErrNoCode      = "no_code"      // the user can only use a passkey
-	ErrNoSession   = "no_session"
-	ErrBadRequest  = "bad_request"
-	ErrVersion     = "version"
-	ErrServerFault = "server_fault"
+	ErrWrongCode     = "wrong_code"
+	ErrCodeReused    = "code_reused"
+	ErrLocked        = "locked"
+	ErrNoPasskey     = "no_passkey"
+	ErrNoBiometric   = "no_biometric"    // the server does not know the key of this computer
+	ErrNoSecurityKey = "no_security_key" // the user has none, or not this one
+	ErrNoTPM         = "no_tpm"          // the key of Windows Hello has no proof from the TPM
+	ErrNoCode        = "no_code"         // the user can only use a passkey
+	ErrNoSession     = "no_session"
+	ErrBadRequest    = "bad_request"
+	ErrVersion       = "version"
+	ErrServerFault   = "server_fault"
 )
 
 type Request struct {
@@ -84,22 +90,25 @@ type Request struct {
 	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
-	KeyKind          string `json:"key_kind,omitempty"`          // register_biometric, see package biometric
+	KeyKind          string `json:"key_kind,omitempty"`          // biometric, register_biometric, see package biometric
 	Attestation      []byte `json:"attestation,omitempty"`       // register_biometric, proof from the TPM
 	AttestationChain []byte `json:"attestation_chain,omitempty"` // register_biometric, certificates for that
 	Challenge        []byte `json:"challenge,omitempty"`         // login with biometrics, instead of the code
 	Signature        []byte `json:"signature,omitempty"`         // login with biometrics, of BiometricMessage
+	Credential       []byte `json:"credential,omitempty"`        // register_biometric, login with a security key
+	AuthData         []byte `json:"auth_data,omitempty"`         // login with a security key, which signs this and biometric.SecurityKeyChallenge
 	Device           string `json:"device,omitempty"`            // register_biometric, name of the computer
 }
 
 type Response struct {
-	Error      string   `json:"error,omitempty"`
-	RetryAfter int      `json:"retry_after,omitempty"` // seconds
-	Time       int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
-	Ciphertext []byte   `json:"ciphertext,omitempty"`  // ML-KEM
-	URL        string   `json:"url,omitempty"`         // passkey, register; page for the browser
-	Challenge  []byte   `json:"challenge,omitempty"`   // biometric
-	Session    *Session `json:"session,omitempty"`     // login
+	Error       string   `json:"error,omitempty"`
+	RetryAfter  int      `json:"retry_after,omitempty"` // seconds
+	Time        int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
+	Ciphertext  []byte   `json:"ciphertext,omitempty"`  // ML-KEM
+	URL         string   `json:"url,omitempty"`         // passkey, register; page for the browser
+	Challenge   []byte   `json:"challenge,omitempty"`   // biometric
+	Credentials [][]byte `json:"credentials,omitempty"` // biometric, security_keys; IDs of the security keys
+	Session     *Session `json:"session,omitempty"`     // login
 }
 
 // Session is what the client needs to configure the data tunnel, except for

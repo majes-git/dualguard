@@ -397,6 +397,17 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 			return &proto.Response{Error: proto.ErrBadRequest}
 		}
 		return &proto.Response{URL: url}
+	case req.Type == proto.TypeBiometric && loginTunnel && req.KeyKind == biometric.SecurityKey:
+		challenge, credentials, err := s.biometrics.ChallengeSecurityKey(u.PublicKey, time.Now())
+		if err != nil {
+			return &proto.Response{Error: proto.ErrNoSecurityKey}
+		}
+		return &proto.Response{Challenge: challenge, Credentials: credentials}
+	case req.Type == proto.TypeSecurityKeys && !loginTunnel:
+		if !u.owns(req.Token) {
+			return &proto.Response{Error: proto.ErrNoSession}
+		}
+		return &proto.Response{Credentials: s.biometrics.Credentials(u.PublicKey)}
 	case req.Type == proto.TypeBiometric && loginTunnel:
 		challenge, err := s.biometrics.Challenge(u.PublicKey, req.BiometricKey, time.Now())
 		if err != nil {
@@ -495,7 +506,7 @@ func (s *Server) registerBiometric(u *user, req *proto.Request, now time.Time) *
 		return &proto.Response{Error: proto.ErrNoSession}
 	}
 	// Before it uses up the code.
-	key, err := s.biometrics.Check(req.KeyKind, req.BiometricKey, &biometric.Attestation{Statement: req.Attestation, Chain: req.AttestationChain}, now)
+	key, err := s.biometrics.Check(req.KeyKind, req.BiometricKey, req.Credential, &biometric.Attestation{Statement: req.Attestation, Chain: req.AttestationChain}, now)
 	if errors.Is(err, biometric.ErrNoTPM) {
 		log.Printf("%s: new biometric key refused: %v", u.Name, err)
 		return &proto.Response{Error: proto.ErrNoTPM}
@@ -540,7 +551,12 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 		}
 	} else if len(req.Signature) > 0 {
 		message := proto.BiometricMessage(req.Challenge, s.conf.PrivateKey.PublicKey(), u.PublicKey, clientKey, req.EncapsulationKey)
-		if err := s.biometrics.Verify(u.PublicKey, req.BiometricKey, req.Challenge, message, req.Signature, now); err != nil {
+		if len(req.Credential) > 0 {
+			if err := s.biometrics.VerifySecurityKey(u.PublicKey, req.Credential, req.Challenge, message, req.AuthData, req.Signature, now); err != nil {
+				log.Printf("%s: login with a security key refused: %v", u.Name, err)
+				return &proto.Response{Error: proto.ErrNoSecurityKey}
+			}
+		} else if err := s.biometrics.Verify(u.PublicKey, req.BiometricKey, req.Challenge, message, req.Signature, now); err != nil {
 			log.Printf("%s: login with biometrics refused: %v", u.Name, err)
 			return &proto.Response{Error: proto.ErrNoBiometric}
 		}

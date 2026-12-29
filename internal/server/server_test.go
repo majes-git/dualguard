@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -23,6 +24,7 @@ import (
 	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/client"
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/fido"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
 	"github.com/majes-git/dualguard/internal/server"
@@ -110,19 +112,23 @@ func (e *env) tunnel(s *client.Session, psk wgtypes.Key) *wg.Netstack {
 }
 
 func request(n *wg.Netstack, addr netip.Addr, req *proto.Request) (string, error) {
+	resp, err := exchange(n, addr, req)
+	if err != nil {
+		return "", err
+	}
+	return resp.Error, nil
+}
+
+func exchange(n *wg.Netstack, addr netip.Addr, req *proto.Request) (*proto.Response, error) {
 	// WireGuard ignores a handshake right after another one of the same peer.
 	// The next attempt comes after five seconds.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	c, err := n.Dial(ctx, netip.AddrPortFrom(addr, proto.Port))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	resp, err := proto.Do(c, req)
-	if err != nil {
-		return "", err
-	}
-	return resp.Error, nil
+	return proto.Do(c, req)
 }
 
 func TestDataTunnelNeedsDerivedKey(t *testing.T) {
@@ -433,6 +439,118 @@ func TestBiometricLogin(t *testing.T) {
 		t.Errorf("login with a removed key: %v", err)
 	}
 	unknown("after the removal")
+}
+
+func TestSecurityKeyLogin(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42110)
+	ctx := context.Background()
+	const pin = "123456"
+	key, stranger := must(fido.Virtual()), must(fido.Virtual())
+	refusedWith := func(err error, code string) bool {
+		var refused *client.ServerError
+		return errors.As(err, &refused) && refused.Code == code
+	}
+	begin := func() *client.BiometricLogin {
+		t.Helper()
+		login, err := client.StartBiometricLogin(ctx, &e.profile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return login
+	}
+	if _, err := client.StartBiometricLogin(ctx, &e.profile, nil); !refusedWith(err, proto.ErrNoSecurityKey) {
+		t.Errorf("before the registration: %v", err)
+	}
+
+	s := e.login()
+	n := e.tunnel(s, s.PresharedKey)
+	known := func(token []byte) *proto.Response {
+		t.Helper()
+		resp, err := exchange(n, s.Service, &proto.Request{Type: proto.TypeSecurityKeys, Token: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	if resp := known(make([]byte, 32)); resp.Error != proto.ErrNoSession {
+		t.Errorf("list with a wrong token: %+v", resp)
+	}
+	if resp := known(s.Token); resp.Error != "" || len(resp.Credentials) != 0 {
+		t.Errorf("list before the registration: %+v", resp)
+	}
+	id, public, err := must(key.Create(ctx, pin, fido.NewCreation("alice", nil))).Credential(fido.RPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	register := func(kind string, credential []byte) string {
+		t.Helper()
+		return must(request(n, s.Service, &proto.Request{
+			Type: proto.TypeRegisterBiometric, Token: s.Token, Code: totp.Code(secret, time.Now().Add(30*time.Second)),
+			KeyKind: kind, BiometricKey: public, Credential: credential, Device: "PC",
+		}))
+	}
+	if got := register(biometric.SecurityKey, nil); got != proto.ErrBadRequest {
+		t.Errorf("without a credential: %q", got)
+	}
+	if got := register(biometric.TouchID, id); got != proto.ErrBadRequest {
+		t.Errorf("Touch ID with a credential: %q", got)
+	}
+	if got := register(biometric.SecurityKey, id); got != "" {
+		t.Fatalf("registration: %q", got)
+	}
+	resp := known(s.Token)
+	if len(resp.Credentials) != 1 || !bytes.Equal(resp.Credentials[0], id) {
+		t.Fatalf("list: %+v", resp)
+	}
+	if _, err := key.Create(ctx, pin, fido.NewCreation("alice", resp.Credentials)); !errors.Is(err, fido.ErrAlreadyExists) {
+		t.Errorf("second registration of the same key: %v", err)
+	}
+	// It must not pass as a computer, whose signature covers something else.
+	if _, err := client.StartBiometricLogin(ctx, &e.profile, public); !refusedWith(err, proto.ErrNoBiometric) {
+		t.Errorf("as the key of a computer: %v", err)
+	}
+
+	sign := func(login *client.BiometricLogin) client.Credential {
+		t.Helper()
+		a, err := key.Login(ctx, pin, &fido.Request{RPID: fido.RPID, Challenge: biometric.SecurityKeyChallenge(login.Message), Allow: login.Credentials})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Credential{Biometric: login, Signature: a.Signature, KeyID: a.Credential, AuthData: a.AuthData}
+	}
+	first, second := begin(), begin()
+	if _, err := stranger.Login(ctx, pin, &fido.Request{RPID: fido.RPID, Challenge: first.Message, Allow: first.Credentials}); !errors.Is(err, fido.ErrNoCredential) {
+		t.Errorf("login with another key: %v", err)
+	}
+	signed := sign(first)
+	for name, change := range map[string]func(*client.Credential){
+		"signature of another login": func(c *client.Credential) { c.Biometric = second },
+		"unknown credential":         func(c *client.Credential) { c.KeyID = make([]byte, 32) },
+		"other data of the key":      func(c *client.Credential) { c.AuthData = append(bytes.Clone(c.AuthData[:36]), 9) },
+		"no data of the key":         func(c *client.Credential) { c.AuthData = nil },
+	} {
+		wrong := signed
+		change(&wrong)
+		if _, err := client.Login(ctx, &e.profile, wrong); !refusedWith(err, proto.ErrNoSecurityKey) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := client.Login(ctx, &e.profile, signed); err != nil {
+		t.Fatal(err)
+	}
+
+	login := begin()
+	users := must(e.server.Status())
+	if keys := users[0].Biometrics; len(keys) != 1 || keys[0].Kind != biometric.SecurityKey || keys[0].Name != "PC" {
+		t.Fatalf("status: %+v", keys)
+	}
+	if err := e.server.RemoveBiometric("alice", users[0].Biometrics[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Login(ctx, &e.profile, sign(login)); !refusedWith(err, proto.ErrNoSecurityKey) {
+		t.Errorf("login with a removed key: %v", err)
+	}
 }
 
 func must[T any](v T, err error) T {

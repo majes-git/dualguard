@@ -42,6 +42,8 @@ jobs:
           sudo bin/dualguard service & sleep 2
           sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/passkey.js bin
           sudo pkill -x dualguard
+      - name: Security key in software
+        run: go build -o bin/ ./test/virtualkey && sudo modprobe uhid && sudo test/securitykey.sh bin
       - name: Management UI in Chrome
         run: sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/ui.js bin
       - name: Two servers for the same users
@@ -82,6 +84,8 @@ jobs:
       - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
       - name: Smoke test of the installed service
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
+      - name: Without a security key
+        run: echo '{"action":"find"}' | /Library/PrivilegedHelperTools/io.github.majes-git.dualguard security-key-helper | tee /dev/stderr | grep "there is no security key"
       - name: Update while the old service takes long to stop
         run: |
           sudo pkill -STOP -f "dualguard service"
@@ -115,6 +119,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: linux-and-windows, path: dist }
       - run: go vet ./cmd/dualguard ./cmd/dualguard-ui ./internal/... && go build -o bin/ ./cmd/dualguard-server ./test/server ./test/biometric
+      - run: go test -v ./internal/fido
       - name: Install
         shell: pwsh
         run: |

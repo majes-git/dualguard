@@ -101,13 +101,13 @@ final class Model: ObservableObject {
     }
 
     /// Asks for the finger if the server knows the key of this Mac, otherwise or
-    /// if that fails for the code or the passkey.
+    /// if that fails for the security key, the code or the passkey.
     private func logIn(_ name: String) {
-        guard TouchID.isAvailable, let key = TouchID.publicKey() else { return askAndLogIn(name) }
+        guard TouchID.isAvailable, let key = TouchID.publicKey() else { return logInWithoutTouchID(name) }
         performForResponse(Request(command: "biometric", name: name, key: key)) { response in
             if response.error?.code == "no_biometric" {
                 self.setTouchID(name, works: false)
-                self.askAndLogIn(name)
+                self.logInWithoutTouchID(name)
             } else if let message = response.message, response.error == nil {
                 self.sign(message, name)
             } else {
@@ -127,14 +127,125 @@ final class Model: ObservableObject {
                 case .success(let signature):
                     self.setTouchID(name, works: true)
                     self.perform(Request(command: "connect", name: name, signature: signature)) { error in
-                        if error?.code == "no_biometric" { self.askAndLogIn(name) } else { self.report(error) }
+                        if error?.code == "no_biometric" { self.logInWithoutTouchID(name) } else { self.report(error) }
                     }
                 case .failure(let error):
                     NSLog("Touch ID: \(error)")
                     // After a change of the fingerprints every profile needs a new key.
                     if !isCancelled(error) { self.touchIDProfiles = [] }
-                    self.askAndLogIn(name)
+                    self.logInWithoutTouchID(name)
                 }
+            }
+        }
+    }
+
+    /// The profiles whose last login without a code was one with a security key.
+    /// For them the app asks for it without a click.
+    private var securityKeyProfiles: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "securityKeyProfiles") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "securityKeyProfiles") }
+    }
+
+    private func setSecurityKey(_ name: String, works: Bool) {
+        securityKeyProfiles = securityKeyProfiles.filter { $0 != name } + (works ? [name] : [])
+    }
+
+    /// Whether the user can set up a security key for the connected profile, also a
+    /// second one.
+    var canAddSecurityKey: Bool { status?.biometrics?.contains(SecurityKey.kind) == true }
+
+    private func logInWithoutTouchID(_ name: String) {
+        if securityKeyProfiles.contains(name) { logInWithSecurityKey(name, chosen: false) } else { askAndLogIn(name) }
+    }
+
+    /// Looks for a security key without waiting for a touch.
+    private func findSecurityKey(completion: @escaping (SecurityKey.Response) -> Void) {
+        busy = true
+        DispatchQueue.global().async {
+            let found = SecurityKey().run(.init(action: "find"))
+            DispatchQueue.main.async {
+                self.busy = false
+                completion(found)
+            }
+        }
+    }
+
+    /// Asks for the PIN until it is right, and for the touch.
+    private func useSecurityKey(_ title: String, _ request: SecurityKey.Request, needsPIN: Bool) -> SecurityKey.Response? {
+        var request = request
+        var problem: String?
+        while true {
+            if needsPIN {
+                guard let pin = askPIN(title, problem: problem) else { return nil }
+                request.pin = pin
+            }
+            guard let response = waitForSecurityKey(title, request) else { return nil }
+            guard needsPIN, response.wrongPIN == true, let error = response.error else { return response }
+            problem = errorText(ServiceError(code: "other", message: error))
+        }
+    }
+
+    /// If the user has not chosen the security key, its absence is no error.
+    private func logInWithSecurityKey(_ name: String, chosen: Bool) {
+        func fail(_ text: String) { askAndLogIn(name, problem: chosen ? text : nil) }
+        findSecurityKey { found in
+            if let error = found.error { return fail(errorText(ServiceError(code: "other", message: error))) }
+            self.performForResponse(Request(command: "biometric", name: name)) { response in
+                if let error = response.error {
+                    guard error.code == "no_security_key" else { return self.report(error) }
+                    self.setSecurityKey(name, works: false)
+                    return fail(errorText(error))
+                }
+                let request = SecurityKey.Request(action: "login", message: response.message, credentials: response.credentials)
+                guard let signed = self.useSecurityKey(tr("Connect to \(name)", "Mit \(name) verbinden"), request, needsPIN: found.needsPIN == true) else {
+                    return self.askAndLogIn(name)
+                }
+                if let error = signed.error {
+                    return self.askAndLogIn(name, problem: errorText(ServiceError(code: "other", message: error)))
+                }
+                self.perform(Request(command: "connect", name: name, signature: signed.signature, credential: signed.credential, authData: signed.authData)) { error in
+                    if error == nil { self.setSecurityKey(name, works: true) }
+                    if let error, error.code == "no_security_key" {
+                        self.askAndLogIn(name, problem: errorText(error))
+                    } else {
+                        self.report(error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lets a security key log in to the connected profile, at any computer.
+    func addSecurityKey() {
+        guard let name = status?.active else { return }
+        findSecurityKey { found in
+            if let error = found.error { return self.report(ServiceError(code: "other", message: error)) }
+            self.performForResponse(Request(command: "security_keys")) { response in
+                if let error = response.error { return self.report(error) }
+                let request = SecurityKey.Request(action: "create", profile: name, credentials: response.credentials)
+                guard let created = self.useSecurityKey(tr("Set up a security key", "Sicherheitsschlüssel einrichten"), request, needsPIN: found.needsPIN == true)
+                else { return }
+                if let error = created.error { return self.report(ServiceError(code: "other", message: error)) }
+                self.registerSecurityKey(name, created, problem: nil)
+            }
+        }
+    }
+
+    private func registerSecurityKey(_ name: String, _ created: SecurityKey.Response, problem: String?) {
+        let hint = tr("Confirm with a new code from your authenticator app.", "Bestätige mit einem neuen Code aus deiner Authenticator-App.")
+        guard case .code(let code)? = askCode(tr("Set up a security key", "Sicherheitsschlüssel einrichten"), hint: problem ?? hint,
+                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
+        let request = Request(command: "register_biometric", code: code, key: created.key, keyKind: SecurityKey.kind,
+                              device: Host.current().localizedName, credential: created.credential)
+        perform(request) { error in
+            if let error, ["wrong_code", "code_reused"].contains(error.code) {
+                self.registerSecurityKey(name, created, problem: errorText(error))
+            } else if let error {
+                self.report(error)
+            } else {
+                self.setSecurityKey(name, works: true)
+                self.show(tr("The security key is set up. It also works for this profile on other computers.",
+                             "Der Sicherheitsschlüssel ist eingerichtet. Er funktioniert für dieses Profil auch an anderen Computern."), style: .informational)
             }
         }
     }
@@ -147,10 +258,11 @@ final class Model: ObservableObject {
     }
 
     private func askAndLogIn(_ name: String, problem: String? = nil) {
-        let hint = tr("Enter the code from your authenticator app, or use your passkey in the browser.",
-                      "Gib den Code aus deiner Authenticator-App ein, oder verwende deinen Passkey im Browser.")
+        let hint = tr("Enter the code from your authenticator app. You can also use your passkey in the browser, or a security key like a YubiKey.",
+                      "Gib den Code aus deiner Authenticator-App ein. Du kannst auch deinen Passkey im Browser oder einen Sicherheitsschlüssel wie einen YubiKey verwenden.")
         guard let answer = askCode(tr("Connect to \(name)", "Mit \(name) verbinden"), hint: problem ?? hint,
-                                   action: tr("Connect", "Verbinden"), offerPasskey: true) else { return }
+                                   action: tr("Connect", "Verbinden"), offerOthers: true) else { return }
+        if case .securityKey = answer { return logInWithSecurityKey(name, chosen: true) }
         guard case .code(let code) = answer else {
             perform(Request(command: "passkey", name: name)) { error in
                 self.report(error)
@@ -174,7 +286,7 @@ final class Model: ObservableObject {
         let hint = tr("Confirm with a new code from your authenticator app. The browser then sets up the passkey.",
                       "Bestätige mit einem neuen Code aus deiner Authenticator-App. Danach richtet der Browser den Passkey ein.")
         guard case .code(let code)? = askCode(tr("Add a passkey", "Passkey einrichten"), hint: problem ?? hint,
-                                              action: tr("Continue", "Weiter"), offerPasskey: false) else { return }
+                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
         performForResponse(Request(command: "register", code: code)) { response in
             if let error = response.error, ["wrong_code", "code_reused"].contains(error.code) {
                 self.addPasskey(problem: errorText(error))
@@ -193,7 +305,7 @@ final class Model: ObservableObject {
         let hint = tr("Confirm with a new code from your authenticator app. From then on, Touch ID replaces the code on this Mac.",
                       "Bestätige mit einem neuen Code aus deiner Authenticator-App. Danach ersetzt Touch ID auf diesem Mac den Code.")
         guard case .code(let code)? = askCode(tr("Set up Touch ID", "Touch ID einrichten"), hint: problem ?? hint,
-                                              action: tr("Continue", "Weiter"), offerPasskey: false) else { return }
+                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
         let key: Data
         do {
             // The key also serves other profiles, unless it does not work anymore.
@@ -220,15 +332,19 @@ final class Model: ObservableObject {
     private enum Answer {
         case code(String)
         case passkey
+        case securityKey
     }
 
-    private func askCode(_ title: String, hint: String, action: String, offerPasskey: Bool) -> Answer? {
+    private func askCode(_ title: String, hint: String, action: String, offerOthers: Bool) -> Answer? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = hint
         let confirm = alert.addButton(withTitle: action)
         alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
-        if offerPasskey { alert.addButton(withTitle: tr("Use Passkey", "Passkey verwenden")) }
+        if offerOthers {
+            alert.addButton(withTitle: tr("Use Passkey", "Passkey verwenden"))
+            alert.addButton(withTitle: tr("Use Security Key", "Sicherheitsschlüssel verwenden"))
+        }
         confirm.isEnabled = false
         let field = CodeField(frame: NSRect(x: 0, y: 0, width: 236, height: 40))
         field.onChange = { confirm.isEnabled = $0.count == 6 }
@@ -238,6 +354,7 @@ final class Model: ObservableObject {
         switch alert.runModal() {
         case .alertFirstButtonReturn where field.code.count == 6: return .code(field.code)
         case .alertThirdButtonReturn: return .passkey
+        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1): return .securityKey
         default: return nil
         }
     }
