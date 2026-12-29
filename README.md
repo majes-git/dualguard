@@ -41,8 +41,8 @@ Die Firewall muss UDP 51820 und 51821 durchlassen, dazu TCP 51821 auf der Schnit
 
 Sollen Clients andere Netze erreichen, braucht der Server zwei Dinge:
 
-- `net.ipv4.ip_forward=1`
-- Firewall-Regeln in `PostUp` und `PostDown`. Die angelegte `server.conf` enthält sie auskommentiert. Ersetze darin `eth0` durch die Netzwerkkarte zu diesen Netzen und `10.99.0.0/24` durch dein VPN-Netz. Die erste Regel ist NAT. Die beiden anderen lassen den Verkehr durch, wenn die Kette `FORWARD` sonst alles verwirft. Das ist zum Beispiel so, wenn Docker auf dem Server läuft. Eine eigene nft-Tabelle mit `accept` hilft dann nicht, weil das Paket trotzdem an der Kette von Docker scheitert.
+- `net.ipv4.ip_forward=1` und für IPv6 `net.ipv6.conf.all.forwarding=1`. Bekommt der Server seine eigene IPv6-Adresse per Router Advertisement, braucht er dann auch `net.ipv6.conf.eth0.accept_ra=2`, sonst verliert er seine Route ins Internet
+- Firewall-Regeln in `PostUp` und `PostDown`. Die angelegte `server.conf` enthält sie auskommentiert. Ersetze darin `eth0` durch die Netzwerkkarte zu diesen Netzen. Die Regeln mit `-t nat` sind NAT, für IPv4 und für IPv6. Die anderen lassen den Verkehr durch, wenn die Kette `FORWARD` sonst alles verwirft. Das ist zum Beispiel so, wenn Docker auf dem Server läuft. Eine eigene nft-Tabelle mit `accept` hilft dann nicht, weil das Paket trotzdem an der Kette von Docker scheitert.
 
 Die Uhr des Servers muss stimmen, sonst lehnt er richtige Codes ab. In diesem Fall steht die Abweichung im Protokoll (`journalctl -u dualguard-server`).
 
@@ -53,6 +53,20 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 `user disable` sperrt einen Benutzer: Seine Sitzung endet, und er kommt nicht mehr ins VPN. Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten und gelten nach `user enable` wieder. In `server.conf` steht dafür `Disabled = yes` beim Benutzer.
 
 **Gerät verloren:** `user reset max` macht alle Zugangsdaten eines Benutzers ungültig. Seine Sitzung endet sofort. Das alte Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel gelten nicht mehr. Der Befehl schreibt ein neues Profil (`--out DATEI` ändert den Namen) und zeigt einen neuen QR-Code für die Authenticator-App. Name, Adresse und eine Sperre mit `user disable` bleiben. Ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) bekommt ein neues Profil, ein Benutzer ohne TOTP braucht danach einen Link von `user passkey`. Der [Standby-Server](#standby-server) übernimmt die Änderung beim nächsten Abgleich.
+
+### IPv4 und IPv6
+
+`init` legt für das VPN zwei Netze an: `10.99.0.1/24` und ein zufälliges privates IPv6-Netz. Eigene Netze gibt man mit `--address "10.1.0.1/24, fd12:3456:789a::1/64"` an. Jeder neue Benutzer bekommt die nächste freie Adresse aus beiden Netzen und kann im Tunnel IPv4 und IPv6 gleichzeitig benutzen. Hat der Server selbst kein IPv6, bleibt es bei IPv4.
+
+**Bestehende Server** behalten ihre Netze. IPv6 kommt so dazu:
+
+1. In `server.conf` unter `[Server]` ein IPv6-Netz hinten an `Address` anhängen, zum Beispiel `Address = 10.99.0.1/24, fd12:3456:789a::1/64`. `Routes` muss die gewünschten IPv6-Netze enthalten, etwa `::/0`.
+2. Bei jedem vorhandenen Benutzer eine Adresse aus diesem Netz an `Address` anhängen.
+3. Forwarding und Firewall-Regeln für IPv6 wie oben einrichten und den Server neu starten.
+
+Die Benutzer melden sich danach neu an, ihre Profile bleiben gleich. Nur [WireGuard-Geräte](#wireguard-app-ohne-zweiten-faktor) brauchen die neue Adresse auch in ihrem Profil.
+
+**Erreichbarkeit des Servers:** `Endpoint` darf ein Name mit IPv4- und IPv6-Adresse sein. Der Client nimmt zuerst IPv4. Antwortet dort nach vier Sekunden niemand, versucht er IPv6. In einem Netz ohne IPv4 nimmt er gleich IPv6. Das gilt auch für das [VPN über TLS](#vpn-über-tls). Eine bestehende Sitzung bleibt bei ihrer Adresse, nach einem Wechsel in ein Netz mit nur der anderen IP-Version muss man sich also neu verbinden.
 
 | Einstellung in `[Server]` | Vorgabe | Bedeutung |
 | --- | --- | --- |
@@ -449,7 +463,7 @@ Der Client verbindet sich auch mit normalen WireGuard-Servern. Importiere dazu d
 | `Table` | Nur `auto`, sonst lehnt der Client die Datei ab |
 | `Name`, `LocalNetwork`, `Metric` | Ergänzungen von DualGuard, erscheinen beim Bearbeiten |
 
-Der Client meldet eine Verbindung erst, wenn ein Server geantwortet hat. Hostnamen löst er nur beim Verbinden auf. Bekommt der Server eine neue Adresse, muss man sich neu verbinden. Den Leckschutz unter Windows gibt es wie beim offiziellen Client nur mit einem einzigen `[Peer]` und `0.0.0.0/0` oder `::/0`.
+Der Client meldet eine Verbindung erst, wenn ein Server geantwortet hat. Hostnamen löst er nur beim Verbinden auf. Hat ein Name IPv4- und IPv6-Adressen, nimmt er IPv4, in einem Netz ohne IPv4 dagegen IPv6. Bekommt der Server eine neue Adresse, muss man sich neu verbinden. Den Leckschutz unter Windows gibt es wie beim offiziellen Client nur mit einem einzigen `[Peer]` und `0.0.0.0/0` oder `::/0`.
 
 ## Verhalten bei Unterbrechungen
 

@@ -97,11 +97,12 @@ func createUser(name string, addresses []string, second factor, german bool) (*n
 			u.Addresses = append(u.Addresses, netip.PrefixFrom(a, a.BitLen()))
 		}
 		if len(addresses) == 0 {
-			a, err := c.FreeAddress()
-			if err != nil {
+			if u.Addresses, err = c.FreeAddresses(); err != nil {
 				return nil, err
 			}
-			u.Addresses = []netip.Prefix{netip.PrefixFrom(a, a.BitLen())}
+		}
+		if err := c.CheckService(u); err != nil {
+			return nil, inputError{err}
 		}
 		for _, a := range u.Addresses {
 			created.addresses = append(created.addresses, a.Addr().String())

@@ -43,8 +43,8 @@ The firewall must allow UDP 51820 and 51821, and TCP 51821 on the interface `dua
 
 If clients should reach other networks, the server needs two things:
 
-- `net.ipv4.ip_forward=1`
-- Firewall rules in `PostUp` and `PostDown`. The generated `server.conf` contains them as comments. Replace `eth0` with the network interface that leads to these networks and `10.99.0.0/24` with your VPN network. The first rule is NAT. The other two let the traffic pass if the `FORWARD` chain drops everything else. This is the case, for example, when Docker runs on the server. A separate nft table with `accept` does not help then, because the packet is still dropped by Docker's chain.
+- `net.ipv4.ip_forward=1`, and `net.ipv6.conf.all.forwarding=1` for IPv6. If the server gets its own IPv6 address through router advertisements, it then also needs `net.ipv6.conf.eth0.accept_ra=2`, otherwise it loses its route to the Internet
+- Firewall rules in `PostUp` and `PostDown`. The generated `server.conf` contains them as comments. Replace `eth0` with the network interface that leads to these networks. The rules with `-t nat` are NAT, for IPv4 and for IPv6. The others let the traffic pass if the `FORWARD` chain drops everything else. This is the case, for example, when Docker runs on the server. A separate nft table with `accept` does not help then, because the packet is still dropped by Docker's chain.
 
 The server's clock must be correct, otherwise it refuses valid codes. In that case, the log shows the deviation (`journalctl -u dualguard-server`).
 
@@ -55,6 +55,20 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 `user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys, Touch ID, Windows Hello and security keys stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.
 
 **Lost device:** `user reset max` makes all credentials of a user invalid. The session ends at once. The old profile, TOTP, passkeys, Touch ID, Windows Hello and security keys no longer work. The command writes a new profile (`--out FILE` changes the name) and shows a new QR code for the authenticator app. The name, the address and a lock from `user disable` stay. A [WireGuard device](#wireguard-app-without-a-second-factor) gets a new profile, and a user without TOTP then needs a link from `user passkey`. The [standby server](#standby-server) takes over the change with its next sync.
+
+### IPv4 and IPv6
+
+`init` creates two networks for the VPN: `10.99.0.1/24` and a random private IPv6 network. For your own networks, use `--address "10.1.0.1/24, fd12:3456:789a::1/64"`. Every new user gets the next free address from both networks and can use IPv4 and IPv6 in the tunnel at the same time. If the server itself has no IPv6, there is only IPv4.
+
+**Existing servers** keep their networks. This adds IPv6:
+
+1. In `server.conf` under `[Server]`, append an IPv6 network to `Address`, for example `Address = 10.99.0.1/24, fd12:3456:789a::1/64`. `Routes` must contain the IPv6 networks you want, such as `::/0`.
+2. For each existing user, append an address from this network to `Address`.
+3. Set up forwarding and the firewall rules for IPv6 as above and restart the server.
+
+The users then log in again. Their profiles stay the same. Only [WireGuard devices](#wireguard-app-without-a-second-factor) also need the new address in their profile.
+
+**Reaching the server:** `Endpoint` may be a name with an IPv4 and an IPv6 address. The client tries IPv4 first. If nobody answers there within four seconds, it tries IPv6. In a network without IPv4, it uses IPv6 right away. The same applies to the [VPN over TLS](#vpn-over-tls). An existing session keeps its address, so after moving to a network that only has the other IP version, you have to connect again.
 
 | Setting in `[Server]` | Default | Meaning |
 | --- | --- | --- |
@@ -451,7 +465,7 @@ The client also connects to ordinary WireGuard servers. Import their configurati
 | `Table` | Only `auto`, otherwise the client rejects the file |
 | `Name`, `LocalNetwork`, `Metric` | Additions by DualGuard, shown when editing |
 
-The client reports a connection only after a server has responded. It resolves hostnames only when connecting. If the server gets a new address, you have to reconnect. As in the official client, the leak protection on Windows requires a single `[Peer]` with `0.0.0.0/0` or `::/0`.
+The client reports a connection only after a server has responded. It resolves hostnames only when connecting. If a name has IPv4 and IPv6 addresses, it uses IPv4, but IPv6 in a network without IPv4. If the server gets a new address, you have to reconnect. As in the official client, the leak protection on Windows requires a single `[Peer]` with `0.0.0.0/0` or `::/0`.
 
 ## Behavior during interruptions
 

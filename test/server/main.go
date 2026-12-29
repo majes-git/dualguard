@@ -1,6 +1,6 @@
 // Command server is a VPN server for tests on one computer. It needs no
 // privileges, because its side of the tunnel is a network stack in this
-// process with a web server on 10.99.0.1. With -code it prints the current
+// process with a web server on the addresses in the configuration. With -code it prints the current
 // code for a configuration instead. With WebURL in the configuration it serves
 // passkeys without TLS and prints a link that adds one for the first user. With
 // Fallback it offers the VPN over TLS instead. With
@@ -49,7 +49,11 @@ func main() {
 		fmt.Println(totp.Code(c.Users[0].TOTP, time.Now()))
 		return
 	}
-	n, err := wg.NewNetstack(c.Addresses[0].Addr(), c.MTU, c.PrivateKey, 0)
+	var addresses []netip.Addr
+	for _, a := range c.Addresses {
+		addresses = append(addresses, a.Addr())
+	}
+	n, err := wg.NewNetstack(addresses, c.MTU, c.PrivateKey, 0)
 	check(err)
 	if c.Fallback {
 		l, err := net.Listen("tcp", c.WebListen)
@@ -88,7 +92,7 @@ func serveWireGuard(file, endpoint string) {
 	check(err)
 	psk, err := wgtypes.GenerateKey()
 	check(err)
-	n, err := wg.NewNetstack(netip.MustParseAddr("10.98.0.1"), conf.DefaultMTU, server, port)
+	n, err := wg.NewNetstack([]netip.Addr{netip.MustParseAddr("10.98.0.1")}, conf.DefaultMTU, server, port)
 	check(err)
 	check(n.SetPeer(&wg.Peer{
 		PublicKey: client.PublicKey(), PresharedKey: psk,

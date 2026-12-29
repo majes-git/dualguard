@@ -42,6 +42,12 @@ jobs:
           sudo bin/dualguard service & sleep 2
           sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/passkey.js bin
           sudo pkill -x dualguard
+      - name: IPv4 and IPv6 in one client
+        run: |
+          go build -o bin/ ./test/server
+          sudo bin/dualguard service & sleep 2
+          sudo test/ipv6.sh bin/dualguard bin/dualguard-server bin/server
+          sudo pkill -x dualguard
       - name: Security key in software
         run: go build -o bin/ ./test/virtualkey && sudo modprobe uhid && sudo test/securitykey.sh bin
       - name: Management UI in Chrome
@@ -84,6 +90,8 @@ jobs:
       - run: sudo installer -pkg dist/dualguard_${VERSION}_macos.pkg -target /
       - name: Smoke test of the installed service
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
+      - name: IPv4 and IPv6 in one client
+        run: sudo test/ipv6.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { cat /var/log/dualguard.log; exit 1; }
       - name: Without a security key
         run: echo '{"action":"find"}' | /Library/PrivilegedHelperTools/io.github.majes-git.dualguard security-key-helper | tee /dev/stderr | grep "there is no security key"
       - name: Update while the old service takes long to stop
@@ -131,6 +139,10 @@ jobs:
           address=$(powershell -c "(Get-NetIPConfiguration | ? IPv4DefaultGateway | select -First 1).IPv4Address.IPAddress" | tr -d '\r')
           netsh advfirewall set allprofiles state off
           test/smoke.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe "$address" ||
+            { cat /c/ProgramData/dualguard/service.log; exit 1; }
+      - name: IPv4 and IPv6 in one client
+        run: |
+          test/ipv6.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe ||
             { cat /c/ProgramData/dualguard/service.log; exit 1; }
       - name: Local network beside a full tunnel
         run: |

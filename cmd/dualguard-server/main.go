@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,7 @@ import (
 
 const usage = `Usage: dualguard-server COMMAND
 
-  init --endpoint HOST [--address CIDR] [--routes LIST] [--dns LIST]
+  init --endpoint HOST [--address LIST] [--routes LIST] [--dns LIST]
                          create the configuration
   run                    run the server
   user add NAME [--address IP] [--out FILE]
@@ -115,7 +116,11 @@ func command(name string, args []string) error {
 				if u.Disabled {
 					kind += "\tdisabled"
 				}
-				fmt.Printf("%s\t%s%s\n", u.Name, u.Addresses[0].Addr(), kind)
+				var addresses []string
+				for _, a := range u.Addresses {
+					addresses = append(addresses, a.Addr().String())
+				}
+				fmt.Printf("%s\t%s%s\n", u.Name, strings.Join(addresses, ", "), kind)
 			}
 			return nil
 		}
@@ -191,7 +196,7 @@ func parse(data []byte) (*conf.Server, error) {
 func initialize(args []string) error {
 	flags := flag.NewFlagSet("init", flag.ExitOnError)
 	endpoint := flags.String("endpoint", "", "public host name or address of this server")
-	address := flags.String("address", "10.99.0.1/24", "address of the server in the VPN and its network")
+	address := flags.String("address", "", "addresses of the server in the VPN and their networks, by default 10.99.0.1/24 and a random IPv6 network")
 	routes := flags.String("routes", "0.0.0.0/0, ::/0", "networks that clients reach through the VPN")
 	dns := flags.String("dns", "", "DNS servers for the clients")
 	issuer := flags.String("issuer", "VPN", "name in the authenticator app")
@@ -201,6 +206,16 @@ func initialize(args []string) error {
 	}
 	if _, err := os.Stat(configPath); err == nil {
 		return fmt.Errorf("%s already exists", configPath)
+	}
+	if *address == "" {
+		*address = "10.99.0.1/24"
+		if hasIPv6() {
+			*address += ", " + randomNetwork()
+		}
+	}
+	up, down, err := firewallCommands(*address)
+	if err != nil {
+		return err
 	}
 	key, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
@@ -240,12 +255,12 @@ SessionLifetime = 12h
 # Priority of the VPN on Windows. With 100, other networks usually come first,
 # for example for DNS.
 #ClientMetric = 100
-# Shell commands, here for access to other networks through eth0. The first rule
-# is NAT. The others let the traffic pass where the firewall drops forwarded
-# packets, as Docker sets it up. %%i is the interface of the VPN.
-#PostUp = iptables -t nat -A POSTROUTING -s 10.99.0.0/24 -o eth0 -j MASQUERADE; iptables -I FORWARD -i %%i -o eth0 -j ACCEPT; iptables -I FORWARD -i eth0 -o %%i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-#PostDown = iptables -t nat -D POSTROUTING -s 10.99.0.0/24 -o eth0 -j MASQUERADE; iptables -D FORWARD -i %%i -o eth0 -j ACCEPT; iptables -D FORWARD -i eth0 -o %%i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-`, key, *endpoint, *issuer, conf.DefaultPort, conf.DefaultLoginPort, *address, *routes, dnsLine(*dns), conf.DefaultMTU, *endpoint)
+# Shell commands, here for access to other networks through eth0. The rules in
+# the table nat are NAT. The others let the traffic pass where the firewall drops
+# forwarded packets, as Docker sets it up. %%i is the interface of the VPN.
+#PostUp = %s
+#PostDown = %s
+`, key, *endpoint, *issuer, conf.DefaultPort, conf.DefaultLoginPort, *address, *routes, dnsLine(*dns), conf.DefaultMTU, *endpoint, up, down)
 	if _, err := conf.ParseServer([]byte(text)); err != nil {
 		return err
 	}
@@ -257,6 +272,47 @@ SessionLifetime = 12h
 	}
 	fmt.Printf("Created %s.\n", configPath)
 	return nil
+}
+
+func hasIPv6() bool {
+	data, err := os.ReadFile("/proc/net/if_inet6")
+	return err == nil && len(data) > 0
+}
+
+// randomNetwork returns the address of the server in a private IPv6 network. The
+// 40 random bits keep it apart from other networks, see RFC 4193.
+func randomNetwork() string {
+	b := [16]byte{0: 0xfd, 15: 1}
+	rand.Read(b[1:6])
+	return netip.PrefixFrom(netip.AddrFrom16(b), 64).String()
+}
+
+// firewallCommands returns PostUp and PostDown for the networks in addresses.
+func firewallCommands(addresses string) (up, down string, err error) {
+	var nat, programs []string
+	for _, s := range strings.Split(addresses, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if a, err2 := netip.ParseAddr(s); err2 == nil {
+			p, err = netip.PrefixFrom(a, a.BitLen()), nil
+		}
+		if err != nil {
+			return "", "", err
+		}
+		program := "iptables"
+		if p.Addr().Is6() {
+			program = "ip6tables"
+		}
+		nat = append(nat, fmt.Sprintf("%s -t nat -A POSTROUTING -s %s -o eth0 -j MASQUERADE; ", program, p.Masked()))
+		if !slices.Contains(programs, program) {
+			programs = append(programs, program)
+		}
+	}
+	up = strings.Join(nat, "") + "for t in " + strings.Join(programs, " ") + "; do " +
+		"$t -I FORWARD -i %i -o eth0 -j ACCEPT; $t -I FORWARD -i eth0 -o %i -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; done"
+	return up, strings.NewReplacer(" -A ", " -D ", " -I ", " -D ").Replace(up), nil
 }
 
 func dnsLine(dns string) string {

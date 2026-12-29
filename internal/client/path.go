@@ -51,22 +51,17 @@ type endpointSetter interface {
 	setEndpoint(netip.AddrPort) error
 }
 
-// resolveFallback has to happen before the tunnel exists, which may take over
-// DNS.
-func (w *path) resolveFallback(ctx context.Context) error {
-	if w.FallbackAddress.IsValid() {
-		return nil
-	}
+// resolveFallback returns the addresses for TLS, like resolve.
+func (w *path) resolveFallback(ctx context.Context) ([]netip.AddrPort, error) {
 	u, err := url.Parse(w.FallbackURL)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	port := u.Port()
 	if port == "" {
 		port = "443"
 	}
-	w.FallbackAddress, err = resolve(ctx, net.JoinHostPort(u.Hostname(), port))
-	return err
+	return resolve(ctx, net.JoinHostPort(u.Hostname(), port))
 }
 
 // update takes over the address that the server has sent.
@@ -80,15 +75,19 @@ func (w *path) update(ctx context.Context, p *conf.Profile, address string) {
 	if address != w.FallbackURL && !w.TLS {
 		w.FallbackURL, w.FallbackAddress = address, netip.AddrPort{}
 	}
-	if w.FallbackURL == "" {
+	if w.FallbackURL == "" || w.FallbackAddress.IsValid() {
 		return
 	}
+	// This has to happen before the tunnel exists, which may take over DNS.
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if err := w.resolveFallback(ctx); err != nil {
+	servers, err := w.resolveFallback(ctx)
+	if err != nil {
 		stepsOf(ctx).warn("the VPN over TLS is not available: %v", err)
 		w.FallbackURL = ""
+		return
 	}
+	w.FallbackAddress = sameFamily(servers, w.LoginEndpoint.Addr())
 }
 
 // usesTLS tells from the endpoint of the tunnel whether TLS is in use.

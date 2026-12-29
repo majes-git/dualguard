@@ -77,7 +77,9 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 		if a.Addr().Is4() {
 			err = run("", "ifconfig", name, "inet", a.String(), a.Addr().String(), "alias")
 		} else {
-			err = run("", "ifconfig", name, "inet6", a.String(), "alias")
+			if err := run("", "ifconfig", name, "inet6", a.String(), "alias"); err != nil {
+				log.Printf("IPv6 is not available: %v", err)
+			}
 		}
 		if err != nil {
 			return nil, err

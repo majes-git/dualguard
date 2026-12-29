@@ -121,68 +121,133 @@ func (s *Session) AllowedIPs() []netip.Prefix {
 	return append(routes, netip.PrefixFrom(s.Service, s.Service.BitLen()))
 }
 
-func resolve(ctx context.Context, endpoint string) (netip.AddrPort, error) {
+// resolve returns the addresses of a server in the order in which to try them:
+// at most one with IPv4 and one with IPv6. IPv4 works in more networks, so it
+// comes first. An address that this computer has no route to is left out if
+// there is another one.
+func resolve(ctx context.Context, endpoint string) ([]netip.AddrPort, error) {
 	host, port, err := net.SplitHostPort(endpoint)
 	if err != nil {
-		return netip.AddrPort{}, err
+		return nil, err
+	}
+	number, err := net.DefaultResolver.LookupPort(ctx, "udp", port)
+	if err != nil {
+		return nil, err
 	}
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return netip.AddrPort{}, err
+		return nil, err
 	}
 	if _, err := netip.ParseAddr(host); err != nil {
 		stepsOf(ctx).info("DNS: %s has the address %s", host, strings.Join(texts(addrs), ", "))
 	}
-	best := addrs[0].Unmap()
-	for _, a := range addrs {
-		if a = a.Unmap(); a.Is4() { // works in more networks
-			best = a
-			break
-		}
-	}
-	return netip.ParseAddrPort(net.JoinHostPort(best.String(), port))
+	return candidates(addrs, uint16(number), hasRoute), nil
 }
 
-// loginRequest sends one request through a new login tunnel. It uses TLS if the
-// server does not answer over UDP. The request leaves only after a handshake,
-// so a code is never sent twice.
+func candidates(addrs []netip.Addr, port uint16, usable func(netip.AddrPort) bool) []netip.AddrPort {
+	var all []netip.AddrPort
+	for _, v4 := range []bool{true, false} {
+		for _, a := range addrs {
+			if a = a.Unmap(); a.Is4() == v4 {
+				all = append(all, netip.AddrPortFrom(a, port))
+				break
+			}
+		}
+	}
+	if len(all) == 2 && usable(all[0]) != usable(all[1]) {
+		all = slices.DeleteFunc(all, func(a netip.AddrPort) bool { return !usable(a) })
+	}
+	return all
+}
+
+// hasRoute asks the operating system without sending anything.
+func hasRoute(a netip.AddrPort) bool {
+	c, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(a))
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// sameFamily returns the address with the IP version that already works, or
+// else the first one.
+func sameFamily(all []netip.AddrPort, works netip.Addr) netip.AddrPort {
+	for _, a := range all {
+		if a.Addr().Is4() == works.Is4() {
+			return a
+		}
+	}
+	return all[0]
+}
+
+// loginRequest sends one request through a new login tunnel. It tries all
+// addresses of the server, and TLS if none of them answers over UDP. The
+// request leaves only after a handshake, so a code is never sent twice.
 func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*proto.Response, *path, error) {
+	way := &path{LoginKey: p.PrivateKey, LoginPSK: p.PresharedKey, ServerKey: p.ServerKey, FallbackURL: p.Fallback}
+	lookup, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	servers, err := resolve(lookup, p.Endpoint)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
 	timeout := connectTimeout
 	if p.Fallback != "" {
 		timeout += fallbackTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	if len(servers) > 1 {
+		timeout += 2 * udpTimeout
+	}
+	ctx, cancel = context.WithTimeout(ctx, timeout)
 	defer cancel()
-	way := &path{LoginKey: p.PrivateKey, LoginPSK: p.PresharedKey, ServerKey: p.ServerKey, FallbackURL: p.Fallback}
-	var err error
-	if way.LoginEndpoint, err = resolve(ctx, p.Endpoint); err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	try := func(timeout time.Duration) (resp *proto.Response, err error) {
+		for _, server := range servers {
+			stepsOf(ctx).info("contacting the server at %s", server)
+			way.LoginEndpoint = server
+			if resp, err = way.login(ctx, server, req, timeout); !errors.Is(err, errNoHandshake) {
+				break
+			}
+		}
+		return resp, err
 	}
-	if p.Fallback == "" {
-		stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
-		resp, err := way.login(ctx, way.LoginEndpoint, req, connectTimeout)
-		return resp, way, err
+	if p.Fallback != "" || len(servers) > 1 {
+		if resp, err := try(udpTimeout); !errors.Is(err, errNoHandshake) {
+			return resp, way, err
+		}
 	}
-	stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
-	resp, err := way.login(ctx, way.LoginEndpoint, req, udpTimeout)
-	if !errors.Is(err, errNoHandshake) {
-		return resp, way, err
+	if p.Fallback != "" {
+		resp, err := way.loginOverTLS(ctx, req)
+		if err == nil || !errors.Is(err, ErrUnreachable) {
+			way.TLS = true
+			way.LoginEndpoint = sameFamily(servers, way.FallbackAddress.Addr())
+			return resp, way, err
+		}
+		stepsOf(ctx).warn("%v", err)
 	}
-	if resp, err = way.loginOverTLS(ctx, req); err == nil || !errors.Is(err, ErrUnreachable) {
-		way.TLS = true
-		return resp, way, err
-	}
-	stepsOf(ctx).warn("%v", err)
-	resp, err = way.login(ctx, way.LoginEndpoint, req, connectTimeout) // maybe it was only slow
+	resp, err := try(connectTimeout / time.Duration(len(servers))) // maybe it was only slow
 	return resp, way, err
 }
 
 func (w *path) loginOverTLS(ctx context.Context, req *proto.Request) (*proto.Response, error) {
-	if err := w.resolveFallback(ctx); err != nil {
+	servers, err := w.resolveFallback(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
 	}
-	stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", w.FallbackAddress)
-	r, err := relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, nil)
+	var r *relay.Client
+	for i, server := range servers {
+		stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", server)
+		w.FallbackAddress = server
+		wait, cancel := ctx, context.CancelFunc(func() {})
+		if i < len(servers)-1 { // leave time for the next one
+			wait, cancel = context.WithTimeout(ctx, udpTimeout)
+		}
+		r, err = relay.Dial(wait, w.FallbackURL, server, w.ServerKey, relay.Login, nil)
+		cancel()
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
 	}
@@ -192,7 +257,7 @@ func (w *path) loginOverTLS(ctx context.Context, req *proto.Request) (*proto.Res
 
 // loginTunnel starts a handshake with the login port.
 func (w *path) loginTunnel(endpoint netip.AddrPort, prepare func(*wg.Netstack) error) (*wg.Netstack, error) {
-	tunnel, err := wg.NewNetstack(proto.LoginAddr(w.LoginKey.PublicKey()), proto.LoginMTU, w.LoginKey, 0)
+	tunnel, err := wg.NewNetstack([]netip.Addr{proto.LoginAddr(w.LoginKey.PublicKey())}, proto.LoginMTU, w.LoginKey, 0)
 	if err != nil {
 		return nil, err
 	}

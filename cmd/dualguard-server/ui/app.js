@@ -24,7 +24,7 @@ const texts = {
   traffic: tr("Received / sent", "Empfangen / gesendet"),
   factor: tr("Second factor", "Zweiter Faktor"),
   nameHint: tr("Every device needs its own user. Letters, digits and _ . @ - are allowed.", "Jedes Gerät braucht einen eigenen Benutzer. Erlaubt sind Buchstaben, Ziffern und _ . @ -"),
-  addressHint: tr("Leave this empty for the next free address.", "Leer lassen für die nächste freie Adresse."),
+  addressHint: tr("Leave this empty for the next free addresses. Separate several with commas.", "Leer lassen für die nächsten freien Adressen. Mehrere mit Komma trennen."),
   withTOTP: tr("Codes from an authenticator app (otherwise only passkeys)", "Codes aus einer Authenticator-App (sonst nur Passkeys)"),
   withWireGuard: tr("For the common WireGuard app, without a second factor", "Für die normale WireGuard-App, ohne zweiten Faktor"),
   wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
@@ -97,6 +97,7 @@ function explain(e) {
   for (const [pattern, text] of [
     [/address (\S+) is used twice/, "Die Adresse $1 ist schon vergeben."],
     [/address (\S+) is outside of the networks/, "Die Adresse $1 liegt außerhalb der Netze unter „Address“ in der Konfiguration."],
+    [/^the user needs an address in the network of (\S+)/, "Der Benutzer braucht auch eine Adresse im Netz von $1."],
     [/^no free address/, "Es ist keine Adresse mehr frei."],
     [/^ParseAddr\("(.*?)"\)/, "„$1“ ist keine gültige Adresse."],
   ]) {
