@@ -247,6 +247,24 @@ type Credential struct {
 	AuthData  []byte // what this key has signed besides
 }
 
+// report logs the kind of the second factor.
+func (c Credential) report(s steps, system string) {
+	switch {
+	case c.Biometric != nil && len(c.KeyID) > 0:
+		s.info("login with a security key")
+	case c.Biometric != nil && system == "darwin":
+		s.info("login with Touch ID")
+	case c.Biometric != nil && system == "windows":
+		s.info("login with Windows Hello")
+	case c.Biometric != nil:
+		s.info("login with the biometrics of this computer")
+	case len(c.Proof) > 0:
+		s.info("login with a passkey")
+	case c.Code != "":
+		s.info("login with a code from the authenticator app (TOTP)")
+	}
+}
+
 // loginKeys are the keys of a new session.
 type loginKeys struct {
 	private wgtypes.Key
