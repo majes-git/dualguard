@@ -14,6 +14,7 @@ import (
 	. "github.com/lxn/walk/declarative"
 	"github.com/lxn/win"
 	"github.com/majes-git/dualguard/internal/ipc"
+	"golang.org/x/sys/windows/registry"
 )
 
 // led draws a round lamp of 16 pixels, in more detail for large screens.
@@ -258,4 +259,70 @@ func (a *app) center() {
 	bounds.X = int(work.Left) + (int(work.Right-work.Left)-bounds.Width)/2
 	bounds.Y = int(work.Top) + (int(work.Bottom-work.Top)-bounds.Height)/2
 	a.window.SetBoundsPixels(bounds)
+}
+
+const (
+	showLogValue = "ShowLog"
+	logHeight    = 180 // what the window grows by, at 96 DPI
+)
+
+// logWanted returns what the user has chosen last. The log is hidden at first.
+func logWanted() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, settingsKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	v, _, err := k.GetIntegerValue(showLogValue)
+	return err == nil && v != 0
+}
+
+func (a *app) toggleLog() {
+	visible := !a.log.Visible()
+	a.setLogVisible(visible)
+	if k, _, err := registry.CreateKey(registry.CURRENT_USER, settingsKey, registry.SET_VALUE); err == nil {
+		defer k.Close()
+		var v uint32
+		if visible {
+			v = 1
+		}
+		k.SetDWordValue(showLogValue, v)
+	}
+}
+
+// setLogVisible also changes the height of the window, so that the details keep
+// their space.
+func (a *app) setLogVisible(visible bool) {
+	text := tr("Show log", "Protokoll einblenden")
+	if visible {
+		text = tr("Hide log", "Protokoll ausblenden")
+	}
+	a.showLog.SetText(text)
+	if a.log.Visible() == visible {
+		return
+	}
+	resize := !win.IsZoomed(a.window.Handle())
+	bounds, height := a.window.BoundsPixels(), a.window.IntFrom96DPI(logHeight)
+	if visible {
+		if resize {
+			bounds.Height += height
+			var info win.MONITORINFO
+			info.CbSize = uint32(unsafe.Sizeof(info))
+			if win.GetMonitorInfo(win.MonitorFromWindow(a.window.Handle(), win.MONITOR_DEFAULTTONEAREST), &info) {
+				bounds.Height = min(bounds.Height, int(info.RcWork.Bottom-info.RcWork.Top))
+				bounds.Y = max(min(bounds.Y, int(info.RcWork.Bottom)-bounds.Height), int(info.RcWork.Top))
+			}
+			a.window.SetBoundsPixels(bounds)
+		}
+		a.log.SetVisible(true)
+		a.copyLog.SetVisible(true)
+		a.log.SendMessage(win.WM_VSCROLL, win.SB_BOTTOM, 0)
+		return
+	}
+	a.log.SetVisible(false)
+	a.copyLog.SetVisible(false)
+	if resize {
+		bounds.Height -= height
+		a.window.SetBoundsPixels(bounds)
+	}
 }

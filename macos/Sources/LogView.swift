@@ -1,24 +1,59 @@
 import AppKit
 import SwiftUI
 
-/// The last steps of the connections. The text can be selected and copied.
+/// The last steps of the connections, hidden until the user wants them. The text
+/// can be selected and copied.
 struct LogView: View {
+    static let height: CGFloat = 170
+
     @ObservedObject var model: Model
+    @Binding var visible: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(tr("Log", "Protokoll")).font(.headline)
-                Spacer()
-                Button(tr("Copy", "Kopieren")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.log.map(logLine).joined(separator: "\n"), forType: .string)
+                Button(action: toggle) {
+                    HStack(spacing: 5) {
+                        Image(systemName: visible ? "chevron.down" : "chevron.right").frame(width: 12)
+                        Text(tr("Log", "Protokoll")).font(.headline)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .disabled(model.log.isEmpty)
+                .buttonStyle(.plain)
+                .help(visible ? tr("Hide the log", "Protokoll ausblenden") : tr("Show the log", "Protokoll einblenden"))
+                Spacer()
+                if visible {
+                    Button(tr("Copy", "Kopieren")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(model.log.map(logLine).joined(separator: "\n"), forType: .string)
+                    }
+                    .disabled(model.log.isEmpty)
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            LogText(entries: model.log)
+            if visible {
+                LogText(entries: model.log).frame(height: LogView.height)
+            }
+        }
+    }
+
+    /// Changes the height of the window as well, so that the details keep their
+    /// space.
+    private func toggle() {
+        let window = NSApp.keyWindow
+        visible.toggle()
+        guard let window, !window.styleMask.contains(.fullScreen) else { return }
+        let change = visible ? LogView.height : -LogView.height
+        DispatchQueue.main.async { // after the new layout
+            var frame = window.frame
+            frame.size.height += change
+            frame.origin.y -= change
+            if let screen = window.screen?.visibleFrame {
+                frame.size.height = min(frame.size.height, screen.height)
+                frame.origin.y = max(frame.origin.y, screen.minY)
+            }
+            window.setFrame(frame, display: true)
         }
     }
 }

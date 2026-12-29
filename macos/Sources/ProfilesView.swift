@@ -4,9 +4,10 @@ struct ProfilesView: View {
     @ObservedObject var model: Model
     @State private var selection: String?
     @State private var edited: EditedProfile?
+    @AppStorage("showLog") private var showLog = false
 
     var body: some View {
-        VSplitView {
+        VStack(spacing: 0) {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     List(model.status?.profiles ?? [], id: \.self, selection: $selection) { name in
@@ -35,10 +36,11 @@ struct ProfilesView: View {
                 Divider()
                 detail.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(minHeight: 260, idealHeight: 450)
-            LogView(model: model).frame(minHeight: 90, idealHeight: 170)
+            .frame(minHeight: 340)
+            Divider()
+            LogView(model: model, visible: $showLog)
         }
-        .frame(minWidth: 740, minHeight: 400)
+        .frame(minWidth: 740)
         .sheet(item: $edited) { EditorView(model: model, profile: $0) }
         .onAppear(perform: selectFirst)
         .onChange(of: model.status?.profiles) { _ in selectFirst() }
