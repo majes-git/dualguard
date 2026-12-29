@@ -3,6 +3,7 @@
 //
 //	biometric KEYFILE register CODE   adds the key for the connected profile
 //	biometric KEYFILE up NAME         connects
+//	biometric KEYFILE reset NAME      removes all keys of the connected profile
 //	biometric - log 0                 prints the steps of the connections
 package main
 
@@ -23,7 +24,7 @@ import (
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 4 {
-		log.Fatal("usage: biometric KEYFILE register CODE | up NAME | log 0")
+		log.Fatal("usage: biometric KEYFILE register CODE | up NAME | reset NAME | log 0")
 	}
 	if os.Args[2] == "log" {
 		for _, e := range call(&ipc.Request{Command: ipc.CmdLog}).Log {
@@ -38,11 +39,24 @@ func main() {
 	case "register":
 		call(&ipc.Request{Command: ipc.CmdRegisterBiometric, Code: os.Args[3], KeyKind: biometric.TouchID, Key: public, Device: "Test Mac"})
 	case "up":
-		hash := sha256.Sum256(call(&ipc.Request{Command: ipc.CmdBiometric, Name: os.Args[3], Key: public}).Message)
-		signature, err := ecdsa.SignASN1(rand.Reader, key, hash[:])
-		check(err)
+		signature := sign(key, call(&ipc.Request{Command: ipc.CmdBiometric, Name: os.Args[3], Key: public}).Message)
 		fmt.Println(call(&ipc.Request{Command: ipc.CmdConnect, Name: os.Args[3], Signature: signature}).Status.State)
+	case "reset":
+		resp := call(&ipc.Request{Command: ipc.CmdStartReset, Key: public})
+		if resp.Status.Active != os.Args[3] {
+			log.Fatalf("the active profile is %q", resp.Status.Active)
+		}
+		before := resp.Status.Keys
+		after := call(&ipc.Request{Command: ipc.CmdReset, Signature: sign(key, resp.Message)}).Status.Keys
+		fmt.Printf("keys before %q, after %q\n", before, after)
 	}
+}
+
+func sign(key *ecdsa.PrivateKey, message []byte) []byte {
+	hash := sha256.Sum256(message)
+	signature, err := ecdsa.SignASN1(rand.Reader, key, hash[:])
+	check(err)
+	return signature
 }
 
 func load(file string) *ecdsa.PrivateKey {

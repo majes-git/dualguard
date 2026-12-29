@@ -124,7 +124,8 @@ Beim nächsten Verbinden fragt der Computer sofort nach dem Finger, unter Window
 
 - **Schlüssel:** Der private Schlüssel bleibt im Sicherheitschip, also in der Secure Enclave des Macs oder im TPM des PCs. Der Server speichert in `biometrics.json` nur den öffentlichen, dazu den Namen des Computers und das Datum. Bei jeder Anmeldung unterschreibt der Computer eine neue Zufallszahl.
 - **Neuer Fingerabdruck:** Kommt auf dem Mac ein Finger dazu oder fällt einer weg, gilt der Schlüssel nicht mehr. Dann verbindet man sich mit dem Code und richtet Touch ID neu ein. Unter Windows bleibt der Schlüssel gültig, dort genügt immer auch die PIN.
-- **Entfernen:** `sudo dualguard-server user biometrics max` listet die Computer eines Benutzers, `--remove ID` löscht einen und `--remove all` alle. Das geht auch in der Management-UI und über die REST-API. Eine laufende Sitzung endet dadurch nicht, dafür gibt es `kick`.
+- **Zurücksetzen:** Benutzer entfernen ihre Schlüssel in der App mit „2FA zurücksetzen…“ selbst. Der Knopf erscheint bei bestehender Verbindung, sobald Touch ID, Windows Hello oder ein Sicherheitsschlüssel eingerichtet ist. Er entfernt alle davon, auch die anderer Computer, und verlangt eine Bestätigung mit Touch ID, Windows Hello, dem Sicherheitsschlüssel oder einem neuen TOTP-Code. Passkeys, TOTP und die laufende Sitzung bleiben. Benutzer ohne TOTP sehen den Knopf nicht, weil sie danach nichts neu einrichten könnten.
+- **Entfernen durch den Administrator:** `sudo dualguard-server user biometrics max` listet die Computer eines Benutzers, `--remove ID` löscht einen und `--remove all` alle. Das geht auch in der Management-UI und über die REST-API. Eine laufende Sitzung endet dadurch nicht, dafür gibt es `kick`.
 - **Ohne TOTP:** Zum Einrichten braucht es einen TOTP-Code. Benutzer, die nur Passkeys haben, können Touch ID und Windows Hello deshalb nicht einrichten.
 
 **TPM-Pflicht für Windows Hello:** Windows legt den Schlüssel notfalls auch ohne TPM in Software ab. Deshalb verlangt der Server beim Einrichten einen Nachweis: Der TPM bestätigt, dass der Schlüssel in ihm entstanden ist und ihn nicht verlassen kann, und ein Zertifikat von Microsoft bestätigt den TPM. Beim ersten Mal holt Windows dieses Zertifikat aus dem Internet. Fehlt der Nachweis, etwa auf einem PC ohne TPM oder in mancher virtuellen Maschine, scheitert nur das Einrichten. Code und Passkey gehen weiter.
@@ -156,7 +157,7 @@ dualguard up max-laptop --security-key
 - **Schlüssel:** Der private Schlüssel verlässt den Sicherheitsschlüssel nie. Der Server speichert in `biometrics.json` den öffentlichen, die Kennung, den Namen des Computers beim Einrichten und das Datum. DualGuard belegt keinen der begrenzten Plätze für Passkeys auf dem Schlüssel.
 - **PIN:** Die Clients legen selbst keine PIN an. Das geht in den Windows-Einstellungen oder mit dem Programm des Herstellers, bei YubiKeys etwa mit dem Yubico Authenticator. Nach acht falschen Eingaben sperrt sich ein Schlüssel. Dann hilft nur, ihn zurückzusetzen, wobei alle seine Zugänge verloren gehen.
 - **Mehrere:** Ein Benutzer kann mehrere Schlüssel einrichten, zum Beispiel einen als Reserve.
-- **Entfernen:** Wie bei Touch ID und Windows Hello mit `user biometrics`, in der Management-UI oder über die REST-API.
+- **Entfernen:** Wie bei Touch ID und Windows Hello mit „2FA zurücksetzen…“ in der App, unter Linux mit `dualguard reset-2fa`. Der Administrator entfernt Schlüssel mit `user biometrics`, in der Management-UI oder über die REST-API.
 - **Passkeys:** Ein Passkey, der im Browser auf dem Sicherheitsschlüssel angelegt wurde, gilt hier nicht. Der Schlüssel muss einmal in der App eingerichtet werden.
 - **Hersteller:** Der Server prüft nicht, von welchem Hersteller der Schlüssel stammt. Dass er PIN oder Finger geprüft hat, steht in jeder Unterschrift.
 - **Linux:** Der angemeldete Benutzer am Bildschirm darf den Schlüssel in der Regel direkt verwenden. Sonst, etwa über SSH, braucht es `sudo`.
@@ -337,6 +338,7 @@ sudo dualguard up          # fragt nach dem Code
 sudo dualguard up --passkey  # zeigt einen Link für den Browser auf diesem Rechner
 sudo dualguard passkey       # richtet einen Passkey ein, wenn man verbunden ist
 sudo dualguard security-key  # richtet einen Sicherheitsschlüssel ein, wenn man verbunden ist
+sudo dualguard reset-2fa     # entfernt Touch ID, Windows Hello und Sicherheitsschlüssel des verbundenen Profils
 sudo dualguard status
 sudo dualguard down
 ```
@@ -361,7 +363,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
-**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
+**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen. „2FA zurücksetzen…“ entfernt [diese Schlüssel wieder](#touch-id-und-windows-hello-ohne-browser), Passkeys aber nicht.
 
 **Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 

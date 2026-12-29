@@ -61,6 +61,12 @@ const (
 	// credentials of the user as well. TypeSecurityKeys returns only these. It
 	// needs a session, and prevents that the same security key is added twice.
 	TypeSecurityKeys = "security_keys"
+
+	// TypeReset removes all biometric keys and security keys of the user, but no
+	// passkeys. It needs a session, and a new code or a signature of ResetMessage
+	// with one of these keys. Inside a session, TypeBiometric returns the
+	// challenge for that and needs the token.
+	TypeReset = "reset"
 )
 
 // Error codes of a Response.
@@ -82,11 +88,11 @@ const (
 type Request struct {
 	Version          int    `json:"version"`
 	Type             string `json:"type"`
-	Code             string `json:"code,omitempty"`              // login, register, register_biometric
+	Code             string `json:"code,omitempty"`              // login, register, register_biometric, reset
 	Proof            []byte `json:"proof,omitempty"`             // login with a passkey, instead of the code
 	Callback         string `json:"callback,omitempty"`          // passkey, port and path of the client on 127.0.0.1
 	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
-	Token            []byte `json:"token,omitempty"`             // renew, logout, register, register_biometric
+	Token            []byte `json:"token,omitempty"`             // renew, logout, register, register_biometric, reset, biometric in a session
 	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
@@ -126,6 +132,8 @@ type Session struct {
 	RenewEvery int            `json:"renew_every"`          // seconds
 	Register   bool           `json:"register,omitempty"`   // the user can add passkeys
 	Biometrics []string       `json:"biometrics,omitempty"` // kinds of biometric keys that the user can add
+	Reset      bool           `json:"reset,omitempty"`      // the user can remove all of these keys
+	Keys       []string       `json:"keys,omitempty"`       // kinds of those that the user has
 	Fallback   string         `json:"fallback,omitempty"`   // address of the VPN over TLS
 	Commands   bool           `json:"commands,omitempty"`   // the client may run the commands of its administrator
 	Metric     int            `json:"metric,omitempty"`     // of the tunnel on Windows, 0 for the default
@@ -194,6 +202,17 @@ func PresharedKey(sharedSecret []byte, client, server wgtypes.Key, encapsulation
 func BiometricMessage(challenge []byte, server, user, client wgtypes.Key, encapsulationKey []byte) []byte {
 	message := []byte("dualguard v1 biometric login\n")
 	for _, part := range [][]byte{challenge, server[:], user[:], client[:], encapsulationKey} {
+		sum := sha256.Sum256(part)
+		message = append(message, sum[:]...)
+	}
+	return message
+}
+
+// ResetMessage is what a computer or a security key signs to remove the keys of the
+// user. The token limits it to one session.
+func ResetMessage(challenge []byte, server, user wgtypes.Key, token []byte) []byte {
+	message := []byte("dualguard v1 reset of the second factor\n")
+	for _, part := range [][]byte{challenge, server[:], user[:], token} {
 		sum := sha256.Sum256(part)
 		message = append(message, sum[:]...)
 	}

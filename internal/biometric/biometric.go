@@ -178,6 +178,18 @@ func (s *Service) List(user wgtypes.Key) []Info {
 	return list
 }
 
+// KindsOf returns the kinds of the keys that a user has.
+func (s *Service) KindsOf(user wgtypes.Key) (kinds []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.keys[user.String()] {
+		if !slices.Contains(kinds, k.Kind) {
+			kinds = append(kinds, k.Kind)
+		}
+	}
+	return kinds
+}
+
 // Check returns a new key if the server accepts it. The attestation is only for
 // WindowsHello and may be nil. The credential is only for a SecurityKey.
 func (s *Service) Check(kind string, publicKey, credential []byte, attestation *Attestation, now time.Time) (*Key, error) {

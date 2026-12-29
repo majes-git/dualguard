@@ -37,7 +37,7 @@ struct ProfilesView: View {
             Divider()
             LogView(model: model, visible: $showLog)
         }
-        .frame(minWidth: 740)
+        .frame(minWidth: 780)
         .sheet(item: $edited) { EditorView(model: model, profile: $0) }
         .onAppear(perform: selectFirst)
         .onChange(of: model.status?.profiles) { _ in selectFirst() }
@@ -92,6 +92,9 @@ struct ProfilesView: View {
                             }
                         }
                         .fixedSize()
+                    }
+                    if active?.keys?.isEmpty == false {
+                        Button(tr("Reset 2FA…", "2FA zurücksetzen…")) { model.resetTwoFactor() }.fixedSize()
                     }
                     Spacer()
                     if active?.state == "login_required" {

@@ -247,7 +247,7 @@ final class Model: ObservableObject {
     private func registerSecurityKey(_ name: String, _ created: SecurityKey.Response, problem: String?) {
         let hint = tr("Confirm with a new code from your authenticator app.", "Bestätige mit einem neuen Code aus deiner Authenticator-App.")
         guard case .code(let code)? = askCode(tr("Set up a security key", "Sicherheitsschlüssel einrichten"), hint: problem ?? hint,
-                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
+                                              action: tr("Continue", "Weiter")) else { return }
         let request = Request(command: "register_biometric", code: code, key: created.key, keyKind: SecurityKey.kind,
                               device: Host.current().localizedName, credential: created.credential)
         perform(request) { error in
@@ -274,7 +274,7 @@ final class Model: ObservableObject {
         let hint = tr("Enter the code from your authenticator app. You can also use your passkey in the browser, or a security key like a YubiKey.",
                       "Gib den Code aus deiner Authenticator-App ein. Du kannst auch deinen Passkey im Browser oder einen Sicherheitsschlüssel wie einen YubiKey verwenden.")
         guard let answer = askCode(tr("Connect to \(name)", "Mit \(name) verbinden"), hint: problem ?? hint,
-                                   action: tr("Connect", "Verbinden"), offerOthers: true) else { return }
+                                   action: tr("Connect", "Verbinden"), others: [.passkey, .securityKey]) else { return }
         if case .securityKey = answer { return logInWithSecurityKey(name, chosen: true) }
         guard case .code(let code) = answer else {
             perform(Request(command: "passkey", name: name)) { error in
@@ -299,7 +299,7 @@ final class Model: ObservableObject {
         let hint = tr("Confirm with a new code from your authenticator app. The browser then sets up the passkey.",
                       "Bestätige mit einem neuen Code aus deiner Authenticator-App. Danach richtet der Browser den Passkey ein.")
         guard case .code(let code)? = askCode(tr("Add a passkey", "Passkey einrichten"), hint: problem ?? hint,
-                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
+                                              action: tr("Continue", "Weiter")) else { return }
         performForResponse(Request(command: "register", code: code)) { response in
             if let error = response.error, ["wrong_code", "code_reused"].contains(error.code) {
                 self.addPasskey(problem: errorText(error))
@@ -318,7 +318,7 @@ final class Model: ObservableObject {
         let hint = tr("Confirm with a new code from your authenticator app. From then on, Touch ID replaces the code on this Mac.",
                       "Bestätige mit einem neuen Code aus deiner Authenticator-App. Danach ersetzt Touch ID auf diesem Mac den Code.")
         guard case .code(let code)? = askCode(tr("Set up Touch ID", "Touch ID einrichten"), hint: problem ?? hint,
-                                              action: tr("Continue", "Weiter"), offerOthers: false) else { return }
+                                              action: tr("Continue", "Weiter")) else { return }
         let key: Data
         do {
             // The key also serves other profiles, unless it does not work anymore.
@@ -342,21 +342,116 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Removes Touch ID, Windows Hello and the security keys of the connected profile
+    /// from the server. Like a login, it asks for the finger or the security key
+    /// first if this Mac uses them, and otherwise for the code.
+    func resetTwoFactor() {
+        guard !busy, let name = status?.active, let keys = status?.keys, !keys.isEmpty else { return }
+        let names = keys.map { kind -> String in
+            switch kind {
+            case TouchID.kind: return "Touch ID"
+            case "windows_hello": return "Windows Hello"
+            case SecurityKey.kind: return tr("security keys", "Sicherheitsschlüssel")
+            default: return kind
+            }
+        }.joined(separator: ", ")
+        let alert = NSAlert()
+        alert.messageText = tr("Reset the two-factor login of “\(name)”?", "2FA von „\(name)“ zurücksetzen?")
+        alert.informativeText = tr("This removes from the server: \(names).\nIt also applies to your other computers. After that, you connect with the code from your authenticator app. Passkeys stay.",
+                                   "Das entfernt vom Server: \(names).\nDas gilt auch für deine anderen Computer. Danach verbindest du dich mit dem Code aus deiner Authenticator-App. Passkeys bleiben erhalten.")
+        alert.addButton(withTitle: tr("Reset", "Zurücksetzen"))
+        alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if keys.contains(TouchID.kind), touchIDProfiles.contains(name), TouchID.isAvailable, let key = TouchID.publicKey() {
+            resetWithTouchID(name, key)
+        } else if keys.contains(SecurityKey.kind), securityKeyProfiles.contains(name) {
+            resetWithSecurityKey(name)
+        } else {
+            askAndReset(name)
+        }
+    }
+
+    private func resetWithTouchID(_ name: String, _ key: Data) {
+        performForResponse(Request(command: "start_reset", key: key)) { response in
+            if let error = response.error {
+                return error.code == "no_biometric" ? self.askAndReset(name) : self.report(error)
+            }
+            guard let message = response.message else { return self.askAndReset(name) }
+            self.busy = true
+            DispatchQueue.global().async {
+                let signature = try? TouchID.sign(message, reason: tr("reset the two-factor login of \(name)", "2FA von \(name) zurücksetzen"))
+                DispatchQueue.main.async {
+                    self.busy = false
+                    guard let signature else { return self.askAndReset(name) }
+                    self.sendReset(name, Request(command: "reset", signature: signature))
+                }
+            }
+        }
+    }
+
+    private func resetWithSecurityKey(_ name: String) {
+        func fail(_ message: String) { askAndReset(name, problem: errorText(ServiceError(code: "other", message: message))) }
+        findSecurityKey { found in
+            if let error = found.error { return fail(error) }
+            self.performForResponse(Request(command: "start_reset")) { response in
+                if let error = response.error {
+                    return error.code == "no_security_key" ? self.askAndReset(name, problem: errorText(error)) : self.report(error)
+                }
+                let request = SecurityKey.Request(action: "login", message: response.message, credentials: response.credentials)
+                guard let signed = self.useSecurityKey(tr("Reset 2FA", "2FA zurücksetzen"), request, needsPIN: found.needsPIN == true) else {
+                    return self.askAndReset(name)
+                }
+                if let error = signed.error { return fail(error) }
+                self.sendReset(name, Request(command: "reset", signature: signed.signature, credential: signed.credential, authData: signed.authData))
+            }
+        }
+    }
+
+    private func askAndReset(_ name: String, problem: String? = nil) {
+        let hint = tr("Confirm with a new code from your authenticator app.", "Bestätige mit einem neuen Code aus deiner Authenticator-App.")
+        let others: [Answer] = status?.keys?.contains(SecurityKey.kind) == true ? [.securityKey] : []
+        switch askCode(tr("Reset 2FA", "2FA zurücksetzen"), hint: problem ?? hint, action: tr("Reset", "Zurücksetzen"), others: others) {
+        case .code(let code)?: sendReset(name, Request(command: "reset", code: code))
+        case .securityKey?: resetWithSecurityKey(name)
+        default: break
+        }
+    }
+
+    private func sendReset(_ name: String, _ request: Request) {
+        perform(request) { error in
+            if let error, ["wrong_code", "code_reused", "no_biometric", "no_security_key"].contains(error.code) {
+                self.askAndReset(name, problem: errorText(error))
+            } else if let error {
+                self.report(error)
+            } else {
+                self.setTouchID(name, works: false)
+                self.setSecurityKey(name, works: false)
+                self.show(tr("The two-factor login is reset. The next time, connect with the code from your authenticator app.",
+                             "2FA ist zurückgesetzt. Verbinde dich beim nächsten Mal mit dem Code aus deiner Authenticator-App."), style: .informational)
+            }
+        }
+    }
+
     private enum Answer {
         case code(String)
         case passkey
         case securityKey
     }
 
-    private func askCode(_ title: String, hint: String, action: String, offerOthers: Bool) -> Answer? {
+    /// The others are the ways that the user can choose instead of the code.
+    private func askCode(_ title: String, hint: String, action: String, others: [Answer] = []) -> Answer? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = hint
         let confirm = alert.addButton(withTitle: action)
         alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
-        if offerOthers {
-            alert.addButton(withTitle: tr("Use Passkey", "Passkey verwenden"))
-            alert.addButton(withTitle: tr("Use Security Key", "Sicherheitsschlüssel verwenden"))
+        for other in others {
+            if case .passkey = other {
+                alert.addButton(withTitle: tr("Use Passkey", "Passkey verwenden"))
+            } else {
+                alert.addButton(withTitle: tr("Use Security Key", "Sicherheitsschlüssel verwenden"))
+            }
         }
         confirm.isEnabled = false
         let field = CodeField(frame: NSRect(x: 0, y: 0, width: 236, height: 40))
@@ -364,12 +459,10 @@ final class Model: ObservableObject {
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal() {
-        case .alertFirstButtonReturn where field.code.count == 6: return .code(field.code)
-        case .alertThirdButtonReturn: return .passkey
-        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1): return .securityKey
-        default: return nil
-        }
+        let answer = alert.runModal()
+        if answer == .alertFirstButtonReturn { return field.code.count == 6 ? .code(field.code) : nil }
+        let other = answer.rawValue - NSApplication.ModalResponse.alertThirdButtonReturn.rawValue
+        return others.indices.contains(other) ? others[other] : nil
     }
 
     func importProfile() {

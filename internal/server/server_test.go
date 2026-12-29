@@ -553,6 +553,119 @@ func TestSecurityKeyLogin(t *testing.T) {
 	}
 }
 
+// TestReset removes the keys of a user after a confirmation by one of them or by a
+// code.
+func TestReset(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42130)
+	ctx := context.Background()
+	private := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	public := must(x509.MarshalPKIXPublicKey(&private.PublicKey))
+	const pin = "123456"
+	key := must(fido.Virtual())
+	id, keyPublic, err := must(key.Create(ctx, pin, fido.NewCreation("alice", nil))).Credential(fido.RPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := e.profile.PrivateKey.PublicKey()
+	add := func() {
+		t.Helper()
+		for _, k := range []*biometric.Key{
+			must(e.biometrics.Check(biometric.TouchID, public, nil, nil, time.Now())),
+			must(e.biometrics.Check(biometric.SecurityKey, keyPublic, id, nil, time.Now())),
+		} {
+			if _, err := e.biometrics.Add(user, k, "Mac"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add()
+	s := e.login()
+	if !s.Reset || !slices.Equal(s.Keys, []string{biometric.TouchID, biometric.SecurityKey}) {
+		t.Errorf("session: reset %v, keys %q", s.Reset, s.Keys)
+	}
+	n := e.tunnel(s, s.PresharedKey)
+	send := func(req *proto.Request) *proto.Response {
+		t.Helper()
+		if req.Token == nil {
+			req.Token = s.Token
+		}
+		return must(exchange(n, s.Service, req))
+	}
+	keys := func(when string, want int) {
+		t.Helper()
+		if got := len(e.biometrics.List(user)); got != want {
+			t.Errorf("%s: %d keys, want %d", when, got, want)
+		}
+	}
+	server := e.profile.ServerKey
+	sign := func(message []byte) []byte {
+		hash := sha256.Sum256(message)
+		return must(ecdsa.SignASN1(rand.Reader, private, hash[:]))
+	}
+
+	wrong := make([]byte, 32)
+	if got := send(&proto.Request{Type: proto.TypeBiometric, BiometricKey: public, Token: wrong}); got.Error != proto.ErrNoSession {
+		t.Errorf("challenge with a wrong token: %+v", got)
+	}
+	challenge := send(&proto.Request{Type: proto.TypeBiometric, BiometricKey: public}).Challenge
+	signed := func(message []byte) *proto.Request {
+		return &proto.Request{Type: proto.TypeReset, BiometricKey: public, Challenge: challenge, Signature: sign(message)}
+	}
+	message := proto.ResetMessage(challenge, server, user, s.Token)
+	for name, test := range map[string]struct {
+		want string
+		req  *proto.Request
+	}{
+		"nothing":     {proto.ErrWrongCode, &proto.Request{Type: proto.TypeReset}},
+		"wrong code":  {proto.ErrWrongCode, &proto.Request{Type: proto.TypeReset, Code: "000000"}},
+		"wrong token": {proto.ErrNoSession, &proto.Request{Type: proto.TypeReset, Token: wrong, Code: totp.Code(secret, time.Now().Add(30*time.Second))}},
+		// from another session, and one for a login
+		"other session": {proto.ErrNoBiometric, signed(proto.ResetMessage(challenge, server, user, wrong))},
+		"login":         {proto.ErrNoBiometric, signed(proto.BiometricMessage(challenge, server, user, user, s.Token))},
+	} {
+		if got := send(test.req); got.Error != test.want {
+			t.Errorf("%s: %q, want %q", name, got.Error, test.want)
+		}
+	}
+	keys("after refused resets", 2)
+	if got := send(signed(message)); got.Error != "" {
+		t.Fatalf("Touch ID: %q", got.Error)
+	}
+	keys("after Touch ID", 0)
+	if got := send(signed(message)); got.Error != proto.ErrNoBiometric {
+		t.Errorf("the same again: %q", got.Error)
+	}
+	if got := send(&proto.Request{Type: proto.TypeBiometric, KeyKind: biometric.SecurityKey}); got.Error != proto.ErrNoSecurityKey {
+		t.Errorf("challenge without a key: %+v", got)
+	}
+
+	add()
+	resp := send(&proto.Request{Type: proto.TypeBiometric, KeyKind: biometric.SecurityKey})
+	a, err := key.Login(ctx, pin, &fido.Request{
+		RPID: fido.RPID, Allow: resp.Credentials,
+		Challenge: biometric.SecurityKeyChallenge(proto.ResetMessage(resp.Challenge, server, user, s.Token)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := send(&proto.Request{
+		Type: proto.TypeReset, Challenge: resp.Challenge, Signature: a.Signature, Credential: a.Credential, AuthData: a.AuthData,
+	}); got.Error != "" {
+		t.Fatalf("security key: %q", got.Error)
+	}
+	keys("after the security key", 0)
+
+	add()
+	if got := send(&proto.Request{Type: proto.TypeReset, Code: totp.Code(secret, time.Now().Add(30*time.Second))}); got.Error != "" {
+		t.Fatalf("code: %q", got.Error)
+	}
+	keys("after the code", 0)
+	if users := must(e.server.Status()); !users[0].Connected {
+		t.Error("the session has ended")
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

@@ -38,6 +38,12 @@ const (
 	// security key is added twice.
 	CmdSecurityKeys = "security_keys"
 
+	// CmdReset removes all keys of these kinds from the server for the connected
+	// profile. It takes a new code or, after CmdStartReset, a signature.
+	// CmdStartReset is like CmdBiometric, but for the connected profile.
+	CmdStartReset = "start_reset"
+	CmdReset      = "reset"
+
 	// CmdLog returns the steps of the last connections that are newer than After.
 	CmdLog = "log"
 
@@ -77,14 +83,14 @@ type Request struct {
 	Profile          string `json:"profile,omitempty"`
 	File             string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
 	Allow            bool   `json:"allow,omitempty"`
-	Key              []byte `json:"key,omitempty"`         // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
+	Key              []byte `json:"key,omitempty"`         // CmdBiometric, CmdRegisterBiometric, CmdStartReset; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`    // CmdRegisterBiometric
 	Attestation      []byte `json:"attestation,omitempty"` // CmdRegisterBiometric, proof from the TPM
 	AttestationChain []byte `json:"attestation_chain,omitempty"`
 	Device           string `json:"device,omitempty"`     // CmdRegisterBiometric, name of this computer
-	Signature        []byte `json:"signature,omitempty"`  // CmdConnect
-	Credential       []byte `json:"credential,omitempty"` // CmdRegisterBiometric, CmdConnect; ID of a security key
-	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, signed by a security key
+	Signature        []byte `json:"signature,omitempty"`  // CmdConnect, CmdReset
+	Credential       []byte `json:"credential,omitempty"` // CmdRegisterBiometric, CmdConnect, CmdReset; ID of a security key
+	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, CmdReset; signed by a security key
 	After            int64  `json:"after,omitempty"`      // CmdLog
 	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
 
@@ -138,6 +144,7 @@ type Status struct {
 	Expires       int64      `json:"expires,omitempty"`
 	Register      bool       `json:"register,omitempty"`   // CmdRegister works
 	Biometrics    []string   `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
+	Keys          []string   `json:"keys,omitempty"`       // kinds of keys that the user has and that CmdReset removes
 	LastHandshake int64      `json:"last_handshake,omitempty"`
 	Rx            uint64     `json:"rx"`
 	Tx            uint64     `json:"tx"`
@@ -148,8 +155,8 @@ type Response struct {
 	Status      *Status  `json:"status"`
 	Profile     string   `json:"profile,omitempty"`
 	URL         string   `json:"url,omitempty"`
-	Message     []byte   `json:"message,omitempty"`     // to be signed, of CmdBiometric
-	Credentials [][]byte `json:"credentials,omitempty"` // of CmdBiometric, CmdSecurityKeys
+	Message     []byte   `json:"message,omitempty"`     // to be signed, of CmdBiometric, CmdStartReset
+	Credentials [][]byte `json:"credentials,omitempty"` // of CmdBiometric, CmdSecurityKeys, CmdStartReset
 
 	Log []LogEntry `json:"log,omitempty"` // of CmdLog
 

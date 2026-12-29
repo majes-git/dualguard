@@ -98,8 +98,12 @@ if "$biometric" "$tmp/other" up smoke; then echo "FAILED: unknown key"; exit 1; 
 "$biometric" "$tmp/key" up smoke
 "$biometric" - log 0 | grep -E "login with (Touch ID|Windows Hello|the biometrics)" || { echo "FAILED: no kind of login in the log"; exit 1; }
 web
+if "$biometric" "$tmp/other" reset smoke; then echo "FAILED: reset with an unknown key"; exit 1; fi
+"$biometric" "$tmp/key" reset smoke | grep -F 'keys before ["touch_id"], after []' || { echo "FAILED: no reset of the second factor"; exit 1; }
+web # the session continues
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+if "$biometric" "$tmp/key" up smoke; then echo "FAILED: the key still works after the reset"; exit 1; fi
 
 echo "everything through the tunnel"
 cat >"$tmp/editor.sh" <<'EOF'
