@@ -110,6 +110,7 @@ If the router has two nodes, the server runs on both. There is no setting for th
 - The nodes reach each other through the interface that they also use otherwise (`forwarding false`, type `fabric` or `shared`), on TCP port 8446. The plugin opens the port in firewalld for the other node.
 - At the first setup, each node waits for the other one before there are new keys. The state is `starting` until then.
 - A new or replaced node gets everything from the other one.
+- After `user reset`, the old credentials stop working on both nodes at once. If the nodes are disconnected, the other one still accepts them until the connection is back.
 
 ## Upgrades and removal
 

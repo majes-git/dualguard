@@ -110,6 +110,7 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 - Die Nodes erreichen sich über das Interface, über das sie auch sonst miteinander sprechen (`forwarding false`, Typ `fabric` oder `shared`), auf TCP-Port 8446. In firewalld gibt das Plugin den Port für den anderen Node frei.
 - Bei der ersten Einrichtung wartet jeder Node auf den anderen, bevor es neue Schlüssel gibt. So lange ist der Zustand `starting`.
 - Ein neuer oder ausgetauschter Node bekommt alles vom anderen.
+- Nach `user reset` gelten die alten Zugangsdaten auf beiden Nodes sofort nicht mehr. Haben die Nodes gerade keine Verbindung, nimmt der andere sie noch an, bis die Verbindung wieder steht.
 
 ## Upgrades und Entfernen
 

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -36,11 +37,15 @@ const usage = `Usage: dualguard-server COMMAND
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
   user biometrics NAME [--remove ID|all]
-                         list the computers that log in with Touch ID or
-                         Windows Hello, or delete one or all of them
+                         list the keys for Touch ID, Windows Hello and
+                         security keys, or delete one or all of them
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
+  user reset NAME [--out FILE]
+                         after the loss of a device: end the session and replace
+                         the keys and all second factors. Writes a new profile
+                         and shows a new QR code
   user remove NAME       remove a user and end the session
   user list              list the users
   status [--json]        show who is connected
@@ -132,6 +137,9 @@ func command(name string, args []string) error {
 		}
 		if len(args) >= 2 && args[0] == "add" {
 			return addUser(args[1], args[2:])
+		}
+		if len(args) >= 2 && args[0] == "reset" {
+			return resetCredentials(args[1], args[2:])
 		}
 	case "token":
 		return tokens(args)
@@ -290,23 +298,79 @@ func addUser(name string, args []string) error {
 		return errors.Join(err, deleteUser(name))
 	}
 	if *device {
+		fmt.Printf("Added the WireGuard device %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+	} else {
+		fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+	}
+	if err := printAccess(name, *out, u, *device); err != nil {
+		return err
+	}
+	return reloadIfRunning()
+}
+
+// printAccess tells the administrator what to do with a new profile.
+func printAccess(name, out string, u *newUser, device bool) error {
+	if device {
 		qr, err := qrcode.New(string(u.profile), qrcode.Low)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Added the WireGuard device %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
-		fmt.Printf("Scan this with the WireGuard app, or import %s there.\n\n%s\n", *out, qr.ToSmallString(false))
+		fmt.Printf("Scan this with the WireGuard app, or import %s there.\n\n%s\n", out, qr.ToSmallString(false))
 		fmt.Printf("There is no second factor: whoever has this code or the file gets into the VPN,\nuntil \"dualguard-server user disable %s\".\n", name)
-		return reloadIfRunning()
+		return nil
+	}
+	fmt.Printf("1. Send the profile %s to the user over a secure channel.\n", out)
+	if u.totpURL == "" {
+		fmt.Printf("2. This user has no TOTP and needs a new passkey: \"dualguard-server user passkey %s\".\n", name)
+		return nil
 	}
 	qr, err := qrcode.New(u.totpURL, qrcode.Medium)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
-	fmt.Printf("1. Send the profile %s to the user over a secure channel.\n", *out)
 	fmt.Printf("2. Scan this with the authenticator app. Do not send it together with the profile.\n\n%s\n%s\n\n", qr.ToSmallString(false), u.totpURL)
-	return reloadIfRunning()
+	return nil
+}
+
+// resetCredentials locks out whoever has the old ones, even if something goes
+// wrong afterwards.
+func resetCredentials(name string, args []string) error {
+	flags := flag.NewFlagSet("user reset", flag.ExitOnError)
+	out := flags.String("out", "", "file for the new profile, by default named after the user")
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(c.Users, func(u *conf.User) bool { return u.Name == name })
+	if i < 0 {
+		return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+	}
+	if *out == "" {
+		*out = profileFile(name, c.Users[i].WireGuard)
+	}
+	if _, err := os.Stat(*out); err == nil {
+		return fmt.Errorf("nothing changed, because %s already exists. Move the old profile away or choose another file with --out", *out)
+	}
+	u, err := resetUser(name, false)
+	if err != nil {
+		return err
+	}
+	reloadErr := reloadIfRunning()
+	if err := conf.WriteFile(*out, u.profile); err != nil {
+		return errors.Join(fmt.Errorf("the old credentials of %s are replaced, but there is no new profile. Repeat the command: %w", name, err), reloadErr)
+	}
+	fmt.Printf("Reset %s. The old profile and all second factors are invalid.\n\n", name)
+	if err := printAccess(name, *out, u, u.device); err != nil {
+		return errors.Join(err, reloadErr)
+	}
+	if u.disabled {
+		fmt.Printf("%s is still disabled. \"dualguard-server user enable %[1]s\" lets the user in.\n", name)
+	}
+	return reloadErr
 }
 
 // profileFile returns the usual name of the file with a profile.
