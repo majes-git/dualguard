@@ -395,7 +395,7 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 **Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
 
-**Log:** The bottom of the window shows the steps of connecting and disconnecting, for example DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
+**Log:** It is hidden at first, and the bottom of the window lets you show it. It has the steps of connecting and disconnecting, for example DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 
 “About DualGuard…” in the menu of the apps and `dualguard version` on Linux show the version, the WireGuard version in use and the link to this repository.
 
@@ -458,7 +458,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Every setting may be repeated. The commands run one after the other and have 30 seconds in total per setting.
 - If `PreUp` or `PostUp` fails, the client gives up the connection. Errors in `PreDown` and `PostDown` are only logged.
 - On Windows, `cmd` runs the commands, and `WIREGUARD_TUNNEL_NAME` has the name of the interface. On macOS and Linux it is `sh`, and `%i` is the interface, but on macOS not in `PreUp`.
-- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`.
+- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`. On Windows and macOS, the service starts a new file after 1 MB and keeps only the one before it, with the ending `.old`.
 - Whoever may use the client can trigger the commands by connecting, but cannot change them. Scripts that a command calls should therefore be writable for administrators only, too.
 - If the service crashes, `PreDown` and `PostDown` do not run.
 

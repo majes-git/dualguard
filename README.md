@@ -393,7 +393,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 **Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
 
-**Protokoll:** Unten im Fenster stehen die Schritte beim Verbinden und Trennen, zum Beispiel DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
+**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
 „Über DualGuard…“ im Menü der Apps und `dualguard version` unter Linux zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
@@ -456,7 +456,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Jede Einstellung darf mehrfach vorkommen. Die Befehle laufen nacheinander und haben pro Einstellung zusammen 30 Sekunden Zeit.
 - Schlägt `PreUp` oder `PostUp` fehl, bricht der Client die Verbindung ab. Fehler in `PreDown` und `PostDown` stehen nur im Protokoll.
 - Unter Windows führt `cmd` die Befehle aus, der Name der Schnittstelle steht in `WIREGUARD_TUNNEL_NAME`. Unter macOS und Linux ist es `sh`, und `%i` ist die Schnittstelle, unter macOS aber nicht in `PreUp`.
-- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`.
+- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`. Unter Windows und macOS beginnt der Dienst nach 1 MB eine neue Datei und behält nur die vorige, mit der Endung `.old`.
 - Wer den Client bedienen darf, kann die Befehle durch Verbinden auslösen, aber nicht ändern. Auch Skripte, die ein Befehl aufruft, sollten deshalb nur Administratoren ändern können.
 - Stürzt der Dienst ab, laufen `PreDown` und `PostDown` nicht.
 

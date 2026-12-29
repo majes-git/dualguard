@@ -39,14 +39,7 @@ func (handler) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	if err != nil {
 		return false, 1
 	}
-	logPath := filepath.Join(dir, "service.log")
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 1<<20 {
-		os.Rename(logPath, logPath+".old")
-	}
-	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-		defer f.Close()
-		log.SetOutput(f)
-	}
+	logTo(filepath.Join(dir, "service.log"), nil)
 	m, err := client.NewManager(filepath.Join(dir, "profiles"))
 	if err != nil {
 		log.Print(err)

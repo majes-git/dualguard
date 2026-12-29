@@ -27,6 +27,8 @@ type app struct {
 	lamp        *walk.ImageView
 	fields      []detail
 	log         *walk.TextEdit
+	showLog     *walk.PushButton
+	copyLog     *walk.PushButton
 	logLines    []string
 	notice      *walk.Label
 	connect     *walk.PushButton
@@ -115,18 +117,18 @@ func (a *app) create() error {
 	}
 	err := MainWindow{
 		AssignTo: &a.window, Title: title, Icon: a.icons["app"], Visible: false,
-		MinSize: Size{Width: 700, Height: 560}, Size: Size{Width: 740, Height: 680},
+		MinSize: Size{Width: 700, Height: 480}, Size: Size{Width: 740, Height: 540},
 		Font:   Font{Family: "Segoe UI", PointSize: 9},
 		Layout: VBox{},
 		Children: []Widget{
-			Composite{Layout: HBox{MarginsZero: true}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
+			Composite{Layout: HBox{MarginsZero: true, Spacing: 20}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-				Label{Text: tr("Log", "Protokoll")},
+				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
 				HSpacer{},
-				PushButton{Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
+				PushButton{AssignTo: &a.copyLog, Visible: false, Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
 			}},
 			TextEdit{
-				AssignTo: &a.log, ReadOnly: true, VScroll: true, MaxLength: 1 << 22, StretchFactor: 1,
+				AssignTo: &a.log, Visible: false, ReadOnly: true, VScroll: true, MaxLength: 1 << 22, StretchFactor: 1,
 				MinSize: Size{Height: 110}, Font: Font{Family: "Consolas", PointSize: 9},
 			},
 		},
@@ -136,6 +138,7 @@ func (a *app) create() error {
 	}
 	a.window.StatusBar().SetVisible(false)
 	a.flatten()
+	a.setLogVisible(logWanted())
 	a.center()
 	// Closing hides the window, the icon in the taskbar stays.
 	a.window.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
