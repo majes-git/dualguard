@@ -14,7 +14,8 @@ import (
 	"github.com/majes-git/dualguard/internal/conf"
 )
 
-// synchronize copies the configuration and the passkeys of another server.
+// synchronize copies the configuration, the passkeys and the biometric
+// keys of another server.
 // local.conf stays, so it holds what differs between the two.
 func synchronize() error {
 	local, err := os.ReadFile(localPath())
@@ -49,13 +50,16 @@ func synchronize() error {
 		return err
 	}
 	defer unlock()
-	passkeys := []byte(state.Passkeys)
-	if len(passkeys) == 0 {
-		passkeys = []byte("{}")
-	}
-	changed, err := replace(passkeysPath(), passkeys)
-	if err != nil {
-		return err
+	changed := false
+	for path, data := range map[string][]byte{passkeysPath(): state.Passkeys, biometricsPath(): state.Biometrics} {
+		if len(data) == 0 {
+			data = []byte("{}")
+		}
+		fileChanged, err := replace(path, data)
+		if err != nil {
+			return err
+		}
+		changed = changed || fileChanged
 	}
 	configChanged, err := replace(configPath, []byte(state.Config))
 	if err != nil {

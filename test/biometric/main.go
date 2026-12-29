@@ -1,0 +1,68 @@
+// Command biometric plays the app on a Mac with Touch ID for tests: it logs in
+// through the client service with a key in a file.
+//
+//	biometric KEYFILE register CODE   adds the key for the connected profile
+//	biometric KEYFILE up NAME         connects
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/majes-git/dualguard/internal/biometric"
+	"github.com/majes-git/dualguard/internal/ipc"
+)
+
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) != 4 {
+		log.Fatal("usage: biometric KEYFILE register CODE | up NAME")
+	}
+	key := load(os.Args[1])
+	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	check(err)
+	switch os.Args[2] {
+	case "register":
+		call(&ipc.Request{Command: ipc.CmdRegisterBiometric, Code: os.Args[3], KeyKind: biometric.TouchID, Key: public, Device: "Test Mac"})
+	case "up":
+		hash := sha256.Sum256(call(&ipc.Request{Command: ipc.CmdBiometric, Name: os.Args[3], Key: public}).Message)
+		signature, err := ecdsa.SignASN1(rand.Reader, key, hash[:])
+		check(err)
+		fmt.Println(call(&ipc.Request{Command: ipc.CmdConnect, Name: os.Args[3], Signature: signature}).Status.State)
+	}
+}
+
+func load(file string) *ecdsa.PrivateKey {
+	if data, err := os.ReadFile(file); err == nil {
+		key, err := x509.ParseECPrivateKey(data)
+		check(err)
+		return key
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	check(err)
+	data, err := x509.MarshalECPrivateKey(key)
+	check(err)
+	check(os.WriteFile(file, data, 0o600))
+	return key
+}
+
+func call(req *ipc.Request) *ipc.Response {
+	resp, err := ipc.Exchange(req)
+	check(err)
+	if resp.Error != nil {
+		log.Fatalf("%s: %s", resp.Error.Code, resp.Error.Message)
+	}
+	return resp
+}
+
+func check(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}

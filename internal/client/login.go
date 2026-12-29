@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/conf"
@@ -61,6 +62,8 @@ func (e *ServerError) Error() string {
 		return fmt.Sprintf("too many wrong codes, try again in %v", time.Duration(e.RetryAfter)*time.Second)
 	case proto.ErrNoPasskey:
 		return "the server has no passkey for this profile, or does not support them"
+	case proto.ErrNoBiometric:
+		return "the server does not know the biometrics of this computer for this profile"
 	case proto.ErrNoCode:
 		return "this profile needs a passkey instead of a code"
 	case proto.ErrNoSession:
@@ -220,28 +223,75 @@ func (w *path) login(ctx context.Context, endpoint netip.AddrPort, req *proto.Re
 	return resp, nil
 }
 
-// Credential is the second factor: a TOTP code, or the proof from the browser
-// that a passkey was verified.
+// Credential is the second factor: a TOTP code, the proof from the browser that
+// a passkey was verified, or a signature after the computer has checked the user.
 type Credential struct {
-	Code  string
-	Proof []byte
+	Code      string
+	Proof     []byte
+	Biometric *BiometricLogin
+	Signature []byte // of Biometric
 }
 
-// Login sends the second factor and returns the new session.
-func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Session, error) {
-	key, err := wgtypes.GeneratePrivateKey()
+// loginKeys are the keys of a new session.
+type loginKeys struct {
+	private wgtypes.Key
+	dk      *mlkem.DecapsulationKey1024
+}
+
+func newLoginKeys() (*loginKeys, error) {
+	private, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		return nil, err
 	}
 	dk, err := mlkem.GenerateKey1024()
+	return &loginKeys{private, dk}, err
+}
+
+// BiometricLogin waits for a signature. That covers the keys of the session, so
+// they exist already.
+type BiometricLogin struct {
+	Message   []byte // to be signed
+	key       []byte
+	challenge []byte
+	keys      *loginKeys
+}
+
+// StartBiometricLogin asks the server whether it knows a key of this computer.
+func StartBiometricLogin(ctx context.Context, p *conf.Profile, key []byte) (*BiometricLogin, error) {
+	resp, _, err := loginRequest(ctx, p, &proto.Request{Type: proto.TypeBiometric, BiometricKey: key})
+	if err != nil {
+		var refused *ServerError
+		if errors.As(err, &refused) && refused.Code == proto.ErrBadRequest { // older server
+			refused.Code = proto.ErrNoBiometric
+		}
+		return nil, err
+	}
+	if len(resp.Challenge) == 0 {
+		return nil, errors.New("invalid response from the server")
+	}
+	keys, err := newLoginKeys()
 	if err != nil {
 		return nil, err
 	}
-	public := key.PublicKey()
-	resp, way, err := loginRequest(ctx, p, &proto.Request{
-		Type: proto.TypeLogin, Code: credential.Code, Proof: credential.Proof, PublicKey: public[:],
-		EncapsulationKey: dk.EncapsulationKey().Bytes(),
-	})
+	return &BiometricLogin{
+		key: key, challenge: resp.Challenge, keys: keys,
+		Message: proto.BiometricMessage(resp.Challenge, p.ServerKey, p.PrivateKey.PublicKey(), keys.private.PublicKey(), keys.dk.EncapsulationKey().Bytes()),
+	}, nil
+}
+
+// Login sends the second factor and returns the new session.
+func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Session, error) {
+	req := &proto.Request{Type: proto.TypeLogin, Code: credential.Code, Proof: credential.Proof}
+	var keys *loginKeys
+	var err error
+	if b := credential.Biometric; b != nil {
+		keys, req.BiometricKey, req.Challenge, req.Signature = b.keys, b.key, b.challenge, credential.Signature
+	} else if keys, err = newLoginKeys(); err != nil {
+		return nil, err
+	}
+	public := keys.private.PublicKey()
+	req.PublicKey, req.EncapsulationKey = public[:], keys.dk.EncapsulationKey().Bytes()
+	resp, way, err := loginRequest(ctx, p, req)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +299,7 @@ func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Sessio
 		return nil, errors.New("invalid response from the server")
 	}
 	s := &Session{
-		Session: *resp.Session, Server: way.LoginEndpoint.Addr(), PrivateKey: key, Path: *way,
+		Session: *resp.Session, Server: way.LoginEndpoint.Addr(), PrivateKey: keys.private, Path: *way,
 		Expires: time.Now().Add(time.Duration(resp.Session.Lifetime) * time.Second),
 	}
 	s.customize(p)
@@ -258,7 +308,7 @@ func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Sessio
 	if s.ServerKey, err = proto.Key(s.PublicKey); err != nil {
 		return nil, err
 	}
-	s.PresharedKey, err = s.derive(dk, resp.Ciphertext)
+	s.PresharedKey, err = s.derive(keys.dk, resp.Ciphertext)
 	return s, err
 }
 
@@ -310,6 +360,15 @@ func (s *Session) Register(ctx context.Context, code string) (string, error) {
 		return "", err
 	}
 	return checkPage(resp.URL)
+}
+
+// RegisterBiometric adds a key of this computer for later logins.
+func (s *Session) RegisterBiometric(ctx context.Context, kind string, key []byte, device, code string) error {
+	if !slices.Contains(s.Biometrics, kind) {
+		return errors.New("the server does not let this profile log in with the biometrics of this computer")
+	}
+	_, err := s.request(ctx, &proto.Request{Type: proto.TypeRegisterBiometric, Code: code, KeyKind: kind, BiometricKey: key, Device: device})
+	return err
 }
 
 // Logout ends the session on the server.

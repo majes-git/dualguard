@@ -20,6 +20,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/proto"
@@ -64,7 +65,9 @@ func main() {
 		check(err)
 		go func() { log.Fatal(http.ListenAndServe(c.WebListen, passkeys.Handler())) }()
 	}
-	s, err := server.New(c, n.Device(), passkeys, "")
+	biometrics, err := biometric.New(*config+".biometrics", c.PrivateKey)
+	check(err)
+	s, err := server.New(c, n.Device(), passkeys, biometrics, "")
 	check(err)
 	if passkeys != nil {
 		link, err := s.Passkey(c.Users[0].Name, false)

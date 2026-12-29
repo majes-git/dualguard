@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/server"
@@ -49,9 +50,10 @@ type link struct {
 
 // running is what exists after the server has started.
 type running struct {
-	daemon   *daemon
-	server   *server.Server
-	passkeys *passkey.Service // may be nil
+	daemon     *daemon
+	server     *server.Server
+	passkeys   *passkey.Service // may be nil
+	biometrics *biometric.Service
 }
 
 const (
@@ -61,8 +63,9 @@ const (
 
 // pairFiles is what both servers have on disk.
 type pairFiles struct {
-	Config   string                     `json:"config"` // empty before the first start
-	Passkeys map[string]json.RawMessage `json:"passkeys"`
+	Config     string                     `json:"config"` // empty before the first start
+	Passkeys   map[string]json.RawMessage `json:"passkeys"`
+	Biometrics map[string]json.RawMessage `json:"biometric_keys"` // nil from a server that does not know them
 }
 
 type exchange struct {
@@ -405,20 +408,29 @@ func (l *link) receive(req *exchange) (*exchange, error) {
 }
 
 func readFiles() (*pairFiles, error) {
-	files := &pairFiles{Passkeys: map[string]json.RawMessage{}}
+	files := &pairFiles{}
 	data, err := os.ReadFile(configPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	files.Config = string(data)
-	data, err = os.ReadFile(passkeysPath())
+	if files.Passkeys, err = readMap(passkeysPath()); err != nil {
+		return nil, err
+	}
+	files.Biometrics, err = readMap(biometricsPath())
+	return files, err
+}
+
+func readMap(path string) (map[string]json.RawMessage, error) {
+	values := map[string]json.RawMessage{}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return files, nil
+		return values, nil
 	}
 	if err == nil {
-		err = json.Unmarshal(data, &files.Passkeys)
+		err = json.Unmarshal(data, &values)
 	}
-	return files, compactAll(files.Passkeys, err)
+	return values, compactAll(values, err)
 }
 
 // compactAll removes the indentation of the file, so that values are comparable.
@@ -465,7 +477,7 @@ func (l *link) applyFiles(base, other *pairFiles) (files *pairFiles, changed boo
 		return nil, false, err
 	}
 	if files.Config == "" {
-		base = &pairFiles{} // nobody has removed the passkeys, everything is new here
+		base = &pairFiles{} // nobody has removed passkeys or biometric keys, everything is new here
 	}
 	merged, err := conf.Merge([]byte(base.Config), []byte(files.Config), []byte(other.Config))
 	if err != nil {
@@ -480,18 +492,43 @@ func (l *link) applyFiles(base, other *pairFiles) (files *pairFiles, changed boo
 		}
 		files.Config = string(merged)
 	}
-	merge := func(mine map[string]json.RawMessage) map[string]json.RawMessage {
+	mergePasskeys := func(mine map[string]json.RawMessage) map[string]json.RawMessage {
 		files.Passkeys = conf.MergeMaps(base.Passkeys, mine, other.Passkeys)
 		return files.Passkeys
 	}
-	if run := l.running.Load(); run != nil && run.passkeys != nil {
-		return files, changed, run.passkeys.Update(merge)
+	mergeBiometrics := func(mine map[string]json.RawMessage) map[string]json.RawMessage {
+		files.Biometrics = mine
+		if other.Biometrics != nil {
+			files.Biometrics = conf.MergeMaps(base.Biometrics, mine, other.Biometrics)
+		}
+		return files.Biometrics
 	}
-	data, err := json.MarshalIndent(merge(files.Passkeys), "", "  ")
-	if err == nil && len(files.Passkeys) > 0 {
-		_, err = replace(passkeysPath(), data)
+	run := l.running.Load()
+	if run != nil && run.passkeys != nil {
+		err = run.passkeys.Update(mergePasskeys)
+	} else {
+		err = writeMap(passkeysPath(), mergePasskeys(files.Passkeys))
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if run != nil {
+		err = run.biometrics.Update(mergeBiometrics)
+	} else {
+		err = writeMap(biometricsPath(), mergeBiometrics(files.Biometrics))
 	}
 	return files, changed, err
+}
+
+func writeMap(path string, values map[string]json.RawMessage) error {
+	if len(values) == 0 {
+		return nil
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
+	if err == nil {
+		_, err = replace(path, data)
+	}
+	return err
 }
 
 // prepare makes sure that there is a configuration before the server starts,

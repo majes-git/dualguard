@@ -41,6 +41,8 @@ const texts = {
   linkHint: tr("The link works once, for 24 hours or until the server restarts. Send it over a secure channel.", "Der Link gilt einmal, 24 Stunden lang oder bis zum Neustart des Servers. Schicke ihn über einen sicheren Weg."),
   passkeyLink: tr("Create link", "Link erzeugen"),
   passkeyRemove: tr("Delete passkeys…", "Passkeys löschen…"),
+  biometrics: tr("Touch ID", "Touch ID"),
+  biometricsText: tr("These computers confirm the login themselves. The user sets this up in the app.", "Diese Computer bestätigen die Anmeldung selbst. Der Benutzer richtet das in der App ein."),
   kick: tr("End session", "Sitzung beenden"),
   disable: tr("Disable…", "Sperren…"),
   enable: tr("Enable", "Entsperren"),
@@ -214,6 +216,7 @@ function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");
   const list = u.totp ? ["TOTP"] : [];
   if (u.passkeys) list.push(u.passkeys === 1 ? "1 Passkey" : `${u.passkeys} Passkeys`);
+  if (u.biometric_keys.length) list.push("Touch ID");
   return list.join(", ") || tr("none", "keiner");
 }
 
@@ -298,6 +301,17 @@ function renderFacts() {
     ? tr(`Passkeys: ${u.passkeys}.`, `Eingerichtete Passkeys: ${u.passkeys}.`)
     : tr("No passkey yet. The link opens a page where the user adds one.", "Noch kein Passkey. Der Link öffnet eine Seite, auf der der Benutzer einen einrichtet.");
   $("passkey-remove").hidden = !u.passkeys;
+  $("biometrics").hidden = !u.biometric_keys.length;
+  const keys = JSON.stringify([u.name, u.biometric_keys]);
+  if ($("biometric-list").dataset.keys !== keys) $("biometric-list").replaceChildren(...u.biometric_keys.map((key) => {
+    const row = make("li", "");
+    const button = make("button", tr("Delete…", "Löschen…"));
+    button.setAttribute("aria-label", tr(`Delete ${key.name}`, `${key.name} löschen`));
+    button.addEventListener("click", () => act($("user"), () => removeBiometric(u.name, key)));
+    row.append(make("span", tr(`${key.name}, since ${time(key.added)}`, `${key.name}, seit ${time(key.added)}`)), button);
+    return row;
+  }));
+  $("biometric-list").dataset.keys = keys;
   $("kick").hidden = !u.connected || u.wireguard;
   $("disable").hidden = !u.enabled;
   $("enable").hidden = u.enabled;
@@ -355,7 +369,7 @@ onUser("new-profile", async (name) => {
   const device = users.find((u) => u.name === name)?.wireguard;
   if (!await ask(
     tr(`Create a new profile for ${name}?`, `Neues Profil für ${name} erstellen?`),
-    device ? tr("The old profile stops working at once. The device has to import the new one.", "Das alte Profil gilt sofort nicht mehr. Das Gerät muss das neue importieren.") : tr("The old profile stops working at once, the session ends and passkeys are deleted. The authenticator app stays as it is.", "Das alte Profil gilt sofort nicht mehr, die Sitzung endet und Passkeys werden gelöscht. Die Authenticator-App bleibt eingerichtet."),
+    device ? tr("The old profile stops working at once. The device has to import the new one.", "Das alte Profil gilt sofort nicht mehr. Das Gerät muss das neue importieren.") : tr("The old profile stops working at once, the session ends, and passkeys and Touch ID are deleted. The authenticator app stays as it is.", "Das alte Profil gilt sofort nicht mehr, die Sitzung endet, und Passkeys und Touch ID werden gelöscht. Die Authenticator-App bleibt eingerichtet."),
     tr("Create", "Erstellen"))) return;
   const secrets = await request("POST", profilePath(name));
   await refresh();
@@ -389,6 +403,15 @@ onUser("passkey-remove", async (name) => {
   await request("DELETE", userPath(name, "/passkeys"));
   await refresh();
 });
+
+async function removeBiometric(name, key) {
+  if (!await ask(
+    tr(`Delete Touch ID of ${key.name}?`, `Touch ID von ${key.name} löschen?`),
+    tr("The user can no longer log in with it.", "Der Benutzer kann sich damit nicht mehr anmelden."),
+    tr("Delete", "Löschen"))) return;
+  await request("DELETE", userPath(name, "/biometric-keys/" + encodeURIComponent(key.id)));
+  await refresh();
+}
 
 onUser("kick", async (name) => {
   await request("DELETE", userPath(name, "/session"));

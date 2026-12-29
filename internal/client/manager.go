@@ -60,8 +60,15 @@ type Manager struct {
 	stopPath context.CancelFunc // later than stop, because the logout still needs it
 	notice   *ipc.Error         // why a login is required or has failed
 	loginURL string             // page for the browser
+	waiting  *waitingLogin      // for a signature, may be nil
 	checked  time.Time
 	badSince time.Time
+}
+
+// waitingLogin is a login that needs a signature from the user interface.
+type waitingLogin struct {
+	profile string
+	login   *BiometricLogin
 }
 
 func NewManager(dir string) (*Manager, error) {
@@ -91,7 +98,7 @@ func (m *Manager) path(name string) (string, error) {
 // Handle answers a request of a user interface.
 func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var err error
-	var profile []byte
+	var profile, message []byte
 	var page, name string
 	var ignored []string
 	switch req.Command {
@@ -108,7 +115,17 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdRemove:
 		err = m.remove(req.Name)
 	case ipc.CmdConnect:
-		err = m.connect(req.Name, Credential{Code: cleanCode(req.Code)})
+		credential := Credential{Code: cleanCode(req.Code)}
+		if len(req.Signature) > 0 {
+			credential, err = m.signed(req.Name, req.Signature)
+		}
+		if err == nil {
+			err = m.connect(req.Name, credential)
+		}
+	case ipc.CmdBiometric:
+		message, err = m.startBiometricLogin(req.Name, req.Key)
+	case ipc.CmdRegisterBiometric:
+		err = m.registerBiometric(req)
 	case ipc.CmdPasskey:
 		err = m.connectWithBrowser(req.Name)
 	case ipc.CmdRegister:
@@ -126,7 +143,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	st.Notice = translate(req.Lang, st.Notice)
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
-		URL: page, Name: name, Ignored: ignored,
+		URL: page, Name: name, Ignored: ignored, Message: message,
 	}
 }
 
@@ -333,6 +350,57 @@ func (m *Manager) connectWithBrowser(name string) error {
 	return nil
 }
 
+// startBiometricLogin returns what the user interface has to sign for a login.
+func (m *Manager) startBiometricLogin(name string, key []byte) ([]byte, error) {
+	p, err := m.load(name)
+	if err != nil {
+		return nil, err
+	}
+	if !m.op.TryLock() {
+		return nil, errors.New("another operation is in progress")
+	}
+	defer m.op.Unlock()
+	if p.WireGuard != nil {
+		return nil, errors.New("a WireGuard server knows no biometrics, connect without them")
+	}
+	m.disconnect(true)
+	m.set(func() { m.state, m.name = ipc.Connecting, name })
+	defer m.set(func() { m.state = ipc.Disconnected })
+	login, err := StartBiometricLogin(context.Background(), p, key)
+	if err != nil {
+		return nil, err
+	}
+	m.set(func() { m.waiting = &waitingLogin{name, login} })
+	return login.Message, nil
+}
+
+// signed returns the credential for the login that waits. A signature works only
+// once.
+func (m *Manager) signed(name string, signature []byte) (credential Credential, err error) {
+	m.set(func() {
+		if m.waiting == nil || m.waiting.profile != name {
+			err = errors.New("no login waits for this signature")
+			return
+		}
+		credential = Credential{Biometric: m.waiting.login, Signature: signature}
+		m.waiting = nil
+	})
+	return credential, err
+}
+
+func (m *Manager) registerBiometric(req *ipc.Request) error {
+	m.mu.Lock()
+	session, connected := m.session, m.state == ipc.Connected
+	m.mu.Unlock()
+	if !connected {
+		return errors.New("connect with a code first")
+	}
+	if session == nil {
+		return errors.New("a WireGuard server knows no biometrics, connect without them")
+	}
+	return session.RegisterBiometric(context.Background(), req.KeyKind, req.Key, req.Device, cleanCode(req.Code))
+}
+
 // register asks the server through the tunnel for a page that adds a passkey.
 func (m *Manager) register(code string) (string, error) {
 	m.mu.Lock()
@@ -478,7 +546,7 @@ func (m *Manager) disconnect(logout bool) {
 			m.stop()
 		}
 		logout = logout && s != nil && m.state == ipc.Connected
-		m.state, m.notice, m.loginURL, m.stop = ipc.Disconnected, nil, "", nil
+		m.state, m.notice, m.loginURL, m.stop, m.waiting = ipc.Disconnected, nil, "", nil, nil
 		m.tunnel, m.session, m.config, m.hooks = nil, nil, nil, nil
 	})
 	if t == nil {
@@ -647,6 +715,9 @@ func (m *Manager) status() *ipc.Status {
 		if s := m.session; s != nil {
 			st.Expires = s.Expires.Unix()
 			st.Register = s.Session.Register && m.state == ipc.Connected
+			if m.state == ipc.Connected {
+				st.Biometrics = s.Biometrics
+			}
 			st.KeyExchange = proto.KeyExchange
 			st.Routes = texts(s.Routes)
 		}

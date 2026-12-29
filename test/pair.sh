@@ -3,6 +3,7 @@
 # Both have the same address, and a route decides which one the client reaches.
 # Run as root: test/pair.sh [BINDIR]. With NODE_PATH for playwright and CHROME,
 # it also logs in with a passkey while the browser reaches the other server.
+# BINDIR also has the programs from test/biometric.
 # DUALGUARD_USERSPACE=1 selects wireguard-go.
 set -euo pipefail
 
@@ -189,8 +190,20 @@ if out=$("$bin/dualguard" up pair --code "$used" 2>&1); then fail "a used code w
 sleep $((31 - $(date +%s) % 30))
 "$bin/dualguard" up pair --code "$(code 1)" >/dev/null
 wait_for 5 "the session is missing" connected 1 pair
+
+step "biometrics, added on one server and used on the other"
+register() { "$bin/biometric" "$tmp/biometric" register "$(code)"; }
+wait_for 70 "the key is refused" register # the first new code
+for n in 1 2; do wait_for 5 "the key is missing on server $n" grep -q public_key "$tmp/$n/state/biometrics.json"; done
 manage 1 kick pair
 wait_for 5 "the session does not end on the other server" disconnected 2 pair
+use 1
+"$bin/biometric" "$tmp/biometric" up pair
+wait_for 5 "the session is missing" connected 2 pair
+[[ $(manage 1 user biometrics pair) == *touch_id*"Test Mac"* ]] || fail "the key is not in the list"
+"$bin/dualguard" down
+wait_for 5 "the session does not end" disconnected 2 pair
+use 2
 
 if [[ -n ${NODE_PATH:-} ]]; then
 	step "passkey, the browser reaches the other server"
@@ -208,6 +221,9 @@ start 1
 wait_for 10 "it does not start" has 1 ready
 known 1 pair && known 2 pair || fail "users are missing"
 [[ $(key 1) == $(key 2) ]] || fail "different keys"
+for n in 1 2; do grep -q public_key "$tmp/$n/state/biometrics.json" || fail "server $n has lost the biometric key"; done
+manage 1 user biometrics pair --remove all
+wait_for 5 "the removed key is still on the other server" bash -c "! grep -q public_key '$tmp/2/state/biometrics.json'"
 [[ -z ${NODE_PATH:-} ]] || for n in 1 2; do grep -q publicKey "$tmp/$n/state/passkeys.json" || fail "server $n has lost the passkey"; done
 
 step "a different certificate"

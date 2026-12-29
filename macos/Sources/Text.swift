@@ -40,6 +40,8 @@ func errorText(_ error: ServiceError) -> String {
     case "no_passkey":
         return tr("There is no passkey for this profile. Connect with a code to set one up, or ask your administrator.",
                   "Für dieses Profil gibt es keinen Passkey. Verbinde dich mit einem Code, um einen einzurichten, oder frage den Administrator.")
+    case "no_biometric":
+        return tr("The server does not know Touch ID on this Mac for this profile.", "Der Server kennt Touch ID auf diesem Mac für dieses Profil nicht.")
     case "no_code":
         return tr("This profile needs a passkey instead of a code.", "Dieses Profil braucht einen Passkey statt eines Codes.")
     case "timeout":

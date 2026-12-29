@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
@@ -73,6 +74,13 @@ func serve() error {
 			passkeys.Peer, passkeys.Changed = pair, pair.notice
 		}
 	}
+	biometrics, err := biometric.New(biometricsPath(), c.PrivateKey)
+	if err != nil {
+		return err
+	}
+	if pair != nil {
+		biometrics.Changed = pair.notice
+	}
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		return err
 	}
@@ -82,7 +90,7 @@ func serve() error {
 		// Only after the server has closed: its last answers go through the relay.
 		defer fallback.Close()
 	}
-	s, err := server.New(c, dev, passkeys, sessionsPath())
+	s, err := server.New(c, dev, passkeys, biometrics, sessionsPath())
 	if err != nil {
 		return err
 	}
@@ -119,7 +127,7 @@ func serve() error {
 	if pair != nil {
 		s.OnChange(pair.notice)
 		d.changed = pair.changed
-		pair.running.Store(&running{d, s, passkeys})
+		pair.running.Store(&running{d, s, passkeys, biometrics})
 		pair.notice()
 		go pair.run()
 	}

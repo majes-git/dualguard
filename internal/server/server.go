@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/proto"
@@ -70,11 +71,12 @@ type Server struct {
 	login                 *wg.Netstack
 	file                  string // for the sessions, may be empty
 	closing               bool
-	answered              time.Time                 // last answer to a client
-	checked               time.Time                 // last look at the endpoints
-	keysTried             time.Time                 // last call of tryKeys
-	privateKey, publicKey wgtypes.Key               // of dev
-	passkeys              *passkey.Service          // may be nil
+	answered              time.Time        // last answer to a client
+	checked               time.Time        // last look at the endpoints
+	keysTried             time.Time        // last call of tryKeys
+	privateKey, publicKey wgtypes.Key      // of dev
+	passkeys              *passkey.Service // may be nil
+	biometrics            *biometric.Service
 	ended                 map[wgtypes.Key]time.Time // users whose last session has ended
 	peerStats             map[wgtypes.Key]PeerStats // of the other server of a pair
 	peerSeen              time.Time
@@ -86,7 +88,7 @@ type Server struct {
 // New starts serving on an interface that has its addresses but no
 // WireGuard configuration yet. Without passkeys, users need TOTP codes. The
 // sessions continue after a restart if there is a file for them.
-func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, sessions string) (*Server, error) {
+func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *biometric.Service, sessions string) (*Server, error) {
 	key, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		return nil, err
@@ -105,7 +107,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, sessions stri
 		return nil, fmt.Errorf("login port: %w", err)
 	}
 	s := &Server{
-		passkeys: passkeys, conf: c, dev: dev, login: login, file: sessions,
+		passkeys: passkeys, biometrics: biometrics, conf: c, dev: dev, login: login, file: sessions,
 		privateKey: key, publicKey: key.PublicKey(),
 		users: map[wgtypes.Key]*user{}, slots: make(chan struct{}, maxConnections),
 		closed: make(chan struct{}), ended: map[wgtypes.Key]time.Time{}, keysTried: time.Now(),
@@ -209,7 +211,7 @@ func (s *Server) setUsers(users []*conf.User) error {
 	next := map[wgtypes.Key]*user{}
 	var disabled []*conf.User
 	for _, cu := range users {
-		if cu.Disabled { // like a removed user, but the passkeys stay
+		if cu.Disabled { // like a removed user, but the passkeys and biometric keys stay
 			disabled = append(disabled, cu)
 			continue
 		}
@@ -221,8 +223,11 @@ func (s *Server) setUsers(users []*conf.User) error {
 		}
 		next[cu.PublicKey] = u
 	}
+	people := slices.DeleteFunc(slices.Clone(users), func(u *conf.User) bool { return u.WireGuard })
+	if err := s.biometrics.SetUsers(people); err != nil {
+		return fmt.Errorf("biometrics: %w", err)
+	}
 	if s.passkeys != nil {
-		people := slices.DeleteFunc(slices.Clone(users), func(u *conf.User) bool { return u.WireGuard })
 		if err := s.passkeys.SetUsers(people); err != nil {
 			return fmt.Errorf("passkeys: %w", err)
 		}
@@ -390,6 +395,14 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 			return &proto.Response{Error: proto.ErrBadRequest}
 		}
 		return &proto.Response{URL: url}
+	case req.Type == proto.TypeBiometric && loginTunnel:
+		challenge, err := s.biometrics.Challenge(u.PublicKey, req.BiometricKey, time.Now())
+		if err != nil {
+			return &proto.Response{Error: proto.ErrNoBiometric}
+		}
+		return &proto.Response{Challenge: challenge}
+	case req.Type == proto.TypeRegisterBiometric && !loginTunnel:
+		return s.registerBiometric(u, req, time.Now())
 	case req.Type == proto.TypeRegister && !loginTunnel:
 		return s.register(u, req, time.Now())
 	case req.Type == proto.TypeRenew && !loginTunnel:
@@ -473,6 +486,27 @@ func (s *Server) register(u *user, req *proto.Request, now time.Time) *proto.Res
 	return &proto.Response{URL: s.passkeys.Register(u.User, passkey.RegistrationTimeout)}
 }
 
+// registerBiometric does the same for a key that this computer uses
+// without a browser.
+func (s *Server) registerBiometric(u *user, req *proto.Request, now time.Time) *proto.Response {
+	if !u.owns(req.Token) {
+		return &proto.Response{Error: proto.ErrNoSession}
+	}
+	if !biometric.Valid(req.KeyKind, req.BiometricKey) { // before it uses up the code
+		return &proto.Response{Error: proto.ErrBadRequest}
+	}
+	if refused := u.checkCode(req.Code, now, "new biometric key"); refused != nil {
+		return refused
+	}
+	added, err := s.biometrics.Add(u.PublicKey, req.KeyKind, req.BiometricKey, req.Device, now)
+	if err != nil {
+		log.Printf("%s: new biometric key: %v", u.Name, err)
+		return &proto.Response{Error: proto.ErrServerFault}
+	}
+	log.Printf("%s: added the %s key %s of %q", u.Name, added.Kind, added.ID, added.Name)
+	return &proto.Response{}
+}
+
 func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Response {
 	// Check everything else first, so that a broken request does not use up
 	// the code.
@@ -497,6 +531,12 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 			log.Printf("%s: login refused: invalid proof of the passkey", u.Name)
 			return &proto.Response{Error: proto.ErrNoPasskey}
 		}
+	} else if len(req.Signature) > 0 {
+		message := proto.BiometricMessage(req.Challenge, s.conf.PrivateKey.PublicKey(), u.PublicKey, clientKey, req.EncapsulationKey)
+		if err := s.biometrics.Verify(u.PublicKey, req.BiometricKey, req.Challenge, message, req.Signature, now); err != nil {
+			log.Printf("%s: login with biometrics refused: %v", u.Name, err)
+			return &proto.Response{Error: proto.ErrNoBiometric}
+		}
 	} else if refused := u.checkCode(req.Code, now, "login"); refused != nil {
 		return refused
 	}
@@ -514,7 +554,7 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 	s.save()
 	s.change()
 	log.Printf("%s: logged in, session ends %s", u.Name, u.session.expires.Format(time.DateTime))
-	return &proto.Response{
+	resp := &proto.Response{
 		Ciphertext: ciphertext,
 		Session: &proto.Session{
 			Token: token, PublicKey: s.publicKey[:], Port: s.conf.Port,
@@ -525,6 +565,10 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 			Register: s.passkeys != nil && u.TOTP != nil, Fallback: s.conf.FallbackURL(),
 		},
 	}
+	if u.TOTP != nil {
+		resp.Session.Biometrics = biometric.Kinds
+	}
+	return resp
 }
 
 func (s *Server) encapsulate(encapsulationKey []byte, clientKey wgtypes.Key, token []byte) (psk wgtypes.Key, ciphertext []byte, err error) {
@@ -545,7 +589,8 @@ type UserStatus struct {
 	Disabled      bool
 	TOTP          bool
 	Passkeys      int
-	Connected     bool // of a WireGuard device: it was there a moment ago
+	Biometrics    []biometric.Info // keys that can log in without a browser
+	Connected     bool             // of a WireGuard device: it was there a moment ago
 	Expires       time.Time
 	Endpoint      string
 	LastHandshake time.Time
@@ -568,6 +613,9 @@ func (s *Server) Status() ([]UserStatus, error) {
 		st := UserStatus{Name: u.Name, Address: u.Addresses[0].Addr().String(), TOTP: u.TOTP != nil, WireGuard: u.WireGuard}
 		if s.passkeys != nil && !u.WireGuard {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
+		}
+		if !u.WireGuard {
+			st.Biometrics = s.biometrics.List(u.PublicKey)
 		}
 		if u.session != nil {
 			peer := stats[u.session.publicKey]
@@ -596,6 +644,9 @@ func (s *Server) Status() ([]UserStatus, error) {
 		if s.passkeys != nil && !u.WireGuard {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
 		}
+		if !u.WireGuard {
+			st.Biometrics = s.biometrics.List(u.PublicKey)
+		}
 		list = append(list, st)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
@@ -610,6 +661,30 @@ func (s *Server) Passkey(name string, remove bool) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	u, err := s.person(name)
+	if err != nil {
+		return "", err
+	}
+	if remove {
+		return "", s.passkeys.Remove(u.PublicKey)
+	}
+	return s.passkeys.Register(u, passkey.AdminRegistrationTimeout), nil
+}
+
+// RemoveBiometric deletes such a key of a user, or all of them if the ID is empty.
+func (s *Server) RemoveBiometric(name, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, err := s.person(name)
+	if err != nil {
+		return err
+	}
+	return s.biometrics.Remove(u.PublicKey, id)
+}
+
+// person finds a user who can log in, also a disabled one. The caller holds the
+// lock.
+func (s *Server) person(name string) (*conf.User, error) {
 	users := slices.Clone(s.disabled)
 	for _, u := range s.users {
 		users = append(users, u.User)
@@ -619,14 +694,11 @@ func (s *Server) Passkey(name string, remove bool) (string, error) {
 			continue
 		}
 		if u.WireGuard {
-			return "", fmt.Errorf("user %q: %w", name, ErrDevice)
+			return nil, fmt.Errorf("user %q: %w", name, ErrDevice)
 		}
-		if remove {
-			return "", s.passkeys.Remove(u.PublicKey)
-		}
-		return s.passkeys.Register(u, passkey.AdminRegistrationTimeout), nil
+		return u, nil
 	}
-	return "", fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+	return nil, fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 }
 
 // Kick ends the session of a user.

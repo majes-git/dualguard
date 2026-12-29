@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/server"
@@ -26,6 +27,7 @@ type vpn interface {
 	Status() ([]server.UserStatus, error)
 	Kick(name string) error
 	Passkey(name string, remove bool) (string, error)
+	RemoveBiometric(name, id string) error
 }
 
 type daemon struct {
@@ -67,25 +69,27 @@ func (d *daemon) apply() error {
 
 // apiUser is a user in the API.
 type apiUser struct {
-	Name          string     `json:"name"`
-	Addresses     []string   `json:"addresses"`
-	Enabled       bool       `json:"enabled"`
-	WireGuard     bool       `json:"wireguard"` // a device without a second factor
-	TOTP          bool       `json:"totp"`
-	Passkeys      int        `json:"passkeys"`
-	ProfileStored bool       `json:"profile_stored"` // for the management UI
-	Connected     bool       `json:"connected"`
-	SessionEnds   *time.Time `json:"session_ends,omitempty"`
-	Endpoint      string     `json:"endpoint,omitempty"`
-	LastHandshake *time.Time `json:"last_handshake,omitempty"`
-	BytesReceived uint64     `json:"bytes_received"`
-	BytesSent     uint64     `json:"bytes_sent"`
+	Name          string           `json:"name"`
+	Addresses     []string         `json:"addresses"`
+	Enabled       bool             `json:"enabled"`
+	WireGuard     bool             `json:"wireguard"` // a device without a second factor
+	TOTP          bool             `json:"totp"`
+	Passkeys      int              `json:"passkeys"`
+	Biometrics    []biometric.Info `json:"biometric_keys"` // keys that can log in without a browser
+	ProfileStored bool             `json:"profile_stored"` // for the management UI
+	Connected     bool             `json:"connected"`
+	SessionEnds   *time.Time       `json:"session_ends,omitempty"`
+	Endpoint      string           `json:"endpoint,omitempty"`
+	LastHandshake *time.Time       `json:"last_handshake,omitempty"`
+	BytesReceived uint64           `json:"bytes_received"`
+	BytesSent     uint64           `json:"bytes_sent"`
 }
 
 // syncState is everything a standby server needs.
 type syncState struct {
-	Config   string          `json:"config"`
-	Passkeys json.RawMessage `json:"passkeys,omitempty"`
+	Config     string          `json:"config"`
+	Passkeys   json.RawMessage `json:"passkeys,omitempty"`
+	Biometrics json.RawMessage `json:"biometric_keys,omitempty"`
 }
 
 // endpoint answers a request with JSON.
@@ -116,13 +120,23 @@ func (d *daemon) api() http.Handler {
 		if err != nil {
 			return 0, nil, err
 		}
-		passkeys, err := os.ReadFile(passkeysPath())
-		if errors.Is(err, os.ErrNotExist) {
-			passkeys, err = nil, nil
+		passkeys, err := readOptional(passkeysPath())
+		if err != nil {
+			return 0, nil, err
 		}
-		return http.StatusOK, syncState{Config: string(config), Passkeys: passkeys}, err
+		biometrics, err := readOptional(biometricsPath())
+		return http.StatusOK, syncState{Config: string(config), Passkeys: passkeys, Biometrics: biometrics}, err
 	})
 	return mux
+}
+
+// readOptional returns nothing for a file that does not exist.
+func readOptional(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
 }
 
 // serve runs the endpoint and logs changes and errors.
@@ -234,6 +248,16 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 		}
 		return http.StatusNoContent, nil, err
 	})
+	removeBiometric := func(r *http.Request) (int, any, error) {
+		id := r.PathValue("id") // empty for all
+		err := d.server.RemoveBiometric(r.PathValue("name"), id)
+		if errors.Is(err, biometric.ErrNone) && id == "" {
+			err = nil
+		}
+		return http.StatusNoContent, nil, err
+	}
+	handle("DELETE /v1/users/{name}/biometric-keys", removeBiometric)
+	handle("DELETE /v1/users/{name}/biometric-keys/{id}", removeBiometric)
 	handle("DELETE /v1/users/{name}/session", func(r *http.Request) (int, any, error) {
 		err := d.server.Kick(r.PathValue("name"))
 		if errors.Is(err, server.ErrNotConnected) {
@@ -272,11 +296,14 @@ func (d *daemon) users() ([]*apiUser, error) {
 	}
 	users := []*apiUser{}
 	for _, cu := range c.Users {
-		u := &apiUser{Name: cu.Name, Enabled: !cu.Disabled, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
+		u := &apiUser{Name: cu.Name, Biometrics: []biometric.Info{}, Enabled: !cu.Disabled, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
 		for _, a := range cu.Addresses {
 			u.Addresses = append(u.Addresses, a.Addr().String())
 		}
 		if st := byName[cu.Name]; st != nil {
+			if st.Biometrics != nil {
+				u.Biometrics = st.Biometrics
+			}
 			u.Passkeys, u.Connected, u.Endpoint = st.Passkeys, st.Connected, st.Endpoint
 			u.SessionEnds, u.LastHandshake = optional(st.Expires), optional(st.LastHandshake)
 			u.BytesReceived, u.BytesSent = st.Rx, st.Tx
@@ -324,7 +351,7 @@ func errorStatus(err error) int {
 	switch {
 	case errors.As(err, &input):
 		return http.StatusBadRequest
-	case errors.Is(err, conf.ErrNotFound):
+	case errors.Is(err, conf.ErrNotFound), errors.Is(err, biometric.ErrNone):
 		return http.StatusNotFound
 	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice):
 		return http.StatusConflict

@@ -2,6 +2,7 @@
 id=io.github.majes-git.dualguard
 mkdir -p /usr/local/bin
 ln -sf /Library/PrivilegedHelperTools/$id /usr/local/bin/dualguard
+launchctl enable system/$id # otherwise a disabled service would not start
 launchctl bootstrap system /Library/LaunchDaemons/$id.plist || exit 1
 user=$(stat -f %Su /dev/console)
 if [ "$user" != root ]; then

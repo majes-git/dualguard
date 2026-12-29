@@ -34,6 +34,9 @@ const usage = `Usage: dualguard-server COMMAND
                          remove it
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
+  user biometrics NAME [--remove ID|all]
+                         list the computers that log in with Touch ID, or delete
+                         one or all of them
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
@@ -55,7 +58,7 @@ const usage = `Usage: dualguard-server COMMAND
                          [Sync] section of local.conf, for a standby server
 
 Environment: DUALGUARD_CONFIG  configuration file (/etc/dualguard/server.conf)
-             DUALGUARD_STATE   directory for passkeys and certificates
+             DUALGUARD_STATE   directory for passkeys, biometric keys and certificates
              DUALGUARD_RUNTIME directory for the sessions, which survive a
                                restart but not a reboot
              DUALGUARD_SOCKET  administration socket (/run/dualguard-server.sock)
@@ -118,6 +121,13 @@ func command(name string, args []string) error {
 		}
 		if len(args) >= 2 && args[0] == "passkey" && (len(args) == 2 || len(args) == 3 && args[2] == "--remove") {
 			return passkeys(args[1], len(args) == 3)
+		}
+		if len(args) >= 2 && args[0] == "biometrics" && (len(args) == 2 || len(args) == 4 && args[2] == "--remove") {
+			remove := ""
+			if len(args) == 4 {
+				remove = args[3]
+			}
+			return biometrics(args[1], remove)
 		}
 		if len(args) >= 2 && args[0] == "add" {
 			return addUser(args[1], args[2:])
@@ -321,6 +331,38 @@ func passkeys(name string, remove bool) error {
 	return nil
 }
 
+// biometrics lists the computers with a biometric key of a user, or
+// removes one or all of them.
+func biometrics(name string, remove string) error {
+	if remove != "" {
+		id := remove
+		if id == "all" {
+			id = ""
+		}
+		if _, err := admin(adminRequest{Command: "biometric-remove", Name: name, ID: id}); err != nil {
+			return err
+		}
+		fmt.Printf("Removed the biometric key of %s: %s.\n", name, remove)
+		return nil
+	}
+	resp, err := admin(adminRequest{Command: "status"})
+	if err != nil {
+		return err
+	}
+	for _, u := range resp.Users {
+		if u.Name != name {
+			continue
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+		fmt.Fprintln(w, "ID\tKIND\tCOMPUTER\tADDED")
+		for _, key := range u.Biometrics {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", key.ID, key.Kind, key.Name, key.Added.Local().Format(time.DateTime))
+		}
+		return w.Flush()
+	}
+	return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+}
+
 func removeUser(name string) error {
 	if err := deleteUser(name); err != nil {
 		return err
@@ -430,7 +472,7 @@ func statusJSON() error {
 // The administration socket carries one JSON request and response per
 // connection. Only root can open it.
 
-type adminRequest struct{ Command, Name string }
+type adminRequest struct{ Command, Name, ID string }
 
 type adminResponse struct {
 	Error string
@@ -480,6 +522,8 @@ func serveAdmin(l net.Listener, d *daemon) {
 				err = d.server.Kick(req.Name)
 			case "passkey", "passkey-remove":
 				resp.URL, err = d.server.Passkey(req.Name, req.Command == "passkey-remove")
+			case "biometric-remove":
+				err = d.server.RemoveBiometric(req.Name, req.ID)
 			case "reload":
 				err = d.reload()
 			default:
