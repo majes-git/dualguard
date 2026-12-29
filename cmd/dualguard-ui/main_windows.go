@@ -29,6 +29,7 @@ type app struct {
 	log         *walk.TextEdit
 	showLog     *walk.PushButton
 	copyLog     *walk.PushButton
+	clearLog    *walk.PushButton
 	logLines    []string
 	notice      *walk.Label
 	connect     *walk.PushButton
@@ -125,6 +126,10 @@ func (a *app) create() error {
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
 				HSpacer{},
+				PushButton{
+					AssignTo: &a.clearLog, Visible: false, Text: tr("Clear", "Leeren"), OnClicked: a.emptyLog,
+					ToolTipText: tr("Empties this window. The log file stays.", "Leert nur diese Anzeige. Die Logdatei bleibt."),
+				},
 				PushButton{AssignTo: &a.copyLog, Visible: false, Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
 			}},
 			TextEdit{
