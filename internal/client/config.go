@@ -23,6 +23,7 @@ type tunnelConfig struct {
 	MTU           int  // 0 for the default
 	LocalNetwork  bool // see conf.Profile
 	Metric        int  // see conf.Profile
+	ServerMetric  bool // Metric comes from the server, not from the profile
 	Peers         []*wg.Peer
 	Path          *path // nil if there is only UDP
 	steps         steps // for problems that do not stop the connection
@@ -61,6 +62,19 @@ func (c *tunnelConfig) servers() []netip.Addr {
 	return all
 }
 
+// reportMetric logs the metric that Windows uses for the tunnel, and who has
+// chosen it.
+func (c *tunnelConfig) reportMetric(metric string) {
+	switch {
+	case c.Metric == 0:
+		c.steps.info("the metric of the tunnel is %s, chosen automatically", metric)
+	case c.ServerMetric:
+		c.steps.info("the metric of the tunnel is %s, set by the server", metric)
+	default:
+		c.steps.info("the metric of the tunnel is %s, set in the profile", metric)
+	}
+}
+
 // mtu returns the size for systems without a default.
 func (c *tunnelConfig) mtu() int {
 	if c.MTU == 0 {
@@ -72,7 +86,7 @@ func (c *tunnelConfig) mtu() int {
 func (s *Session) config() *tunnelConfig {
 	c := &tunnelConfig{
 		PrivateKey: s.PrivateKey, Addresses: s.Addresses, DNS: s.DNS, MTU: s.MTU, LocalNetwork: s.LocalNetwork,
-		Metric: s.Metric,
+		Metric: s.Metric, ServerMetric: !s.ownMetric,
 		Peers: []*wg.Peer{{
 			PublicKey: s.ServerKey, PresharedKey: s.PresharedKey, Endpoint: s.Endpoint(),
 			AllowedIPs: s.AllowedIPs(), Keepalive: keepalive,

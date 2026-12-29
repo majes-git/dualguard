@@ -89,6 +89,7 @@ type Session struct {
 	Expires      time.Time
 	LocalNetwork bool // see conf.Profile
 	Path         path // to the server
+	ownMetric    bool // the profile replaces the one from the server
 }
 
 // customize applies the settings with which a user replaces those from the
@@ -101,7 +102,7 @@ func (s *Session) customize(p *conf.Profile) {
 		s.DNS = p.DNS
 	}
 	if p.NoMetric || p.Metric != 0 {
-		s.Metric = p.Metric
+		s.Metric, s.ownMetric = p.Metric, true
 	}
 	s.LocalNetwork = p.LocalNetwork
 }
