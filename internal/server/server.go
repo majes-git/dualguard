@@ -361,17 +361,19 @@ func (s *Server) handle(c net.Conn, lookup func(netip.Addr) *user, loginTunnel b
 	}
 	u.busy = true
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		u.busy, s.answered = false, time.Now()
-		s.mu.Unlock()
-	}()
 
 	var req proto.Request
-	if err := proto.ReadMessage(c, &req); err != nil {
-		return
+	var resp *proto.Response
+	if err = proto.ReadMessage(c, &req); err == nil {
+		resp = s.answer(u, &req, loginTunnel)
 	}
-	proto.WriteMessage(c, s.answer(u, &req, loginTunnel))
+	// Before the answer, because the client may send its next request right after it.
+	s.mu.Lock()
+	u.busy, s.answered = false, time.Now()
+	s.mu.Unlock()
+	if resp != nil {
+		proto.WriteMessage(c, resp)
+	}
 }
 
 func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Response {
