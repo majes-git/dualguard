@@ -70,7 +70,7 @@ func TestProfile(t *testing.T) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 
-	p.Routes, p.NoDNS, p.LocalNetwork = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, true, true
+	p.Routes, p.NoDNS, p.LocalNetwork, p.Metric = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, true, true, 100
 	text := string(p.FormatEditable())
 	if strings.Count(text, k.String()) != 1 { // only the server key
 		t.Errorf("the editor shows secrets:\n%s", text)
@@ -80,6 +80,17 @@ func TestProfile(t *testing.T) {
 	}
 	if _, err := ParseProfile([]byte(text)); err == nil {
 		t.Error("a new profile with hidden secrets: no error")
+	}
+
+	if got, err = ParseEdited([]byte(strings.Replace(text, "Metric = 100", "Metric = auto", 1)), &p); err != nil || got.Metric != 0 || !got.NoMetric || !strings.Contains(string(got.Format()), "\nMetric = auto\n") {
+		t.Errorf("Metric = auto: got %+v, %v", got, err)
+	}
+	for _, line := range []string{"Metric = 0", "Metric = x", "PostUp = touch /tmp/x"} {
+		if _, err := ParseEdited([]byte(strings.Replace(text, "Metric = 100", line, 1)), &p); err == nil {
+			t.Errorf("%s: no error", line)
+		} else if strings.HasPrefix(line, "PostUp") && !strings.Contains(err.Error(), "commands.conf") {
+			t.Errorf("%s: %v", line, err)
+		}
 	}
 
 	p.German = true
@@ -206,7 +217,7 @@ PersistentKeepalive = off
 		t.Errorf("got %+v", p.WireGuard)
 	}
 
-	p.Name, p.LocalNetwork = "office", true
+	p.Name, p.LocalNetwork, p.Metric = "office", true, 100
 	stored := string(p.Format())
 	if got, err := ParseProfile([]byte(stored)); err != nil || !reflect.DeepEqual(got, p) {
 		t.Errorf("stored: got %+v, %v", got, err)

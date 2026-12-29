@@ -59,6 +59,12 @@ echo "== local network allowed"; "$lan" allow lan; sleep 2; check yes no no
 expect "through the tunnel" yes "$lan" dial 10.99.0.1:80
 echo "== and blocked again"; "$lan" block lan; sleep 2; check no no no
 echo "== allowed before the login"; "$lan" allow lan; connect lan; sleep 1; check yes no no
+echo "== with a metric that is worse than the one of the network"
+sed -i 's/^#ClientMetric.*/ClientMetric = 5000/' "$DUALGUARD_CONFIG"
+connect lan; sleep 2; check yes no no
+expect "metric" yes powershell -c 'exit (Get-NetIPInterface -InterfaceAlias dualguard -AddressFamily IPv4).InterfaceMetric -ne 5000'
+expect "Internet into the tunnel" yes powershell -c 'exit (Find-NetRoute -RemoteIPAddress 8.8.8.8)[0].InterfaceAlias -ne "dualguard"'
+expect "through the tunnel" yes "$lan" dial 10.99.0.1:80
 echo "== disconnected"; "$client" down; sleep 1; check yes yes yes
 
 # From here, "lan forward" stands between the client and the server, so that it

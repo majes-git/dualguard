@@ -87,6 +87,8 @@ Unter `advanced`:
 | `api-access` | | Tenants, die die REST-API erreichen dürfen. Ohne Eintrag erreicht sie niemand |
 | `issuer` | `VPN` | Name in der Authenticator-App |
 | `mtu` | `1420` | MTU des VPN |
+| `client-scripts` | `false` | Den Clients [eigene Skripte](../README.md#skripte-beim-verbinden) erlauben. Die Befehle selbst stehen auf den Clients |
+| `client-metric` | | [Metrik des Tunnels](../README.md#metrik-unter-windows) auf Windows-Clients |
 | `session-lifetime` | `12` | Stunden bis zur nächsten Anmeldung |
 | `web-url` | `https://ENDPOINT` | Adresse der Seite für Passkeys |
 

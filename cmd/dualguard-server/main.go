@@ -234,6 +234,12 @@ SessionLifetime = 12h
 # the private keys of new users. "dualguard-server ui setup" sets the password.
 #UIListen = :8445
 #UITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
+# Lets the clients run the commands that their own administrators have entered in
+# commands.conf on their computers.
+#ClientCommands = yes
+# Priority of the VPN on Windows. With 100, other networks usually come first,
+# for example for DNS.
+#ClientMetric = 100
 # Shell commands, here for access to other networks through eth0. The first rule
 # is NAT. The others let the traffic pass where the firewall drops forwarded
 # packets, as Docker sets it up. %%i is the interface of the VPN.

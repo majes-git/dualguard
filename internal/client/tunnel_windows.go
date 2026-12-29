@@ -24,6 +24,7 @@ import (
 
 const (
 	tunnelName        = "dualguard"
+	plannedDevice     = tunnelName
 	tunnelServiceName = "WireGuardTunnel$" + tunnelName // expected by package tunnel
 	serviceTimeout    = 40 * time.Second
 	localNetworkFile  = "local-network" // exists while the local network is allowed
@@ -100,6 +101,7 @@ func RunTunnelService(configPath string) error {
 type windowsTunnel struct {
 	configPath string
 	peer       wgtypes.Key // the only one of a Session
+	stopMetric context.CancelFunc
 }
 
 func cleanUp() {
@@ -127,7 +129,7 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	}
 	for _, p := range c.Peers {
 		peer := wgconf.Peer{
-			PublicKey: wgconf.Key(p.PublicKey), PresharedKey: wgconf.Key(p.PresharedKey), AllowedIPs: p.AllowedIPs,
+			PublicKey: wgconf.Key(p.PublicKey), PresharedKey: wgconf.Key(p.PresharedKey), AllowedIPs: c.routesOf(p),
 			PersistentKeepalive: uint16(p.Keepalive / time.Second),
 		}
 		if p.Endpoint.IsValid() {
@@ -158,7 +160,15 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 			return nil, err
 		}
 	}
-	return t, startTunnelService(t.configPath)
+	if err := startTunnelService(t.configPath); err != nil {
+		return nil, err
+	}
+	if c.Metric != 0 {
+		var ctx context.Context
+		ctx, t.stopMetric = context.WithCancel(context.Background())
+		go keepMetric(ctx, uint32(c.Metric))
+	}
+	return t, nil
 }
 
 // allowLocalNetwork tells the tunnel service, see watchLocalNetwork.
@@ -315,7 +325,12 @@ func (t windowsPath) setEndpoint(e netip.AddrPort) error {
 	return t.SetKeepalive(t.peer, keepalive) // sends the first one
 }
 
+func (t *windowsTunnel) Name() string { return tunnelName }
+
 func (t *windowsTunnel) Close() error {
+	if t.stopMetric != nil {
+		t.stopMetric()
+	}
 	err := removeTunnelService()
 	os.Remove(t.configPath)
 	os.Remove(filepath.Join(filepath.Dir(t.configPath), pathFile))

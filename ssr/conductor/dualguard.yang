@@ -30,6 +30,11 @@ module dualguard {
     description
       "Runs the DualGuard VPN server on a Session Smart Router.";
 
+    revision 2026-12-29 {
+        description
+          "Scripts and metric of the clients.";
+    }
+
     revision 2026-12-26 {
         description
           "First version.";
@@ -182,6 +187,24 @@ module dualguard {
                     default "1420";
                     units bytes;
                     description "MTU of the VPN.";
+                }
+
+                leaf client-scripts {
+                    type boolean;
+                    default "false";
+                    description
+                      "Whether the clients may run scripts when they connect and
+                      disconnect. The scripts are set by an administrator of
+                      the client and not here.";
+                }
+
+                leaf client-metric {
+                    type uint16 {
+                        range "1..9999";
+                    }
+                    description
+                      "Metric of the VPN on clients with Windows. Without it, the
+                      client chooses.";
                 }
 
                 leaf session-lifetime {

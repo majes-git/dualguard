@@ -87,6 +87,8 @@ Below `advanced`:
 | `api-access` | | Tenants that may reach the REST API. Without an entry, nobody can |
 | `issuer` | `VPN` | Name in the authenticator app |
 | `mtu` | `1420` | MTU of the VPN |
+| `client-scripts` | `false` | Allow the clients to run [their own scripts](../README.en.md#scripts-when-connecting). The commands themselves are on the clients |
+| `client-metric` | | [Metric of the tunnel](../README.en.md#metric-on-windows) on Windows clients |
 | `session-lifetime` | `12` | Hours until the next login |
 | `web-url` | `https://ENDPOINT` | Address of the page for passkeys |
 
