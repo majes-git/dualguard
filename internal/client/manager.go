@@ -518,9 +518,12 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	var quiet []wgtypes.Key
 	if p.WireGuard != nil {
 		config, quiet, err = wireGuardConfig(ctx, p)
-	} else if session, err = Login(ctx, p, credential); err == nil {
-		config = session.config()
-		steps.info("the server has accepted the login, the session ends at %s", session.Expires.Format("2006-01-02 15:04"))
+	} else {
+		credential.report(steps, runtime.GOOS)
+		if session, err = Login(ctx, p, credential); err == nil {
+			config = session.config()
+			steps.info("the server has accepted the login, the session ends at %s", session.Expires.Format("2006-01-02 15:04"))
+		}
 	}
 	if err != nil {
 		return fail(err)
