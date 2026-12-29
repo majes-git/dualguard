@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	plannedDevice = "" // the system chooses it
+
 	dnsKey = "State:/Network/Service/dualguard/DNS"
 	// routeFile remembers the routes to the servers. They are the only change
 	// that outlives a killed service.
@@ -240,6 +242,8 @@ func (t *darwinTunnel) setEndpoint(e netip.AddrPort) error {
 func (t *darwinTunnel) SetKeepalive(peer wgtypes.Key, interval time.Duration) error {
 	return t.dev.SetKeepalive(peer, interval)
 }
+
+func (t *darwinTunnel) Name() string { return t.dev.Name() }
 
 func (t *darwinTunnel) Close() error {
 	close(t.stop)

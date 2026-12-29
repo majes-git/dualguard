@@ -20,6 +20,7 @@ cleanup() {
 	wait || true
 	for ns in e2e-client e2e-server e2e-lan; do ip netns del $ns 2>/dev/null || true; done
 	rm -rf "$tmp" /etc/netns/e2e-client /etc/dualguard/profiles/e2e.dualguard
+	if [[ -f $tmp/commands.conf ]]; then cat "$tmp/commands.conf" >/etc/dualguard/commands.conf; fi
 	exit $status
 }
 trap cleanup EXIT
@@ -66,7 +67,7 @@ in_server iptables -P FORWARD DROP # like Docker
 
 step "server"
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
-sed -i 's/^SessionLifetime = .*/&\nKeyRenewal = 10s/; s/^#Post/Post/; s/eth0/s1/g' "$DUALGUARD_CONFIG"
+sed -i 's/^SessionLifetime = .*/&\nKeyRenewal = 10s\nClientCommands = yes\nClientMetric = 100/; s/^#Post/Post/; s/eth0/s1/g' "$DUALGUARD_CONFIG"
 (cd "$tmp" && "$bin/dualguard-server" user add e2e >/dev/null)
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=e2e \
 	-addext subjectAltName=IP:203.0.113.1 -keyout "$tmp/api.key" -out "$tmp/api.pem" 2>/dev/null
@@ -94,9 +95,23 @@ step "profiles can be changed"
 EDITOR="sed -i s/^Name.*/Name=renamed/" "$bin/dualguard" edit e2e
 EDITOR="sed -i s/^Name.*/Name=e2e/" "$bin/dualguard" edit renamed
 
+step "commands of the administrator"
+if EDITOR="sed -i s/^#Routes.*/PostUp=true/" "$bin/dualguard" edit e2e 2>"$tmp/out"; then fail "a profile with a command was accepted"; fi
+grep -q "commands.conf" "$tmp/out" || fail "the error does not name the file"
+cp /etc/dualguard/commands.conf "$tmp/commands.conf"
+cat >/etc/dualguard/commands.conf <<-CONF
+	[e2e]
+	PreUp = ip link show %i 2>/dev/null || echo PreUp >>$tmp/commands
+	PostUp = ping -c 1 -W 2 192.168.50.2 && echo PostUp %i >>$tmp/commands
+	PreDown = ping -c 1 -W 2 192.168.50.2 && echo PreDown >>$tmp/commands
+	PostDown = ip link show %i 2>/dev/null || echo PostDown >>$tmp/commands
+CONF
+ran() { [[ $(tr '\n' ' ' <"$tmp/commands") == "$1 " ]] || fail "commands: $(cat "$tmp/commands")"; }
+
 step "wrong code is refused"
 refused 000000 "code is wrong"
 in_client ip link show dualguard &>/dev/null && fail "interface exists after a refused login"
+[[ ! -e $tmp/commands ]] || fail "commands ran without a login"
 
 step "right code connects"
 ip netns exec e2e-client timeout 60 tcpdump -U -i c0 -nn -w "$tmp/dump.pcap" udp 2>/dev/null & pids+=($!)
@@ -104,6 +119,7 @@ sleep 1
 used=$(code)
 "$bin/dualguard" up e2e --code "$used"
 reach || fail "lan is not reachable"
+ran "PreUp PostUp dualguard"
 in_server "$bin/dualguard-server" status
 
 step "German texts"
@@ -144,6 +160,8 @@ PY
 step "a code works only once"
 "$bin/dualguard" down
 reach && fail "lan is reachable after disconnecting"
+ran "PreUp PostUp dualguard PreDown PostDown"
+cat "$tmp/commands.conf" >/etc/dualguard/commands.conf
 in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
 sleep 1
 in_server "$bin/dualguard-server" status | grep -q "e2e .*-  *-" || fail "session is left over"

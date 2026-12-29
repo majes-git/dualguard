@@ -62,6 +62,8 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
 | `Fallback` | `no` | See [VPN over TLS](#vpn-over-tls) |
+| `ClientCommands` | `no` | `yes` lets the clients run their own scripts, see [Scripts when connecting](#scripts-when-connecting) |
+| `ClientMetric` | | Metric of the tunnel on Windows clients, 1 to 9999, see [Metric on Windows](#metric-on-windows) |
 | `APIListen`, `APITLS` | | See [REST API](#rest-api) |
 | `UIListen`, `UITLS` | | See [Management UI](#management-ui) |
 | `PostUp`, `PostDown` | | Shell commands, `%i` is the interface |
@@ -322,6 +324,7 @@ Use “Edit…” in the app or `dualguard edit NAME` on Linux. The secret keys 
 | `Routes` | Only these networks go through the tunnel |
 | `DNS` | Your own DNS servers. `none` keeps the DNS servers of the computer |
 | `Fallback` | Address for the VPN over TLS. It comes from the server, `off` turns this path off |
+| `Metric` | Metric of the tunnel on Windows, 1 to 9999. `auto` ignores the one from the server |
 
 Changes apply from the next connection.
 
@@ -330,6 +333,46 @@ Changes apply from the next connection.
 If all traffic goes through the tunnel, Windows blocks everything else, including the local network. Printers, network drives and RDP from a computer nearby then stop working. The checkbox “Allow the local network” in the app lifts the block for private addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`). It takes effect immediately, even while connected, and is stored in the profile as `LocalNetwork = yes`.
 
 Everything else stays blocked, including DNS servers in the local network as long as the VPN sets its own DNS server. Only devices in the same subnet are reachable, because the other private addresses go through the tunnel. Leave the checkbox off in Wi-Fi networks you do not trust.
+
+### Metric on Windows
+
+The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server.
+
+The full tunnel and its leak protection stay in place. If the VPN sets a DNS server, other DNS servers remain blocked with a full tunnel. Resolving names may then take a little longer. macOS and Linux ignore the metric.
+
+### Scripts when connecting
+
+The client can run commands when it connects and disconnects. They run with system privileges. That is why they are not in the profile but in a file that only administrators can change:
+
+| System | File |
+| --- | --- |
+| Windows | `C:\ProgramData\dualguard\commands.conf` (start the editor as administrator) |
+| macOS | `/Library/Application Support/dualguard/commands.conf` |
+| Linux | `/etc/dualguard/commands.conf` |
+
+The service creates it without commands when it starts. The name of the profile is in brackets:
+
+```ini
+[office]
+PostUp = powershell -File C:\Scripts\up.ps1
+PreDown = powershell -File C:\Scripts\down.ps1
+```
+
+**Permission:** With a DualGuard server, the commands only run if it has `ClientCommands = yes`. Otherwise the client connects without them and notes this in its log. With common WireGuard servers, the file is enough.
+
+| Setting | When |
+| --- | --- |
+| `PreUp` | After the login, before the tunnel exists |
+| `PostUp` | As soon as the server has answered through the tunnel |
+| `PreDown` | Before disconnecting, while the tunnel still exists |
+| `PostDown` | After the tunnel is removed |
+
+- Every setting may be repeated. The commands run one after the other and have 30 seconds in total per setting.
+- If `PreUp` or `PostUp` fails, the client gives up the connection. Errors in `PreDown` and `PostDown` are only logged.
+- On Windows, `cmd` runs the commands, and `WIREGUARD_TUNNEL_NAME` has the name of the interface. On macOS and Linux it is `sh`, and `%i` is the interface, but on macOS not in `PreUp`.
+- The output goes to the log of the service: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`.
+- Whoever may use the client can trigger the commands by connecting, but cannot change them. Scripts that a command calls should therefore be writable for administrators only, too.
+- If the service crashes, `PreDown` and `PostDown` do not run.
 
 ![Editing a profile on macOS](docs/en/macos-editor.png)
 
@@ -345,10 +388,10 @@ The client also connects to ordinary WireGuard servers. Import their configurati
 | --- | --- |
 | `PrivateKey`, `Address`, `DNS`, `MTU`, `ListenPort` | As in WireGuard, including search domains in `DNS` |
 | `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive` | As in WireGuard, including several `[Peer]` sections |
-| `PreUp`, `PostUp`, `PreDown`, `PostDown` | Removed on import. The service runs with system privileges and does not execute commands from files of others |
+| `PreUp`, `PostUp`, `PreDown`, `PostDown` | Removed on import, because the service does not execute commands from files of others. An administrator can [add them to `commands.conf`](#scripts-when-connecting) |
 | `SaveConfig`, `FwMark` | Removed on import |
 | `Table` | Only `auto`, otherwise the client rejects the file |
-| `Name`, `LocalNetwork` | Additions by DualGuard, shown when editing |
+| `Name`, `LocalNetwork`, `Metric` | Additions by DualGuard, shown when editing |
 
 The client reports a connection only after a server has responded. It resolves hostnames only when connecting. If the server gets a new address, you have to reconnect. As in the official client, the leak protection on Windows requires a single `[Peer]` with `0.0.0.0/0` or `::/0`.
 

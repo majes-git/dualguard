@@ -35,6 +35,7 @@ const (
 	MaxMessageSize = 16 << 10
 	Timeout        = 10 * time.Second
 	LoginMTU       = 1280
+	MaxMetric      = 9999
 
 	KeyExchange = "X25519 + ML-KEM-1024"
 )
@@ -99,6 +100,8 @@ type Session struct {
 	RenewEvery int            `json:"renew_every"`        // seconds
 	Register   bool           `json:"register,omitempty"` // the user can add passkeys
 	Fallback   string         `json:"fallback,omitempty"` // address of the VPN over TLS
+	Commands   bool           `json:"commands,omitempty"` // the client may run the commands of its administrator
+	Metric     int            `json:"metric,omitempty"`   // of the tunnel on Windows, 0 for the default
 }
 
 func WriteMessage(w io.Writer, v any) error {
@@ -178,5 +181,6 @@ func Key(b []byte) (wgtypes.Key, error) {
 // Valid checks what the client is about to configure.
 func (s *Session) Valid() bool {
 	return len(s.Token) > 0 && s.Port != 0 && s.Service.IsValid() && len(s.Addresses) > 0 && len(s.Routes) > 0 &&
-		s.MTU >= 576 && s.MTU <= 9000 && s.Lifetime > 0 && s.RenewEvery > 0
+		s.MTU >= 576 && s.MTU <= 9000 && s.Lifetime > 0 && s.RenewEvery > 0 &&
+		s.Metric >= 0 && s.Metric <= MaxMetric
 }

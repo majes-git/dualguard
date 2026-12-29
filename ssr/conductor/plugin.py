@@ -31,6 +31,7 @@ DEFAULTS = {
     "tls-cert": "/etc/128technology/dualguard/tls.certificate",
     "tls-key": "/etc/128technology/dualguard/tls.key",
     "mtu": 1420,
+    "client-scripts": False,
     "session-lifetime": 12,
 }
 LISTS = {
@@ -91,6 +92,8 @@ def server_settings(s):
         "Routes": ", ".join([str(s.subnet)] + s["additional-route"]),
         "DNS": ", ".join(s["dns-server"]),
         "MTU": s["mtu"],
+        "ClientCommands": "yes" if s["client-scripts"] else None,
+        "ClientMetric": s["client-metric"],
         "SessionLifetime": "%sh" % s["session-lifetime"],
         "WebURL": web_url if s["passkey"] else None,
         "WebTLS": "%s %s" % (s["tls-cert"], s["tls-key"]),

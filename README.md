@@ -60,6 +60,8 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 | `Routes`, `DNS`, `MTU` | | Erhält der Client bei der Anmeldung. Ist `DNS` gesetzt, beantwortet es alle Anfragen |
 | `WebURL`, `WebListen`, `WebTLS` | | Siehe „Passkeys“ |
 | `Fallback` | `no` | Siehe „VPN über TLS“ |
+| `ClientCommands` | `no` | `yes` erlaubt den Clients eigene Skripte, siehe [Skripte beim Verbinden](#skripte-beim-verbinden) |
+| `ClientMetric` | | Metrik des Tunnels auf Windows-Clients, 1 bis 9999, siehe [Metrik unter Windows](#metrik-unter-windows) |
 | `APIListen`, `APITLS` | | Siehe „REST-API“ |
 | `UIListen`, `UITLS` | | Siehe „Management-UI“ |
 | `PostUp`, `PostDown` | | Shell-Befehle, `%i` ist die Schnittstelle |
@@ -320,6 +322,7 @@ In der App geht das über „Bearbeiten…“, unter Linux mit `dualguard edit N
 | `Routes` | Nur diese Netze gehen durch den Tunnel |
 | `DNS` | Eigene DNS-Server. `none` behält die DNS-Server des Computers |
 | `Fallback` | Adresse für das VPN über TLS. Sie kommt vom Server, `off` schaltet den Weg ab |
+| `Metric` | Metrik des Tunnels unter Windows, 1 bis 9999. `auto` ignoriert die Vorgabe des Servers |
 
 Änderungen gelten ab der nächsten Verbindung.
 
@@ -328,6 +331,46 @@ In der App geht das über „Bearbeiten…“, unter Linux mit `dualguard edit N
 Geht der gesamte Verkehr durch den Tunnel, sperrt Windows alles andere, auch das lokale Netz. Drucker, Netzlaufwerke und RDP von einem Rechner nebenan funktionieren dann nicht. Das Kästchen „Lokales Netz erlauben“ in der App hebt die Sperre für private Adressen auf (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `fc00::/7`, `fe80::/10`). Es wirkt sofort, auch bei bestehender Verbindung, und steht im Profil als `LocalNetwork = yes`.
 
 Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN einen eigenen DNS-Server vorgibt. Erreichbar sind nur Geräte im selben Subnetz, denn die übrigen privaten Adressen gehen durch den Tunnel. In einem fremden WLAN sollte das Kästchen aus sein.
+
+### Metrik unter Windows
+
+Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server.
+
+Der volle Tunnel und sein Leckschutz bleiben dabei bestehen. Gibt das VPN einen DNS-Server vor, sind andere DNS-Server bei vollem Tunnel weiter gesperrt. Namen aufzulösen kann dann etwas länger dauern. macOS und Linux ignorieren die Metrik.
+
+### Skripte beim Verbinden
+
+Der Client kann beim Verbinden und Trennen Befehle ausführen. Sie laufen mit Systemrechten und stehen deshalb nicht im Profil, sondern in einer Datei, die nur Administratoren ändern können:
+
+| System | Datei |
+| --- | --- |
+| Windows | `C:\ProgramData\dualguard\commands.conf` (Editor als Administrator starten) |
+| macOS | `/Library/Application Support/dualguard/commands.conf` |
+| Linux | `/etc/dualguard/commands.conf` |
+
+Der Dienst legt sie beim Start leer an. In Klammern steht der Name des Profils:
+
+```ini
+[office]
+PostUp = powershell -File C:\Scripts\up.ps1
+PreDown = powershell -File C:\Scripts\down.ps1
+```
+
+**Erlaubnis:** Bei einem DualGuard-Server laufen die Befehle nur, wenn dort `ClientCommands = yes` steht. Sonst verbindet sich der Client ohne sie und vermerkt das im Protokoll. Bei herkömmlichen WireGuard-Servern reicht die Datei.
+
+| Einstellung | Zeitpunkt |
+| --- | --- |
+| `PreUp` | Nach der Anmeldung, bevor der Tunnel entsteht |
+| `PostUp` | Sobald der Server durch den Tunnel geantwortet hat |
+| `PreDown` | Vor dem Trennen, der Tunnel steht noch |
+| `PostDown` | Nachdem der Tunnel entfernt ist |
+
+- Jede Einstellung darf mehrfach vorkommen. Die Befehle laufen nacheinander und haben pro Einstellung zusammen 30 Sekunden Zeit.
+- Schlägt `PreUp` oder `PostUp` fehl, bricht der Client die Verbindung ab. Fehler in `PreDown` und `PostDown` stehen nur im Protokoll.
+- Unter Windows führt `cmd` die Befehle aus, der Name der Schnittstelle steht in `WIREGUARD_TUNNEL_NAME`. Unter macOS und Linux ist es `sh`, und `%i` ist die Schnittstelle, unter macOS aber nicht in `PreUp`.
+- Ausgaben landen im Protokoll des Dienstes: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`.
+- Wer den Client bedienen darf, kann die Befehle durch Verbinden auslösen, aber nicht ändern. Auch Skripte, die ein Befehl aufruft, sollten deshalb nur Administratoren ändern können.
+- Stürzt der Dienst ab, laufen `PreDown` und `PostDown` nicht.
 
 ![Profil bearbeiten unter macOS](docs/de/macos-editor.png)
 
@@ -343,10 +386,10 @@ Der Client verbindet sich auch mit normalen WireGuard-Servern. Importiere dazu d
 | --- | --- |
 | `PrivateKey`, `Address`, `DNS`, `MTU`, `ListenPort` | Wie bei WireGuard, auch mit Suchdomains in `DNS` |
 | `PublicKey`, `PresharedKey`, `Endpoint`, `AllowedIPs`, `PersistentKeepalive` | Wie bei WireGuard, auch mit mehreren `[Peer]` |
-| `PreUp`, `PostUp`, `PreDown`, `PostDown` | Werden beim Import entfernt. Der Dienst läuft mit Systemrechten und führt keine Befehle aus fremden Dateien aus |
+| `PreUp`, `PostUp`, `PreDown`, `PostDown` | Werden beim Import entfernt, denn der Dienst führt keine Befehle aus fremden Dateien aus. Ein Administrator kann sie [in `commands.conf` eintragen](#skripte-beim-verbinden) |
 | `SaveConfig`, `FwMark` | Werden beim Import entfernt |
 | `Table` | Nur `auto`, sonst lehnt der Client die Datei ab |
-| `Name`, `LocalNetwork` | Ergänzungen von DualGuard, erscheinen beim Bearbeiten |
+| `Name`, `LocalNetwork`, `Metric` | Ergänzungen von DualGuard, erscheinen beim Bearbeiten |
 
 Der Client meldet eine Verbindung erst, wenn ein Server geantwortet hat. Hostnamen löst er nur beim Verbinden auf. Bekommt der Server eine neue Adresse, muss man sich neu verbinden. Den Leckschutz unter Windows gibt es wie beim offiziellen Client nur mit einem einzigen `[Peer]` und `0.0.0.0/0` oder `::/0`.
 

@@ -46,6 +46,27 @@ var listSettings = []string{"address", "dns", "allowedips", "preup", "postup", "
 
 var domainPattern = regexp.MustCompile(`^[a-zA-Z0-9_]([a-zA-Z0-9_.-]*[a-zA-Z0-9_])?\.?$`)
 
+// refuseCommands tells where commands belong instead of in a profile.
+func refuseCommands(s *section) error {
+	for _, key := range []string{"preup", "postup", "predown", "postdown"} {
+		if _, ok := s.keys[key]; ok {
+			return fmt.Errorf("%s is not possible in a profile, an administrator can add it to commands.conf", ignoredSettings[key])
+		}
+	}
+	return nil
+}
+
+func metric(dst *int) func(string) error {
+	return func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 9999 {
+			return errors.New("must be between 1 and 9999")
+		}
+		*dst = n
+		return nil
+	}
+}
+
 func isWireGuard(sections []*section) bool {
 	return slices.ContainsFunc(sections, func(s *section) bool { return s.name == "interface" })
 }
@@ -64,6 +85,9 @@ func parseWireGuard(sections []*section, old *Profile) (*Profile, []string, erro
 				continue
 			}
 			if old != nil {
+				if err := refuseCommands(s); err != nil {
+					return nil, nil, err
+				}
 				return nil, nil, fmt.Errorf("%s is not supported", name)
 			}
 			ignored = append(ignored, name)
@@ -119,6 +143,7 @@ func parseWireGuard(sections []*section, old *Profile) (*Profile, []string, erro
 					return nil
 				},
 				"localnetwork": yesNo(&p.LocalNetwork),
+				"metric":       metric(&p.Metric),
 			})
 		case "peer":
 			peer := &WireGuardPeer{}
@@ -181,8 +206,8 @@ func (p *Profile) presharedKeyOf(peer wgtypes.Key) (wgtypes.Key, bool) {
 	return wgtypes.Key{}, false
 }
 
-// format writes a configuration that wg-quick understands except for Name and
-// LocalNetwork.
+// format writes a configuration that wg-quick understands except for Name,
+// LocalNetwork and Metric.
 func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
 	var b strings.Builder
 	line := func(present bool, name string, value any) {
@@ -200,6 +225,9 @@ func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
 	line(w.ListenPort != 0, "ListenPort", w.ListenPort)
 	if p.LocalNetwork {
 		b.WriteString("# Windows: Devices with private addresses stay reachable beside the tunnel.\nLocalNetwork = yes\n")
+	}
+	if p.Metric != 0 {
+		fmt.Fprintf(&b, "%s\nMetric = %d\n", profileComments[false].metric, p.Metric)
 	}
 	for _, peer := range w.Peers {
 		b.WriteString("\n[Peer]\n")

@@ -92,6 +92,9 @@ func (s *Session) customize(p *conf.Profile) {
 	if p.NoDNS || len(p.DNS) > 0 {
 		s.DNS = p.DNS
 	}
+	if p.NoMetric || p.Metric != 0 {
+		s.Metric = p.Metric
+	}
 	s.LocalNetwork = p.LocalNetwork
 }
 

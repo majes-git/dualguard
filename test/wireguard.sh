@@ -11,6 +11,7 @@ tmp=$(mktemp -d)
 pids=()
 cleanup() {
 	status=$?
+	if [[ -f $tmp/commands.conf ]]; then cat "$tmp/commands.conf" >/etc/dualguard/commands.conf; fi
 	((status)) && { echo "--- client"; cat "$tmp/client.log" || true; }
 	for name in wg-a wg-b both slash1 wrong office; do "$bin/dualguard" remove $name &>/dev/null || true; done
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -87,6 +88,19 @@ keepalive 7
 "$bin/dualguard" down
 in_client ip link show dualguard &>/dev/null && fail "the interface stays after disconnecting"
 [[ ! -e $tmp/owned ]] || fail "a command from the file was run"
+
+step "commands of the administrator, a failure disconnects"
+cp /etc/dualguard/commands.conf "$tmp/commands.conf"
+printf '[wg-a]\nPostUp = touch %s/up\nPostUp = false\nPostDown = touch %s/down\n' "$tmp" "$tmp" >/etc/dualguard/commands.conf
+if out=$("$bin/dualguard" up wg-a 2>&1); then fail "connected although a command failed"; fi
+[[ $out == *"PostUp: command 2 failed"* && -e $tmp/up && -e $tmp/down ]] || fail "unexpected: $out"
+in_client ip link show dualguard &>/dev/null && fail "the interface stays"
+is disconnected
+chmod 666 /etc/dualguard/commands.conf
+if out=$("$bin/dualguard" up wg-a 2>&1); then fail "commands from an unprotected file were accepted"; fi
+[[ $out == *"only root"* ]] || fail "unexpected: $out"
+chmod 600 /etc/dualguard/commands.conf
+cat "$tmp/commands.conf" >/etc/dualguard/commands.conf
 
 step "everything through the tunnel, no keepalive"
 { interface 10.9.0.2/24; peer srv-b 203.0.113.1:51831 "0.0.0.0/0, ::/0"; } >"$tmp/wg-b.conf"

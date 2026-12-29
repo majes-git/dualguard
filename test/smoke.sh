@@ -7,22 +7,54 @@ set -euo pipefail
 export LC_ALL=C # the texts of the client depend on the language
 client=$1 cli=$PWD/$2 server=$PWD/$3 address=${4:-127.0.0.1} pid=
 tmp=$(mktemp -d)
+case $(uname) in
+Darwin) commands="/Library/Application Support/dualguard/commands.conf" ;;
+Linux) commands=/etc/dualguard/commands.conf ;;
+*) commands=/c/ProgramData/dualguard/commands.conf ;;
+esac
 export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 # A full tunnel that stays would cut off the computer that runs this test.
-trap '"$client" down || true; cat "$tmp/log"; kill $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 "$cli" init --endpoint "$address" --routes 10.99.0.0/24 --dns 10.99.0.1
 (cd "$tmp" && "$cli" user add smoke >/dev/null)
 sed -i.bak 's/^SessionLifetime = .*/&\
-KeyRenewal = 10s/' "$DUALGUARD_CONFIG"
+KeyRenewal = 10s\
+ClientCommands = yes\
+ClientMetric = 100/' "$DUALGUARD_CONFIG"
 serve() { "$server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pid=$!; sleep 2; }
 serve
 web() { curl --noproxy '*' -sS --max-time 3 "http://${1:-10.99.0.1}/" | grep hello; }
 
 "$client" import "$tmp/smoke.dualguard"
+cp "$commands" "$tmp/commands.conf"
+if [[ -n ${MSYSTEM:-} ]]; then
+	out=$(cygpath -w "$tmp/ran")
+	cat >"$commands" <<-CONF # without a new file, which would have other permissions
+		[smoke]
+		PreUp = echo PreUp>>"$out"
+		PostUp = powershell -Command "\$name=\$env:WIREGUARD_TUNNEL_NAME;Write-Output \"PostUp \$name\"">>"$out"
+		PreDown = echo PreDown>>"$out"
+		PostDown = echo PostDown>>"$out"
+	CONF
+else
+	cat >"$commands" <<-CONF
+		[smoke]
+		PreUp = echo PreUp >>"$tmp/ran"
+		PostUp = ifconfig %i && echo PostUp dualguard >>"$tmp/ran"
+		PreDown = ifconfig %i && echo PreDown >>"$tmp/ran"
+		PostDown = echo PostDown >>"$tmp/ran"
+	CONF
+fi
+ran() { [[ $(tr -d '\r' <"$tmp/ran" | tr '\n' ' ') == "$1 " ]] || { echo "FAILED: commands: $(cat "$tmp/ran")"; exit 1; }; }
+metric() { # Windows
+	[[ -z ${MSYSTEM:-} ]] || powershell -c 'Get-NetIPInterface -InterfaceAlias dualguard | % { "$($_.AddressFamily) $($_.InterfaceMetric)" }; exit (Get-NetIPInterface -InterfaceAlias dualguard | ? InterfaceMetric -ne 100).Count'
+}
 if "$client" up smoke --code 000000; then echo "FAILED: wrong code"; exit 1; fi
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)"
 web
+ran "PreUp PostUp dualguard"
+sleep 2; metric
 if [[ $(uname) == Darwin ]]; then scutil --dns | grep -B3 -A3 10.99.0.1; fi
 echo "waiting for two key renewals"
 sleep 25
@@ -30,6 +62,8 @@ web
 status=$("$client" status); grep -q "State: *connected" <<<"$status"
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+ran "PreUp PostUp dualguard PreDown PostDown"
+cat "$tmp/commands.conf" >"$commands"
 
 echo "everything through the tunnel"
 cat >"$tmp/editor.sh" <<'EOF'
@@ -42,6 +76,7 @@ export EDITOR="bash $tmp/editor.sh" MSYS2_ENV_CONV_EXCL=EDITOR
 kill $pid; wait $pid || true; serve # a new server accepts the code again
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "0.0.0.0/0"
 web
+sleep 2; metric; web
 "$client" down; sleep 1
 "$client" status
 "$client" remove smoke

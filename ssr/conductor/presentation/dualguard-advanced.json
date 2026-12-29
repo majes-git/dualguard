@@ -21,6 +21,14 @@
         {
           "id": "authority.router.dualguard.advanced.mtu",
           "label": "MTU"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.client-scripts",
+          "label": "Allow Scripts on the Clients"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.client-metric",
+          "label": "Metric on Clients with Windows"
         }
       ]
     },
