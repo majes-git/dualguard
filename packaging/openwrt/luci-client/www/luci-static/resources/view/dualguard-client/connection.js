@@ -202,7 +202,7 @@ function hardware() {
 		E('span', [ d.name ]),
 		E('span', [ d.serial ?? '-' ]),
 		E('span', [ d.error ?? (d.ready ? _('has a key') : _('no key yet')) ]),
-		E('div', {}, d.error ? '' : [
+		E('div', {}, d.error ? (d.kind == 'esp32' ? E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/vpn/dualguard-client/esp32') }, _('Write the firmware…')) : '') : [
 			button(d.ready ? _('Replace key…') : _('Create key…'), d.ready ? '' : 'action', () => createKey(d)), ' ',
 			d.ready ? button(_('Set up for the profile…'), 'action', () => addKey(d), !allowed) : ''
 		])

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds packages for OpenWrt on x86_64: packaging/openwrt/build.sh VERSION
 # They are for OpenWrt 25.12 and newer. DIST is the output directory. Needs docker, for
-# the program apk from Alpine Linux.
+# the program apk from Alpine Linux and for the firmware of the ESP32-C3, and npm.
+# FIRMWARE is a finished image of the latter.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source=$PWD/packaging/openwrt version=$1
@@ -102,5 +103,8 @@ pack $name x86_64 "libc kmod-wireguard kmod-usb-acm ca-bundle firewall4" "WireGu
 name=luci-app-dualguard-client
 mkdir "$tmp/$name"
 cp -r "$source/luci-client/." "$tmp/$name/"
+rm -f "$tmp/$name/.gitignore"
+# the firmware for the ESP32-C3 and the program that writes it from the browser
+"$source/flasher/build.sh" "$tmp/$name/www/luci-static/resources/dualguard-client"
 pack_luci $name dualguard "LuCI pages for the DualGuard VPN client"
 pack_german dualguard-client "$source/po/client-de.po" "$source/luci-client"

@@ -15,6 +15,11 @@
 		"order": 2,
 		"action": { "type": "view", "path": "dualguard-client/settings" }
 	},
+	"admin/vpn/dualguard-client/esp32": {
+		"title": "ESP32-C3",
+		"order": 5,
+		"action": { "type": "view", "path": "dualguard-client/esp32" }
+	},
 	"admin/vpn/dualguard-client/log": {
 		"title": "Log",
 		"order": 9,

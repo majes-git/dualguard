@@ -255,3 +255,99 @@ msgstr "nicht genutzt, siehe Einstellungen"
 
 msgid "paused by Disconnect, until you connect again"
 msgstr "durch „Trennen“ angehalten, bis du wieder verbindest"
+
+msgid "The image on the router is damaged. Install the package luci-app-dualguard-client again."
+msgstr "Das Image auf dem Router ist beschädigt. Installiere das Paket luci-app-dualguard-client neu."
+
+msgid "The port cannot be opened. Close other programs that use it. On Linux, your user also needs the right to use serial ports, on many systems through the group dialout."
+msgstr "Der Anschluss lässt sich nicht öffnen. Schließe andere Programme, die ihn benutzen. Unter Linux braucht dein Benutzer auch das Recht auf serielle Anschlüsse, auf vielen Systemen über die Gruppe dialout."
+
+msgid "The chip does not answer. Unplug the board, hold its button BOOT, plug it in again, release the button and start once more."
+msgstr "Der Chip antwortet nicht. Zieh das Board ab, halte seine Taste BOOT gedrückt, steck es wieder an, lass die Taste los und starte noch einmal."
+
+msgid "This board has another chip. The firmware works only on an ESP32-C3."
+msgstr "Dieses Board hat einen anderen Chip. Die Firmware läuft nur auf einem ESP32-C3."
+
+msgid "Writing failed. Unplug the board, plug it in again and start once more. An existing key is not affected."
+msgstr "Das Schreiben ist fehlgeschlagen. Zieh das Board ab, steck es wieder an und starte noch einmal. Ein vorhandener Schlüssel ist nicht betroffen."
+
+msgid "Connecting with the chip…"
+msgstr "Verbindung mit dem Chip…"
+
+msgid "Details"
+msgstr "Details"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Write the firmware"
+msgstr "Firmware schreiben"
+
+msgid "Writing. Do not unplug the board."
+msgstr "Wird geschrieben. Zieh das Board nicht ab."
+
+msgid "Written. The chip restarts…"
+msgstr "Geschrieben. Der Chip startet neu…"
+
+msgid "The firmware is written, but the chip does not answer yet. Unplug the board and plug it into the router."
+msgstr "Die Firmware ist geschrieben, aber der Chip antwortet noch nicht. Zieh das Board ab und steck es an den Router."
+
+msgid "Firmware %s runs on the chip %s. The existing key is still there. Plug the board into the router."
+msgstr "Firmware %s läuft auf dem Chip %s. Der vorhandene Schlüssel ist noch da. Steck das Board an den Router."
+
+msgid "Firmware %s runs on the chip %s. Plug the board into the router now and create the key there."
+msgstr "Firmware %s läuft auf dem Chip %s. Steck das Board jetzt an den Router und erzeuge dort den Schlüssel."
+
+msgid "ESP32-C3 as a hardware key"
+msgstr "ESP32-C3 als Hardware-Schlüssel"
+
+msgid "A board with an ESP32-C3 can hold the key with which this router logs in to the VPN. The key is made in the chip and never leaves it, so copied files of the router are not enough for a login. Whoever has the board can use it, because it signs without a button or a PIN."
+msgstr "Ein Board mit ESP32-C3 kann den Schlüssel enthalten, mit dem sich dieser Router am VPN anmeldet. Der Schlüssel entsteht im Chip und verlässt ihn nie, kopierte Dateien des Routers reichen also nicht für eine Anmeldung. Wer das Board hat, kann es benutzen, denn es unterschreibt ohne Taste und PIN."
+
+msgid "Choose the board and write…"
+msgstr "Board auswählen und schreiben…"
+
+msgid "Browsers allow access to USB boards only on pages with HTTPS. Open this page there and accept the certificate of the router:"
+msgstr "Browser erlauben den Zugriff auf USB-Boards nur auf Seiten mit HTTPS. Öffne diese Seite dort und akzeptiere das Zertifikat des Routers:"
+
+msgid "This browser cannot write to USB boards. Use Chrome or Edge on a computer, or download the image."
+msgstr "Dieser Browser kann nicht auf USB-Boards schreiben. Nimm Chrome oder Edge auf einem Computer oder lade das Image herunter."
+
+msgid "Write the firmware in the browser"
+msgstr "Firmware im Browser schreiben"
+
+msgid "Plug the board into this computer, not into the router. It has to use the USB port of the chip itself, as most small boards do."
+msgstr "Steck das Board an diesen Computer, nicht an den Router. Es muss den USB-Anschluss des Chips selbst benutzen, wie die meisten kleinen Boards."
+
+msgid "Choose “USB JTAG/serial debug unit” in the list of the browser. The program that is on the board now gets lost."
+msgstr "Wähle in der Liste des Browsers „USB JTAG/serial debug unit“. Das Programm, das jetzt auf dem Board ist, geht verloren."
+
+msgid "Plug the board into the router and create the key there. An update of the firmware keeps an existing key."
+msgstr "Steck das Board an den Router und erzeuge dort den Schlüssel. Ein Update der Firmware behält einen vorhandenen Schlüssel."
+
+msgid "Firmware %s"
+msgstr "Firmware %s"
+
+msgid "Download the image"
+msgstr "Image herunterladen"
+
+msgid "Another program can write it as well. It belongs at the address 0:"
+msgstr "Auch ein anderes Programm kann es schreiben. Es gehört an die Adresse 0:"
+
+msgid "What you should know"
+msgstr "Was du wissen solltest"
+
+msgid "Writing the firmware changes nothing for good. Creating a key does: it burns a secret into the chip (eFuse), and there is room for 6 keys in the life of a chip."
+msgstr "Das Schreiben der Firmware ändert nichts endgültig. Das Erzeugen eines Schlüssels schon: Es brennt ein Geheimnis in den Chip (eFuse), und ein Chip hat in seinem Leben nur Platz für 6 Schlüssel."
+
+msgid "The server cannot check that a key comes from such a chip, unlike with a YubiKey."
+msgstr "Anders als beim YubiKey kann der Server nicht prüfen, ob ein Schlüssel wirklich aus so einem Chip stammt."
+
+msgid "The ESP32-C3 is not a security chip like the one in a YubiKey. The manufacturer knows of attacks with laboratory equipment on a board in hand and has no remedy for them. If a board gets lost, block its user on the server."
+msgstr "Der ESP32-C3 ist kein Sicherheitschip wie der im YubiKey. Der Hersteller kennt Angriffe mit Laborgeräten auf ein vorliegendes Board und hat kein Mittel dagegen. Geht ein Board verloren, sperre seinen Benutzer am Server."
+
+msgid "ESP32-C3"
+msgstr "ESP32-C3"
+
+msgid "Write the firmware…"
+msgstr "Firmware schreiben…"
