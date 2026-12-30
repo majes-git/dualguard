@@ -72,7 +72,7 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 			if a.Addr().Is4() {
 				return nil, err
 			}
-			log.Printf("IPv6 is not available: %v", err)
+			c.steps.warn("IPv6 is not available: %v", err)
 			err = nil
 		}
 	}
@@ -84,7 +84,7 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 			if v4 {
 				return nil, err
 			}
-			log.Printf("IPv6 is not available: %v", err)
+			c.steps.warn("IPv6 is not available: %v", err)
 			err = nil
 		}
 	}
@@ -97,7 +97,8 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	}
 	if len(c.DNS) > 0 {
 		if err := t.setDNS(c); err != nil {
-			log.Printf("DNS servers of the VPN are not in use: %v", err)
+			c.steps.warn("DNS servers of the VPN are not in use: %v", err)
+			c.DNS = nil // for the status
 		}
 	}
 	return t, nil
@@ -155,7 +156,7 @@ func (t *linuxTunnel) addRoutes(c *tunnelConfig, v4 bool) error {
 // interfaces, and marks replies so that the reverse path filter accepts them.
 func (t *linuxTunnel) addFirewall(c *tunnelConfig) error {
 	if _, err := exec.LookPath("nft"); err != nil {
-		log.Print("nft is not installed, continuing without the anti-spoofing rules")
+		c.steps.warn("nft is not installed, continuing without the anti-spoofing rules")
 		return nil
 	}
 	var drop strings.Builder

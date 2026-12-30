@@ -14,10 +14,11 @@ struct Request: Encodable {
     var signature: Data?
     var credential: Data?
     var authData: Data?
+    var after: Int64?
     var lang = language
 
     enum CodingKeys: String, CodingKey {
-        case command, name, code, profile, file, key, device, signature, credential, lang
+        case command, name, code, profile, file, key, device, signature, credential, after, lang
         case authData = "auth_data"
         case keyKind = "key_kind"
     }
@@ -36,11 +37,36 @@ struct ServiceError: Decodable, Error, Equatable {
     static let notRunning = ServiceError(code: "not_running", message: "", retryAfter: nil)
 }
 
+struct LogEntry: Decodable, Equatable {
+    var id: Int64
+    var time: Int64
+    var profile: String
+    var level: String?
+    var text: String
+}
+
+struct Details: Decodable, Equatable {
+    var name: String
+    var endpoint: String?
+    var publicKey: String
+    var serverKeys: [String]
+    var connected: Int64?
+    var disconnected: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case name, endpoint, connected, disconnected
+        case publicKey = "public_key"
+        case serverKeys = "server_keys"
+    }
+}
+
 struct Status: Decodable, Equatable {
     var state: String
     var active: String?
     var profiles: [String]
     var wireguard: [String]?
+    var details: [Details]?
+    var lastLog: Int64?
     var notice: ServiceError?
     var loginURL: String?
     var server: String?
@@ -56,9 +82,10 @@ struct Status: Decodable, Equatable {
     var tx: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case state, active, profiles, wireguard, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
+        case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
         case keyExchange = "key_exchange"
         case loginURL = "login_url"
+        case lastLog = "last_log"
         case lastHandshake = "last_handshake"
     }
 }
@@ -71,6 +98,7 @@ struct Response: Decodable {
     var ignored: [String]?
     var message: Data?
     var credentials: [Data]?
+    var log: [LogEntry]?
 }
 
 enum Service {

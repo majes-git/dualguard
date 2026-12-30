@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/conf"
@@ -45,10 +44,11 @@ type hooks struct {
 	commands *conf.Commands
 	device   string // empty if it is not known yet
 	postUp   bool   // PostUp was started
+	steps    steps
 }
 
 func (m *Manager) loadHooks(profile string) (*hooks, error) {
-	h := &hooks{commands: &conf.Commands{}, device: plannedDevice}
+	h := &hooks{commands: &conf.Commands{}, device: plannedDevice, steps: m.steps(profile)}
 	f, err := os.Open(m.commandsPath())
 	if os.IsNotExist(err) {
 		return h, nil
@@ -70,9 +70,9 @@ func (m *Manager) loadHooks(profile string) (*hooks, error) {
 }
 
 // forbid is for servers that do not allow the commands.
-func (h *hooks) forbid(profile string) {
+func (h *hooks) forbid() {
 	if c := h.commands; len(c.PreUp)+len(c.PostUp)+len(c.PreDown)+len(c.PostDown) > 0 {
-		log.Printf("%s: the server does not allow the commands in %s, they do not run", profile, commandsFile)
+		h.steps.warn("the server does not allow the commands in %s, they do not run", commandsFile)
 	}
 	h.commands = &conf.Commands{}
 }
@@ -88,14 +88,14 @@ func (h *hooks) afterUp(device string) error {
 func (h *hooks) beforeDown() {
 	if h.postUp {
 		if err := h.run("PreDown", h.commands.PreDown); err != nil {
-			log.Print(err)
+			h.steps.fail(err)
 		}
 	}
 }
 
 func (h *hooks) afterDown() {
 	if err := h.run("PostDown", h.commands.PostDown); err != nil {
-		log.Print(err)
+		h.steps.fail(err)
 	}
 }
 
@@ -111,17 +111,17 @@ func (h *hooks) run(kind string, commands []string) error {
 		// Programs that keep running in the background hold the output open.
 		cmd.WaitDelay = time.Second
 		out, err := cmd.CombinedOutput()
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				log.Printf("%s %d: %s", kind, i+1, line)
-			}
-		}
+		h.steps.output(fmt.Sprintf("%s %d", kind, i+1), consoleText(out))
 		if ctx.Err() != nil {
 			return fmt.Errorf("%s: command %d took too long", kind, i+1)
 		} else if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-			return fmt.Errorf("%s: command %d failed (%v), see the log of the service", kind, i+1, err)
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+				return fmt.Errorf("%s: command %d failed with exit code %d, see the log", kind, i+1, exit.ExitCode())
+			}
+			return fmt.Errorf("%s: command %d failed (%v), see the log", kind, i+1, err)
 		}
-		log.Printf("%s %d: done", kind, i+1)
+		h.steps.info("%s: command %d returned 0", kind, i+1)
 	}
 	return nil
 }

@@ -1,10 +1,12 @@
 package ipc
 
 import (
+	"context"
 	"net"
 	"time"
 
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 )
 
 const pipePath = `\\.\pipe\ProtectedPrefix\Administrators\dualguard`
@@ -18,6 +20,9 @@ func Listen() (net.Listener, error) {
 }
 
 func dial() (net.Conn, error) {
-	timeout := 5 * time.Second
-	return winio.DialPipe(pipePath, &timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// The service may see who this is, see isAdmin. Only administrators can
+	// create a pipe with this name.
+	return winio.DialPipeAccessImpLevel(ctx, pipePath, windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelIdentification)
 }

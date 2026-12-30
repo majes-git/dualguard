@@ -103,7 +103,7 @@ Hinter einem Reverse Proxy sieht das so aus: `WebListen = 127.0.0.1:8443` und `W
 Danach braucht der Server einen Neustart. Die Benutzer richten ihre Passkeys selbst ein:
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Passkey einrichten…“ wählen, unter Linux `dualguard passkey`.
+2. In der App „2FA einrichten“ → „Passkey…“ wählen, unter Linux `dualguard passkey`.
 3. Mit einem neuen Code bestätigen. Der Code der Anmeldung gilt kein zweites Mal, also auf den nächsten warten.
 4. Der Browser öffnet die Seite des Servers, auf der man den Passkey anlegt. Der Link gilt zehn Minuten und nur einmal.
 
@@ -120,7 +120,7 @@ Ein Passkey gehört fest zur Domain. Ändert sie sich, müssen alle Benutzer neu
 Auf einem Mac mit Touch ID und einem PC mit Windows Hello geht die Anmeldung auch direkt in der App, ohne Browser, Domain und `WebURL`. Der Server braucht dafür nur mindestens dieselbe Version wie die App. Die Benutzer richten es selbst ein:
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Touch ID einrichten…“ oder „Windows Hello einrichten…“ wählen und mit einem neuen Code bestätigen.
+2. In der App „2FA einrichten“ → „Touch ID…“ oder „Windows Hello…“ wählen und mit einem neuen Code bestätigen.
 
 Beim nächsten Verbinden fragt der Computer sofort nach dem Finger, unter Windows je nach Einrichtung auch nach Gesicht oder PIN. Wer das abbricht, bekommt die gewohnte Abfrage mit Code und Passkey. Dasselbe passiert, wenn der Deckel des Macs zu ist oder der Server diesen Computer nicht kennt.
 
@@ -146,7 +146,7 @@ lässt auch Schlüssel ohne Nachweis zu, `reload` übernimmt die Änderung. Die 
 Auch ein FIDO2-Sicherheitsschlüssel wie ein YubiKey kann die Anmeldung bestätigen, ohne Browser, Domain und `WebURL`. Er braucht eine FIDO2-PIN oder einen Fingerabdrucksensor. Einmal eingerichtet, funktioniert er an jedem Computer, auf dem dasselbe Profil importiert ist, unter Windows, macOS und Linux.
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Sicherheitsschlüssel einrichten…“ wählen, unter Linux `dualguard security-key`.
+2. In der App „2FA einrichten“ → „Sicherheitsschlüssel…“ wählen, unter Linux `dualguard security-key`.
 3. Die PIN des Schlüssels eingeben und ihn berühren, dann mit einem neuen Code bestätigen.
 
 Zum Anmelden wählt man in der Abfrage des Codes „Sicherheitsschlüssel verwenden“. Danach merkt sich die App das für dieses Profil und fragt beim nächsten Mal sofort danach. Wer abbricht, bekommt wieder die Abfrage des Codes. Ist auf dem Computer auch Touch ID oder Windows Hello eingerichtet, kommt das zuerst. Auf der Kommandozeile:
@@ -363,6 +363,10 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
+**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
+
+**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
+
 „Über DualGuard…“ im Menü der Apps sowie unter Linux `dualguard version` und `dualguard-server version` zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
 ## Sprache
@@ -390,7 +394,7 @@ Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN e
 
 ### Metrik unter Windows
 
-Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server.
+Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server. Welche Metrik gilt und woher sie kommt, steht nach dem Verbinden im Protokoll des Hauptfensters.
 
 Der volle Tunnel und sein Leckschutz bleiben dabei bestehen. Gibt das VPN einen DNS-Server vor, sind andere DNS-Server bei vollem Tunnel weiter gesperrt. Namen aufzulösen kann dann etwas länger dauern. macOS und Linux ignorieren die Metrik.
 
@@ -424,7 +428,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Jede Einstellung darf mehrfach vorkommen. Die Befehle laufen nacheinander und haben pro Einstellung zusammen 30 Sekunden Zeit.
 - Schlägt `PreUp` oder `PostUp` fehl, bricht der Client die Verbindung ab. Fehler in `PreDown` und `PostDown` stehen nur im Protokoll.
 - Unter Windows führt `cmd` die Befehle aus, der Name der Schnittstelle steht in `WIREGUARD_TUNNEL_NAME`. Unter macOS und Linux ist es `sh`, und `%i` ist die Schnittstelle, unter macOS aber nicht in `PreUp`.
-- Ausgaben landen im Protokoll des Dienstes: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`.
+- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`. Unter Windows und macOS beginnt der Dienst nach 1 MB eine neue Datei und behält nur die vorige, mit der Endung `.old`.
 - Wer den Client bedienen darf, kann die Befehle durch Verbinden auslösen, aber nicht ändern. Auch Skripte, die ein Befehl aufruft, sollten deshalb nur Administratoren ändern können.
 - Stürzt der Dienst ab, laufen `PreDown` und `PostDown` nicht.
 

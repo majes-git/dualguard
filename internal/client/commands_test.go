@@ -50,7 +50,7 @@ func TestHooks(t *testing.T) {
 	if _, err := os.Stat(out + "2"); err == nil {
 		t.Error("a command ran after the one that failed")
 	}
-	h.forbid("b")
+	h.forbid()
 	if err := h.afterUp("tun7"); err != nil {
 		t.Errorf("a forbidden command ran: %v", err)
 	}
@@ -82,9 +82,17 @@ func TestMetricRoutes(t *testing.T) {
 		profile conf.Profile
 		want    int
 	}{{conf.Profile{}, 50}, {conf.Profile{Metric: 7}, 7}, {conf.Profile{NoMetric: true}, 0}} {
-		s.Metric = 50
+		s.Metric, s.ownMetric = 50, false
 		if s.customize(&test.profile); s.Metric != test.want {
 			t.Errorf("%+v: %d", test.profile, s.Metric)
+		}
+		c := s.config()
+		j := newJournal()
+		c.steps = steps{j, "work"}
+		c.reportMetric("1")
+		want := map[int]string{50: "set by the server", 7: "set in the profile", 0: "chosen automatically"}[test.want]
+		if got := j.after(0, true, "en"); len(got) != 1 || !strings.HasSuffix(got[0].Text, want) {
+			t.Errorf("%+v: logged %+v", test.profile, got)
 		}
 	}
 }

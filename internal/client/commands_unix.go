@@ -38,3 +38,5 @@ func shellCommand(ctx context.Context, command, device string) (*exec.Cmd, error
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	return cmd, nil
 }
+
+func consoleText(output []byte) string { return string(output) }

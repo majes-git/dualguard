@@ -16,7 +16,7 @@ Linux) commands=/etc/dualguard/commands.conf ;;
 esac
 export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 # A full tunnel that stays would cut off the computer that runs this test.
-trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
+trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 "$cli" init --endpoint "$address" --routes 10.99.0.0/24 --dns 10.99.0.1
 (cd "$tmp" && "$cli" user add smoke >/dev/null)
@@ -35,6 +35,7 @@ if [[ -n ${MSYSTEM:-} ]]; then
 	cat >"$commands" <<-CONF # without a new file, which would have other permissions
 		[smoke]
 		PreUp = echo PreUp>>"$out"
+		PreUp = echo password: hunter2
 		PostUp = powershell -Command "\$name=\$env:WIREGUARD_TUNNEL_NAME;Write-Output \"PostUp \$name\"">>"$out"
 		PreDown = echo PreDown>>"$out"
 		PostDown = echo PostDown>>"$out"
@@ -43,6 +44,7 @@ else
 	cat >"$commands" <<-CONF
 		[smoke]
 		PreUp = echo PreUp >>"$tmp/ran"
+		PreUp = echo password: hunter2
 		PostUp = ifconfig %i && echo PostUp dualguard >>"$tmp/ran"
 		PreDown = ifconfig %i && echo PreDown >>"$tmp/ran"
 		PostDown = echo PostDown >>"$tmp/ran"
@@ -52,10 +54,22 @@ ran() { [[ $(tr -d '\r' <"$tmp/ran" | tr '\n' ' ') == "$1 " ]] || { echo "FAILED
 metric() { # Windows
 	[[ -z ${MSYSTEM:-} ]] || powershell -c 'Get-NetIPInterface -InterfaceAlias dualguard | % { "$($_.AddressFamily) $($_.InterfaceMetric)" }; exit (Get-NetIPInterface -InterfaceAlias dualguard | ? InterfaceMetric -ne 100).Count'
 }
+case $(uname) in
+Darwin) log=/var/log/dualguard.log ;;
+Linux) log= ;;
+*) log=/c/ProgramData/dualguard/service.log ;;
+esac
+[[ -z $log ]] || head -c 1100000 /dev/zero | tr '\0' '\n' >>"$log" # full, see below
 if "$client" up smoke --code 000000; then echo "FAILED: wrong code"; exit 1; fi
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)"
 web
 ran "PreUp PostUp dualguard"
+if [[ -n $log ]]; then
+	[[ $(wc -c <"$log") -lt 1000000 && $(wc -c <"$log.old") -gt 1000000 ]] || { echo "FAILED: no new log file"; ls -l "$log"*; exit 1; }
+	grep -q "PostUp" "$log" || { echo "FAILED: nothing in the new log file"; exit 1; }
+	[[ $(uname) != Darwin || $(stat -f %Lp "$log" "$log.old" | tr '\n' ' ') == "600 600 " ]] || { echo "FAILED: others can read the log"; exit 1; }
+	rm "$log.old"
+fi
 sleep 2; metric
 if [[ $(uname) == Darwin ]]; then scutil --dns | grep -B3 -A3 10.99.0.1; fi
 echo "waiting for two key renewals"
@@ -72,9 +86,17 @@ done
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
 ran "PreUp PostUp dualguard PreDown PostDown"
+echo "the steps for the main window"
+"$biometric" - log 0 | tee "$tmp/steps"
+[[ -z ${MSYSTEM:-} ]] || grep "the metric of the tunnel is 100 (IPv4).*, set by the server" "$tmp/steps" || { echo "FAILED: no metric in the log"; exit 1; }
+for step in "smoke:: login with a code from the authenticator app (TOTP)" ":error: the code is wrong" "key exchange with the server is complete" "smoke:output: password: (hidden)" "PreUp: command 2 returned 0" "smoke:: connected" "the tunnel is down"; do
+	grep -qF -- "$step" "$tmp/steps" || { echo "FAILED: no step $step"; exit 1; }
+done
+if grep -q hunter2 "$tmp/steps"; then echo "FAILED: a secret in the steps"; exit 1; fi
 cat "$tmp/commands.conf" >"$commands"
 if "$biometric" "$tmp/other" up smoke; then echo "FAILED: unknown key"; exit 1; fi
 "$biometric" "$tmp/key" up smoke
+"$biometric" - log 0 | grep -E "login with (Touch ID|Windows Hello|the biometrics)" || { echo "FAILED: no kind of login in the log"; exit 1; }
 web
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi

@@ -105,7 +105,7 @@ Behind a reverse proxy, use `WebListen = 127.0.0.1:8443` and `WebTLS = off`.
 The server needs a restart afterwards. Users set up their passkeys themselves:
 
 1. Connect with the TOTP code.
-2. Choose “Add passkey…” in the app, or run `dualguard passkey` on Linux.
+2. Choose “Set up two-factor login” → “Passkey…” in the app, or run `dualguard passkey` on Linux.
 3. Confirm with a new code. The code used for the login is not accepted a second time, so wait for the next one.
 4. The browser opens the page of the server where the passkey is created. The link is valid for ten minutes and only once.
 
@@ -122,7 +122,7 @@ A passkey is tied to the domain. If the domain changes, all users must set up ne
 On a Mac with Touch ID and a PC with Windows Hello, the login also works directly in the app, without a browser, a domain and `WebURL`. The server only needs at least the same version as the app. Users set it up themselves:
 
 1. Connect with the TOTP code.
-2. Choose “Set Up Touch ID…” or “Set up Windows Hello…” in the app and confirm with a new code.
+2. Choose “Set up two-factor login” → “Touch ID…” or “Windows Hello…” in the app and confirm with a new code.
 
 The next time, the computer asks for the finger right away, and Windows also for the face or the PIN, depending on its settings. Whoever cancels gets the usual question for the code or the passkey. The same happens if the lid of the Mac is closed or the server does not know this computer.
 
@@ -148,7 +148,7 @@ also admits keys without a proof, `reload` applies the change. The management UI
 A FIDO2 security key like a YubiKey can also confirm the login, without a browser, a domain and `WebURL`. It needs a FIDO2 PIN or a fingerprint reader. Once set up, it works at every computer where the same profile is imported, on Windows, macOS and Linux.
 
 1. Connect with the TOTP code.
-2. Choose “Set Up Security Key…” in the app, or run `dualguard security-key` on Linux.
+2. Choose “Set up two-factor login” → “Security key…” in the app, or run `dualguard security-key` on Linux.
 3. Enter the PIN of the key and touch it, then confirm with a new code.
 
 To log in, choose “Use Security Key” where the app asks for the code. The app remembers this for the profile and asks for the key right away the next time. Whoever cancels gets the question for the code again. If Touch ID or Windows Hello is set up on the computer as well, that comes first. On the command line:
@@ -365,6 +365,10 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 ![Prompt for the code on Windows](docs/en/windows-code.png)
 
+**Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
+
+**Log:** It is hidden at first, and the bottom of the window lets you show it. “Clear” only removes the lines so far from the window, until the app starts again. The log file stays as it is. It has the steps of connecting and disconnecting, for example the kind of login, DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
+
 “About DualGuard…” in the menu of the apps and, on Linux, `dualguard version` and `dualguard-server version` show the version, the WireGuard version in use and the link to this repository.
 
 ## Language
@@ -392,7 +396,7 @@ Everything else stays blocked, including DNS servers in the local network as lon
 
 ### Metric on Windows
 
-The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server.
+The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server. After connecting, the log of the main window has the metric in use and where it comes from.
 
 The full tunnel and its leak protection stay in place. If the VPN sets a DNS server, other DNS servers remain blocked with a full tunnel. Resolving names may then take a little longer. macOS and Linux ignore the metric.
 
@@ -426,7 +430,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Every setting may be repeated. The commands run one after the other and have 30 seconds in total per setting.
 - If `PreUp` or `PostUp` fails, the client gives up the connection. Errors in `PreDown` and `PostDown` are only logged.
 - On Windows, `cmd` runs the commands, and `WIREGUARD_TUNNEL_NAME` has the name of the interface. On macOS and Linux it is `sh`, and `%i` is the interface, but on macOS not in `PreUp`.
-- The output goes to the log of the service: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`.
+- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`. On Windows and macOS, the service starts a new file after 1 MB and keeps only the one before it, with the ending `.old`.
 - Whoever may use the client can trigger the commands by connecting, but cannot change them. Scripts that a command calls should therefore be writable for administrators only, too.
 - If the service crashes, `PreDown` and `PostDown` do not run.
 
