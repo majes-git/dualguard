@@ -79,6 +79,8 @@ const usage = `Usage: dualguard-server COMMAND
   token list             list the tokens
   sync                   copy users and configuration from the server in the
                          [Sync] section of local.conf, for a standby server
+  api METHOD PATH [JSON] send a request to the running server like to the REST
+                         API, but without a token, for programs on this computer
   version                show the version
 
 Environment: DUALGUARD_CONFIG  configuration file (/etc/dualguard/server.conf)
@@ -95,11 +97,17 @@ func env(name, fallback string) string {
 	return fallback
 }
 
+// The package for OpenWrt sets others when it is built.
+var (
+	defaultState = "/var/lib/dualguard-server"
+	defaultRun   = "/run"
+)
+
 var (
 	configPath = env("DUALGUARD_CONFIG", "/etc/dualguard/server.conf")
-	stateDir   = env("DUALGUARD_STATE", "/var/lib/dualguard-server")
-	runtimeDir = env("DUALGUARD_RUNTIME", "/run/dualguard-server")
-	socketPath = env("DUALGUARD_SOCKET", "/run/dualguard-server.sock")
+	stateDir   = env("DUALGUARD_STATE", defaultState)
+	runtimeDir = env("DUALGUARD_RUNTIME", defaultRun+"/dualguard-server")
+	socketPath = env("DUALGUARD_SOCKET", defaultRun+"/dualguard-server.sock")
 )
 
 func main() {
@@ -197,6 +205,10 @@ func command(name string, args []string) error {
 	case "reload":
 		_, err := admin(adminRequest{Command: "reload"})
 		return err
+	case "api":
+		if len(args) == 2 || len(args) == 3 {
+			return callAPI(args[0], args[1], strings.Join(args[2:], ""))
+		}
 	case "kick":
 		if len(args) == 1 {
 			if _, err := admin(adminRequest{Command: "kick", Name: args[0]}); err != nil {
@@ -712,8 +724,9 @@ func showConfig(secrets bool) error {
 // connection. Only root can open it.
 
 type adminRequest struct {
-	Command, Name, ID string
-	Secrets           bool // for the command config
+	Command, Name, ID  string
+	Secrets            bool   // for the command config
+	Method, Path, Body string // for the command api
 }
 
 type adminResponse struct {
@@ -722,6 +735,8 @@ type adminResponse struct {
 	Config string
 	Users  []server.UserStatus
 	Check  *checkState
+	Status int    // of the command api
+	Answer []byte // the same
 }
 
 var errNotRunning = errors.New("the server is not running")
@@ -749,6 +764,7 @@ func admin(req adminRequest) (*adminResponse, error) {
 }
 
 func serveAdmin(l net.Listener, d *daemon) {
+	api := d.localAPI()
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -774,6 +790,8 @@ func serveAdmin(l net.Listener, d *daemon) {
 				resp.Config = string(d.config.Load().Format(req.Secrets))
 			case "reload":
 				err = d.reload()
+			case "api":
+				resp.Status, resp.Answer, err = request(api, req.Method, req.Path, req.Body)
 			default:
 				err = errors.New("unknown command")
 			}

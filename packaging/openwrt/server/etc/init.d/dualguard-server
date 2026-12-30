@@ -1,0 +1,198 @@
+#!/bin/sh /etc/rc.common
+# Runs the DualGuard VPN server with the settings from /etc/config/dualguard. They go to
+# the section [Server] of local.conf, which replaces the settings in server.conf.
+# server.conf has the keys and the users, and the server itself changes it.
+
+START=95
+STOP=10
+USE_PROCD=1
+PROG=/usr/bin/dualguard-server
+DIR=/etc/dualguard
+
+line() { # KEY VALUE
+	[ -z "$2" ] || printf '%s = %s\n' "$1" "$(printf '%s' "$2" | tr -d '\r\n')"
+}
+
+line_from() { # KEY OPTION
+	local value
+	config_get value server "$2"
+	line "$1" "$value"
+}
+
+line_list() {
+	local value
+	config_get value server "$2"
+	line "$1" "$(echo $value | sed 's/ \+/, /g')"
+}
+
+line_bool() { # KEY OPTION DEFAULT
+	local value
+	config_get_bool value server "$2" "$3"
+	[ "$value" = 1 ] && line "$1" yes || line "$1" no
+}
+
+local_settings() {
+	local cert key api api_port
+	echo "[Server]"
+	line_from Endpoint endpoint
+	line_from Issuer issuer
+	line_from Port port
+	line_from LoginPort login_port
+	line_list Address address
+	line_list Routes route
+	line_list DNS dns
+	line_from MTU mtu
+	line_from SessionLifetime session_lifetime
+	line_from KeyRenewal key_renewal
+	line_bool RequireTPM require_tpm 1
+	line_list Forbid2FA forbid_2fa
+	line_bool ClientCommands client_commands 0
+	line_from ClientMetric client_metric
+	[ "$passkeys" = 1 ] && line WebURL "$web_url"
+	line_bool Fallback fallback 0
+	if [ "$web" = 1 ]; then
+		line WebListen ":$web_port"
+		line WebPort 443
+	fi
+	config_get cert server tls_cert
+	config_get key server tls_key
+	[ -n "$cert" ] && [ -n "$key" ] && line WebTLS "$cert $key"
+	config_get_bool api server api 0
+	config_get api_port server api_port 8444
+	[ "$api" = 1 ] && line APIListen ":$api_port"
+	return 0
+}
+
+# Everything else in the file stays, such as [Peer] or [Sync].
+write_local() {
+	local new=$DIR/local.conf.new
+	(
+		umask 077
+		{
+			echo "# [Server] comes from /etc/config/dualguard at each start, do not edit it here."
+			local_settings
+			[ ! -f $DIR/local.conf ] || awk '
+				/^[ \t]*\[/ { other = tolower($0) !~ /^[ \t]*\[server\]/; if (other) print "" }
+				other && NF' $DIR/local.conf
+		} >$new
+	)
+	if cmp -s $new $DIR/local.conf; then rm $new; else mv $new $DIR/local.conf; fi
+}
+
+load_settings() {
+	config_load dualguard
+	config_get_bool enabled server enabled 0
+	config_get endpoint server endpoint
+	config_get port server port 51820
+	config_get login_port server login_port 51821
+	config_get addresses server address
+	config_get web_port server web_port 8446
+	config_get_bool passkeys server passkeys 0
+	config_get_bool fallback server fallback 0
+	config_get_bool open_firewall server open_firewall 1
+	config_get web_url server web_url "https://$endpoint"
+	web=0
+	[ "$passkeys" = 1 ] || [ "$fallback" = 1 ] && web=1
+}
+
+start_service() {
+	load_settings
+	[ "$enabled" = 1 ] || return 0
+	if [ -z "$endpoint" ]; then
+		logger -t dualguard-server -p daemon.err "the option endpoint in /etc/config/dualguard is missing"
+		return 1
+	fi
+	mkdir -p $DIR
+	chmod 700 $DIR
+	if [ ! -s $DIR/server.conf ]; then
+		$PROG init --endpoint "$endpoint" >/dev/null || return 1
+	fi
+	write_local
+
+	procd_open_instance
+	procd_set_param command $PROG run
+	procd_set_param env JOURNAL_STREAM=1 # the log has its own time stamps
+	procd_set_param file $PROG $DIR/local.conf # changes restart the server, sessions go on
+	procd_set_param respawn
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+allow() { # ZONE PROTOCOL PORTS
+	json_add_object ""
+	json_add_string type rule
+	json_add_string src "$1"
+	json_add_string proto "$2"
+	json_add_string dest_port "$3"
+	json_add_string target ACCEPT
+	json_close_object
+}
+
+# uhttpd usually has port 443, so the firewall forwards it.
+forward_web() { # ZONE [ADDRESS]
+	json_add_object ""
+	json_add_string type redirect
+	json_add_string src "$1"
+	[ -z "$2" ] || json_add_string src_dip "$2"
+	json_add_string proto tcp
+	json_add_string src_dport 443
+	json_add_string dest_port "$web_port"
+	json_add_string target DNAT
+	json_close_object
+}
+
+# The firewall reads these rules from procd, so they follow the settings.
+service_data() {
+	local address network zone zones wan wan6 a4 a6
+	[ "$enabled" = 1 ] && [ -n "$endpoint" ] || return 0
+	. /lib/functions/network.sh
+	zones=" $(uci -q show firewall | sed -n "s/^firewall\.[^.]*\.name='\(.*\)'$/\1/p" | tr '\n' ' ') "
+	json_add_array firewall
+	case "$zones" in *" dualguard "*)
+		allow dualguard tcp 51821 # the login service inside the tunnels
+		allow dualguard "tcp udp" 53
+	esac
+	if [ "$open_firewall" = 1 ]; then
+		allow wan udp "$port $login_port"
+		if [ "$web" = 1 ]; then
+			forward_web wan
+			# the same address from inside
+			network_flush_cache
+			network_find_wan wan && network_get_ipaddrs a4 "$wan"
+			network_find_wan6 wan6 && network_get_ipaddrs6 a6 "$wan6"
+			for zone in lan dualguard; do
+				case "$zones" in *" $zone "*)
+					for address in $a4 $a6; do forward_web $zone "$address"; done
+				esac
+			done
+		fi
+	fi
+	# Private IPv6 addresses need NAT on the way to the Internet.
+	for network in $addresses; do
+		case "$network" in f[cd]*:*)
+			json_add_object ""
+			json_add_string type nat
+			json_add_string family ipv6
+			json_add_string src wan
+			json_add_string src_ip "$network"
+			json_add_string proto all
+			json_add_string target MASQUERADE
+			json_close_object
+		esac
+	done
+	json_close_array
+}
+
+service_started() { procd_set_config_changed firewall; }
+service_stopped() { procd_set_config_changed firewall; }
+
+service_triggers() {
+	local wan wan6
+	procd_add_reload_trigger dualguard
+	. /lib/functions/network.sh
+	network_find_wan wan true
+	network_find_wan6 wan6 true
+	procd_add_reload_interface_trigger "${wan:-wan}"
+	[ -z "$wan6" ] || [ "$wan6" = "$wan" ] || procd_add_reload_interface_trigger "$wan6"
+}

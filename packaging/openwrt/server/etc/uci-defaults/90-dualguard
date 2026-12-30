@@ -1,0 +1,48 @@
+#!/bin/sh
+# Creates the settings and the zone of the firewall at the first installation.
+
+if [ ! -s /etc/config/dualguard ]; then
+	touch /etc/config/dualguard
+	chmod 600 /etc/config/dualguard
+	# a private IPv6 network with 40 random bits, see RFC 4193
+	random=$(hexdump -n 5 -e '5/1 "%02x"' /dev/urandom)
+	prefix=fd$(echo "$random" | sed 's/^\(..\)\(....\)\(....\)$/\1:\2:\3/')
+	uci -q batch <<-UCI
+		set dualguard.server=server
+		set dualguard.server.enabled=0
+		set dualguard.server.issuer=VPN
+		set dualguard.server.port=51820
+		set dualguard.server.login_port=51821
+		add_list dualguard.server.address=10.99.0.1/24
+		add_list dualguard.server.address=$prefix::1/64
+		add_list dualguard.server.route=0.0.0.0/0
+		add_list dualguard.server.route=::/0
+		add_list dualguard.server.dns=10.99.0.1
+		set dualguard.server.session_lifetime=12h
+		set dualguard.server.open_firewall=1
+		set dualguard.server.web_port=8446
+		set dualguard.server.require_tpm=1
+		commit dualguard
+	UCI
+fi
+
+# After an update, a removed zone stays removed. dg0 can also be in another zone.
+if [ "$PKG_UPGRADE" != 1 ] && ! uci -q show firewall | grep -q "'dg0'"; then
+	uci -q batch <<-UCI
+		set firewall.dualguard=zone
+		set firewall.dualguard.name=dualguard
+		add_list firewall.dualguard.device=dg0
+		set firewall.dualguard.input=REJECT
+		set firewall.dualguard.output=ACCEPT
+		set firewall.dualguard.forward=REJECT
+		set firewall.dualguard_lan=forwarding
+		set firewall.dualguard_lan.src=dualguard
+		set firewall.dualguard_lan.dest=lan
+		set firewall.dualguard_wan=forwarding
+		set firewall.dualguard_wan.src=dualguard
+		set firewall.dualguard_wan.dest=wan
+		commit firewall
+	UCI
+fi
+
+exit 0

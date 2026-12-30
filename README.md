@@ -100,7 +100,7 @@ sudo rm /run/dualguard-server/sessions.json
 sudo systemctl start dualguard-server
 ```
 
-Für Session Smart Router gibt es ein [Plugin](ssr/README.md).
+Für Session Smart Router gibt es ein [Plugin](ssr/README.md), für OpenWrt [Pakete mit einer Seite in LuCI](packaging/openwrt/README.md).
 
 ## Passkeys
 
@@ -116,6 +116,7 @@ WebURL = https://vpn.example.com
 | `WebURL` | | Öffentliche Adresse der Anmeldeseite. Ohne sie gibt es keine Passkeys |
 | `WebListen` | `:443` | Adresse und Port, auf denen der Server lauscht |
 | `WebTLS` | `auto` | `auto` holt ein Zertifikat von Let's Encrypt und stimmt deren Nutzungsbedingungen zu. Dafür muss TCP 443 der Domain zu diesem Server führen. `off` ist für einen Reverse Proxy auf demselben Rechner. Zwei Pfade stehen für Zertifikat und Schlüssel |
+| `WebPort` | wie `WebListen` | Öffentlicher Port, falls ein Router einen anderen Port auf `WebListen` umleitet. Er steht dann in der Adresse für das [VPN über TLS](#vpn-über-tls) |
 
 Hinter einem Reverse Proxy sieht das so aus: `WebListen = 127.0.0.1:8443` und `WebTLS = off`.
 

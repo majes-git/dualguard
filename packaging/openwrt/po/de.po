@@ -1,0 +1,473 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+msgid "Passkeys in the browser"
+msgstr "Passkeys im Browser"
+
+msgid "Security keys"
+msgstr "Sicherheitsschlüssel"
+
+msgid "Security key"
+msgstr "Sicherheitsschlüssel"
+
+msgid "The user %s already exists."
+msgstr "Den Benutzer %s gibt es schon."
+
+msgid "The address %s is already in use."
+msgstr "Die Adresse %s ist schon vergeben."
+
+msgid "The address %s is outside of the networks of the VPN."
+msgstr "Die Adresse %s liegt außerhalb der Netze des VPN."
+
+msgid "The user also needs an address in the network of %s."
+msgstr "Der Benutzer braucht auch eine Adresse im Netz von %s."
+
+msgid "%s is not a valid address."
+msgstr "%s ist keine gültige Adresse."
+
+msgid "There is no free address left."
+msgstr "Es ist keine Adresse mehr frei."
+
+msgid "This user no longer exists."
+msgstr "Diesen Benutzer gibt es nicht mehr."
+
+msgid "Without passkeys, this user could not log in, because there is no TOTP."
+msgstr "Ohne Passkeys könnte sich dieser Benutzer nicht anmelden, weil er kein TOTP hat."
+
+msgid "The server is not running."
+msgstr "Der Server läuft nicht."
+
+msgid "The program was replaced, but the old one is still running. Restart the server."
+msgstr "Das Programm wurde ersetzt, aber das alte läuft noch. Starte den Server neu."
+
+msgid "Changed settings only apply after a restart of the server."
+msgstr "Geänderte Einstellungen gelten erst nach einem Neustart des Servers."
+
+msgid "The certificate %s has expired."
+msgstr "Das Zertifikat %s ist abgelaufen."
+
+msgid "The certificate %s expires soon."
+msgstr "Das Zertifikat %s läuft bald ab."
+
+msgid "There is no connection to the other server. Changes and sessions reach it later."
+msgstr "Es besteht keine Verbindung zum anderen Server. Änderungen und Sitzungen erreichen ihn später."
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Add"
+msgstr "Anlegen"
+
+msgid "Create"
+msgstr "Erstellen"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Delete…"
+msgstr "Löschen…"
+
+msgid "Scan this code with the WireGuard app, or import the file there. Whoever has one of them gets into the VPN."
+msgstr "Scanne diesen Code mit der WireGuard-App oder importiere dort die Datei. Wer eines von beiden hat, kommt ins VPN."
+
+msgid "Send the profile to the user over a secure channel. It is only available now, because the server does not keep the private key."
+msgstr "Schicke das Profil über einen sicheren Weg an den Benutzer. Es ist nur jetzt verfügbar, weil der Server den privaten Schlüssel nicht aufbewahrt."
+
+msgid "QR code for the WireGuard app"
+msgstr "QR-Code für die WireGuard-App"
+
+msgid "QR code for the authenticator app"
+msgstr "QR-Code für die Authenticator-App"
+
+msgid "Download %s"
+msgstr "%s herunterladen"
+
+msgid "Download profile"
+msgstr "Profil herunterladen"
+
+msgid "Authenticator app"
+msgstr "Authenticator-App"
+
+msgid "The user scans this code with an authenticator app. Do not send it together with the profile."
+msgstr "Der Benutzer scannt diesen Code mit einer Authenticator-App. Schicke ihn nicht zusammen mit dem Profil."
+
+msgid "Or type this secret:"
+msgstr "Oder dieses Geheimnis eintippen:"
+
+msgid "This user has no TOTP and needs a link to add a passkey."
+msgstr "Dieser Benutzer hat kein TOTP und braucht einen Link, um einen Passkey einzurichten."
+
+msgid "next free addresses"
+msgstr "nächste freie Adressen"
+
+msgid "Codes from an authenticator app (TOTP)"
+msgstr "Codes aus einer Authenticator-App (TOTP)"
+
+msgid "Only passkeys"
+msgstr "Nur Passkeys"
+
+msgid "WireGuard device without a second factor"
+msgstr "WireGuard-Gerät ohne zweiten Faktor"
+
+msgid "Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user."
+msgstr "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."
+
+msgid "Add user"
+msgstr "Benutzer anlegen"
+
+msgid "Add user…"
+msgstr "Benutzer anlegen…"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Every device needs its own user, because a new login ends the old session."
+msgstr "Jedes Gerät braucht einen eigenen Benutzer, denn eine neue Anmeldung beendet die alte Sitzung."
+
+msgid "Second factor"
+msgstr "Zweiter Faktor"
+
+msgid "Second factors"
+msgstr "Zweite Faktoren"
+
+msgid "Addresses"
+msgstr "Adressen"
+
+msgid "Separate several addresses with commas."
+msgstr "Mehrere Adressen mit Komma trennen."
+
+msgid "The name can have letters, digits and _ . @ -"
+msgstr "Im Namen sind Buchstaben, Ziffern und _ . @ - erlaubt."
+
+msgid "User %s"
+msgstr "Benutzer %s"
+
+msgid "like all: forbidden"
+msgstr "wie alle: verboten"
+
+msgid "like all: allowed"
+msgstr "wie alle: erlaubt"
+
+msgid "allowed"
+msgstr "erlaubt"
+
+msgid "forbidden"
+msgstr "verboten"
+
+msgid "Rules for second factors"
+msgstr "Regeln für zweite Faktoren"
+
+msgid "Save rules"
+msgstr "Regeln speichern"
+
+msgid "Show QR code"
+msgstr "QR-Code anzeigen"
+
+msgid "New secret…"
+msgstr "Neues Geheimnis…"
+
+msgid "Create a new secret for %s?"
+msgstr "Neues Geheimnis für %s erstellen?"
+
+msgid "The codes of the old one stop working at once and the session ends. The user has to scan the new QR code."
+msgstr "Die Codes des alten gelten sofort nicht mehr und die Sitzung endet. Der Benutzer muss den neuen QR-Code scannen."
+
+msgid "not set up"
+msgstr "nicht eingerichtet"
+
+msgid "Passkeys"
+msgstr "Passkeys"
+
+msgid "Create link"
+msgstr "Link erzeugen"
+
+msgid "Passkey for %s"
+msgstr "Passkey für %s"
+
+msgid "The user adds a passkey on this page. The link works once, for 24 hours or until the server restarts. Send it over a secure channel."
+msgstr "Auf dieser Seite richtet der Benutzer einen Passkey ein. Der Link gilt einmal, 24 Stunden lang oder bis zum Neustart des Servers. Schicke ihn über einen sicheren Weg."
+
+msgid "Delete passkeys…"
+msgstr "Passkeys löschen…"
+
+msgid "Delete the passkeys of %s?"
+msgstr "Passkeys von %s löschen?"
+
+msgid "The user can no longer log in with them."
+msgstr "Der Benutzer kann sich damit nicht mehr anmelden."
+
+msgid "Delete %s of %s?"
+msgstr "%s von %s löschen?"
+
+msgid "The user can no longer log in with it."
+msgstr "Der Benutzer kann sich damit nicht mehr anmelden."
+
+msgid "Status"
+msgstr "Status"
+
+msgid "End session"
+msgstr "Sitzung beenden"
+
+msgid "Connected from"
+msgstr "Verbunden von"
+
+msgid "Last handshake"
+msgstr "Letzter Handshake"
+
+msgid "none, WireGuard device"
+msgstr "keiner, WireGuard-Gerät"
+
+msgid "Disable…"
+msgstr "Sperren…"
+
+msgid "Disable %s?"
+msgstr "%s sperren?"
+
+msgid "The session ends and the user cannot log in until you enable them again. The profile and the second factors stay."
+msgstr "Die Sitzung endet und der Benutzer kommt nicht mehr ins VPN, bis du ihn entsperrst. Profil und zweiter Faktor bleiben erhalten."
+
+msgid "Disable"
+msgstr "Sperren"
+
+msgid "Enable"
+msgstr "Entsperren"
+
+msgid "Turn on the server"
+msgstr "Server einschalten"
+
+msgid "Reset…"
+msgstr "Zurücksetzen…"
+
+msgid "Reset %s?"
+msgstr "%s zurücksetzen?"
+
+msgid "For a lost device: the session ends, and the old profile and all second factors stop working. The user gets a new profile and a new QR code."
+msgstr "Für ein verlorenes Gerät: Die Sitzung endet, das alte Profil und alle zweiten Faktoren gelten nicht mehr. Der Benutzer bekommt ein neues Profil und einen neuen QR-Code."
+
+msgid "Reset"
+msgstr "Zurücksetzen"
+
+msgid "Remove…"
+msgstr "Entfernen…"
+
+msgid "Remove %s?"
+msgstr "%s entfernen?"
+
+msgid "The session ends and the profile stops working. This cannot be undone."
+msgstr "Die Sitzung endet und das Profil gilt nicht mehr. Das lässt sich nicht rückgängig machen."
+
+msgid "Remove"
+msgstr "Entfernen"
+
+msgid "disabled"
+msgstr "gesperrt"
+
+msgid "connected"
+msgstr "verbunden"
+
+msgid "not connected"
+msgstr "nicht verbunden"
+
+msgid "The server is not running. The log shows why."
+msgstr "Der Server läuft nicht. Den Grund zeigt das Protokoll."
+
+msgid "The server is off. Enter the public address of this router in the settings and turn it on."
+msgstr "Der Server ist aus. Trage in den Einstellungen die öffentliche Adresse dieses Routers ein und schalte ihn ein."
+
+msgid "Log"
+msgstr "Protokoll"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "Users"
+msgstr "Benutzer"
+
+msgid "Received / sent"
+msgstr "Empfangen / gesendet"
+
+msgid "Session ends"
+msgstr "Sitzung endet"
+
+msgid "never, WireGuard device"
+msgstr "nie, WireGuard-Gerät"
+
+msgid "Details…"
+msgstr "Details…"
+
+msgid "There are no users yet."
+msgstr "Es gibt noch keine Benutzer."
+
+msgid "Version %s, WireGuard: %s, running since %s"
+msgstr "Version %s, WireGuard: %s, läuft seit %s"
+
+msgid "WireGuard VPN with a second factor. Every user gets a profile for the DualGuard app and a QR code for an authenticator app."
+msgstr "WireGuard-VPN mit zweitem Faktor. Jeder Benutzer bekommt ein Profil für die DualGuard-App und einen QR-Code für eine Authenticator-App."
+
+msgid "This must be an address with a prefix length, such as 10.99.0.1/24."
+msgstr "Das muss eine Adresse mit Präfixlänge sein, zum Beispiel 10.99.0.1/24."
+
+msgid "This must be a duration such as 12h or 30m."
+msgstr "Das muss eine Dauer wie 12h oder 30m sein."
+
+msgid "DualGuard settings"
+msgstr "Einstellungen von DualGuard"
+
+msgid "Changes restart the server. Existing sessions go on."
+msgstr "Änderungen starten den Server neu. Bestehende Sitzungen laufen weiter."
+
+msgid "General"
+msgstr "Allgemein"
+
+msgid "TLS"
+msgstr "TLS"
+
+msgid "Advanced"
+msgstr "Erweitert"
+
+msgid "Public address"
+msgstr "Öffentliche Adresse"
+
+msgid "Name or address under which the clients reach this router from the Internet, without a port. It is part of every profile."
+msgstr "Name oder Adresse, unter der die Clients diesen Router aus dem Internet erreichen, ohne Port. Sie steht in jedem Profil."
+
+msgid "The server needs this address."
+msgstr "Der Server braucht diese Adresse."
+
+msgid "Name in the authenticator app"
+msgstr "Name in der Authenticator-App"
+
+msgid "The characters # and : are not allowed."
+msgstr "Die Zeichen # und : sind nicht erlaubt."
+
+msgid "Networks of the VPN"
+msgstr "Netze des VPN"
+
+msgid "Address of the router in the VPN with the prefix length. The clients get the other addresses. Existing users keep theirs."
+msgstr "Adresse des Routers im VPN mit Präfixlänge. Die übrigen Adressen bekommen die Clients. Vorhandene Benutzer behalten ihre."
+
+msgid "Networks for the clients"
+msgstr "Netze für die Clients"
+
+msgid "The clients send traffic for these networks through the VPN. 0.0.0.0/0 and ::/0 stand for everything. Without them, only the listed networks go through the VPN."
+msgstr "Den Verkehr zu diesen Netzen schicken die Clients durch das VPN. 0.0.0.0/0 und ::/0 stehen für alles. Ohne sie gehen nur die aufgeführten Netze durch das VPN."
+
+msgid "DNS servers for the clients"
+msgstr "DNS-Server für die Clients"
+
+msgid "The address of the router in the VPN is right for the DNS server of the router. If this is empty, the clients keep their own."
+msgstr "Für den DNS-Server des Routers gehört hier dessen Adresse im VPN hin. Ist das Feld leer, behalten die Clients ihre eigenen."
+
+msgid "Length of a session"
+msgstr "Dauer einer Sitzung"
+
+msgid "After this time, the users have to log in again."
+msgstr "Danach müssen sich die Benutzer neu anmelden."
+
+msgid "Open the ports in the firewall"
+msgstr "Ports in der Firewall öffnen"
+
+msgid "Lets in the ports of the VPN from the zone wan. What the VPN users may reach is up to the zone dualguard under Network → Firewall: by default the local network and the Internet, but not the router itself."
+msgstr "Lässt die Ports des VPN aus der Zone wan herein. Was die VPN-Benutzer erreichen, bestimmt die Zone dualguard unter Netzwerk → Firewall: anfangs das lokale Netz und das Internet, aber nicht den Router selbst."
+
+msgid "Needs a domain and a certificate for it, see the tab TLS. The users add passkeys after a login with a code."
+msgstr "Braucht eine Domain und ein Zertifikat dafür, siehe Reiter TLS. Die Benutzer richten Passkeys nach einer Anmeldung mit Code ein."
+
+msgid "Page for passkeys"
+msgstr "Seite für Passkeys"
+
+msgid "Without an entry, this is the public address. Passkeys belong to this domain. After a change, all users need new ones."
+msgstr "Ohne Eintrag ist das die öffentliche Adresse. Passkeys gehören zu dieser Domain. Nach einer Änderung brauchen alle Benutzer neue."
+
+msgid "This must be like https://vpn.example.com, without a port."
+msgstr "Das muss so aussehen wie https://vpn.example.com, ohne Port."
+
+msgid "Forbidden second factors"
+msgstr "Verbotene zweite Faktoren"
+
+msgid "Single users can have other rules. Codes from the authenticator app are always allowed."
+msgstr "Für einzelne Benutzer sind andere Regeln möglich. Codes aus der Authenticator-App sind immer erlaubt."
+
+msgid "Windows Hello only with a TPM"
+msgstr "Windows Hello nur mit TPM"
+
+msgid "The computer must prove that its key is in a TPM."
+msgstr "Der Computer muss nachweisen, dass sein Schlüssel in einem TPM liegt."
+
+msgid "VPN over TLS"
+msgstr "VPN über TLS"
+
+msgid "For clients in networks that block UDP. They then use TCP port 443."
+msgstr "Für Clients in Netzen, die UDP sperren. Sie benutzen dann TCP-Port 443."
+
+msgid "Local port"
+msgstr "Lokaler Port"
+
+msgid "The web interface of the router usually has port 443. The firewall therefore forwards port 443 of the public address to this port."
+msgstr "Port 443 belegt meist die Weboberfläche des Routers. Die Firewall leitet deshalb Port 443 der öffentlichen Adresse auf diesen Port um."
+
+msgid "Certificate"
+msgstr "Zertifikat"
+
+msgid "File with the certificate and its chain, for example from the package acme. If this is empty, the server gets a certificate for passkeys from Let’s Encrypt and accepts their terms of service."
+msgstr "Datei mit dem Zertifikat und seiner Kette, zum Beispiel vom Paket acme. Ist das Feld leer, holt der Server für Passkeys ein Zertifikat von Let’s Encrypt und stimmt deren Nutzungsbedingungen zu."
+
+msgid "Private key"
+msgstr "Privater Schlüssel"
+
+msgid "The certificate and the key belong together."
+msgstr "Zertifikat und Schlüssel gehören zusammen."
+
+msgid "Port of the VPN"
+msgstr "Port des VPN"
+
+msgid "Port for the login"
+msgstr "Port für die Anmeldung"
+
+msgid "UDP. It is part of every profile."
+msgstr "UDP. Er steht in jedem Profil."
+
+msgid "Both ports must differ."
+msgstr "Die beiden Ports müssen verschieden sein."
+
+msgid "Renewal of the post-quantum key"
+msgstr "Erneuerung des Post-Quanten-Schlüssels"
+
+msgid "Allow scripts of the clients"
+msgstr "Skripte der Clients erlauben"
+
+msgid "Clients may run the commands that their own administrators have entered on their computers."
+msgstr "Clients dürfen die Befehle ausführen, die ihre eigenen Administratoren auf ihren Computern eingetragen haben."
+
+msgid "Metric on Windows"
+msgstr "Metrik unter Windows"
+
+msgid "With 100, other networks usually come first, for example for DNS."
+msgstr "Mit 100 kommen andere Netze meist zuerst, zum Beispiel bei DNS."
+
+msgid "REST API"
+msgstr "REST-API"
+
+msgid "For other programs that manage the users. It needs a certificate, and a token from “dualguard-server token add NAME”. The firewall does not open the port to the Internet."
+msgstr "Für andere Programme, die die Benutzer verwalten. Sie braucht ein Zertifikat und ein Token von „dualguard-server token add NAME“. Die Firewall öffnet den Port nicht zum Internet."
+
+msgid "Port of the REST API"
+msgstr "Port der REST-API"
+
+msgid "DualGuard log"
+msgstr "Protokoll von DualGuard"
+
+msgid "Logins, refused attempts and messages of the server from the system log, which starts anew after a reboot of the router."
+msgstr "Anmeldungen, abgelehnte Versuche und Meldungen des Servers aus dem Systemprotokoll, das nach einem Neustart des Routers neu beginnt."
+
+msgid "Filter, for example a user"
+msgstr "Filtern, zum Beispiel nach einem Benutzer"
+
+msgid "DualGuard"
+msgstr "DualGuard"

@@ -267,6 +267,7 @@ type Server struct {
 	WebURL     string // public address of the web server for passkeys
 	WebListen  string
 	WebTLS     string   // "auto", "off", or the files with certificate and key
+	WebPort    uint16   // where clients reach WebListen, if a router forwards another port, or 0
 	Fallback   bool     // offer the VPN over TLS on WebListen
 	RequireTPM bool     // for new and stored keys of Windows Hello
 	Forbid     []string // second factors, see Factors
@@ -402,6 +403,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				},
 				"weblisten":  listen(&c.WebListen),
 				"webtls":     tlsMode(&c.WebTLS),
+				"webport":    port(&c.WebPort),
 				"fallback":   yesNo(&c.Fallback),
 				"requiretpm": yesNo(&c.RequireTPM),
 				"forbid2fa":  list(&c.Forbid, ParseFactor),
@@ -623,8 +625,14 @@ func (c *Server) FallbackURL() string {
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	// A reverse proxy has the usual port, whatever this server listens on.
-	if _, port, _ := net.SplitHostPort(c.WebListen); port != "443" && c.WebTLS != "off" {
+	_, port, _ := net.SplitHostPort(c.WebListen)
+	if c.WebTLS == "off" { // a reverse proxy has the usual port
+		port = "443"
+	}
+	if c.WebPort != 0 {
+		port = strconv.Itoa(int(c.WebPort))
+	}
+	if port != "443" {
 		host += ":" + port
 	}
 	return "https://" + host

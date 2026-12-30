@@ -270,11 +270,12 @@ func TestFallback(t *testing.T) {
 	k, _ := wgtypes.GeneratePrivateKey()
 	head := "[Server]\nPrivateKey = " + k.String() + "\nAddress = 10.9.0.1/29\nRoutes = 0.0.0.0/0\n"
 	for text, want := range map[string]string{
-		"Endpoint = vpn.example.com\n":                                                  "",
-		"Endpoint = vpn.example.com\nFallback = yes\n":                                  "https://vpn.example.com",
-		"Endpoint = 2001:db8::1\nFallback = yes\nWebListen = :8443\n":                   "https://[2001:db8::1]:8443",
-		"Endpoint = 203.0.113.1\nFallback = yes\nWebURL = https://vpn.example.com\n":    "https://vpn.example.com",
-		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8443\nWebTLS = off\n": "https://vpn.example.com",
+		"Endpoint = vpn.example.com\n":                                                   "",
+		"Endpoint = vpn.example.com\nFallback = yes\n":                                   "https://vpn.example.com",
+		"Endpoint = 2001:db8::1\nFallback = yes\nWebListen = :8443\n":                    "https://[2001:db8::1]:8443",
+		"Endpoint = 203.0.113.1\nFallback = yes\nWebURL = https://vpn.example.com\n":     "https://vpn.example.com",
+		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8443\nWebTLS = off\n":  "https://vpn.example.com",
+		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8446\nWebPort = 443\n": "https://vpn.example.com",
 	} {
 		c, err := ParseServer([]byte(head + text))
 		if err != nil || c.FallbackURL() != want {

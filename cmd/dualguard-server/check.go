@@ -197,6 +197,11 @@ func userLog(name string, args []string) error {
 
 // printLog shows the last messages of the server, or only those about a user.
 func printLog(user string, lines int) error {
+	if _, err := exec.LookPath("journalctl"); err != nil {
+		if path, err := exec.LookPath("logread"); err == nil {
+			return printSyslog(path, user, lines)
+		}
+	}
 	cmd := exec.Command("journalctl", "--unit="+unit, "--output=json", "--output-fields=MESSAGE", "--reverse", "--quiet", "--no-pager",
 		"--since=-"+strconv.Itoa(logDays)+"d")
 	var problems bytes.Buffer
@@ -225,6 +230,44 @@ func printLog(user string, lines int) error {
 		fmt.Println(entry)
 	}
 	return nil
+}
+
+// printSyslog does the same on OpenWrt, whose log is in memory.
+func printSyslog(logread, user string, lines int) error {
+	out, err := exec.Command(logread, "-e", unit+`\[`).Output()
+	if err != nil {
+		return fmt.Errorf("logread: %w", err)
+	}
+	entries := filterSyslog(string(out), user, lines)
+	if len(entries) == 0 {
+		fmt.Println("There are no messages in the system log.")
+	}
+	for _, entry := range entries {
+		fmt.Println(entry)
+	}
+	return nil
+}
+
+// filterSyslog returns the last max messages of lines such as
+// "Wed Dec 30 08:19:03 2026 daemon.err dualguard-server[1234]: max: logged in".
+func filterSyslog(log, user string, max int) (entries []string) {
+	for line := range strings.Lines(log) {
+		head, text, ok := strings.Cut(strings.TrimSpace(line), "]: ")
+		if len(head) < len(time.ANSIC) || !ok {
+			continue
+		}
+		at, err := time.Parse(time.ANSIC, head[:len(time.ANSIC)])
+		if err != nil || !strings.Contains(head, " "+unit+"[") {
+			continue
+		}
+		if user != "" {
+			if text, ok = strings.CutPrefix(text, user+": "); !ok {
+				continue
+			}
+		}
+		entries = append(entries, at.Format(time.DateTime)+"  "+text)
+	}
+	return entries[len(entries)-min(len(entries), max):]
 }
 
 // readLog returns at most max messages in the order of the journal.

@@ -38,6 +38,7 @@ KeyRenewal = 30s
 WebURL = https://vpn.example.com
 WebListen = :8443
 WebTLS = /etc/web.pem /etc/web.key
+WebPort = 4443
 Fallback = yes
 RequireTPM = no
 Forbid2FA = passkey, touch_id
