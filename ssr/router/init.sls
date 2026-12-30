@@ -10,7 +10,7 @@
 {% set pair = config.get("pair") %} {#- this node and the other one #}
 
 {% set interface = "dg" %} {#- of the SSR #}
-{#- Before 1.4.5 it was "dg". It stays so until a commit moves the interface. #}
+{#- Before 1.4.5 it was "dg". It stays so until the first commit after the update. #}
 {% set old_namespace = "dg" %}
 {% set namespace = config.get("namespace", old_namespace) %}
 {% set source = "salt://" ~ sls | replace(".", "/") %}
@@ -21,6 +21,7 @@
 {% set default_scripts = plugins ~ "/network-scripts/default/kni_namespace" %}
 {% set script_dir = plugins ~ "/network-scripts/host/" ~ interface %}
 {% set state_script = "/usr/local/libexec/dualguard-state" %}
+{% set script = "/usr/local/libexec/dualguard-interface" %}
 {% set command_dir = "/usr/local/libexec/dualguard" %}
 {% set command_file = plugins ~ "/command/128T-dualguard.yaml" %}
 {% set loaded = "/run/dualguard-server.loaded" %} {#- checksums of what the running server started with #}
@@ -195,11 +196,49 @@ dualguard server.conf:
       - service: dualguard-server
 {% endif %}
 
-{% for script in ["init", "startup", "shutdown"] %}
-{{ script_dir }}/{{ script }}:
-  file.symlink:
-    - target: {{ default_scripts }}/{{ script }}
+# The SSR keeps an existing interface on a commit and goes on calling the scripts
+# with the old namespace. So the namespace gets the new name together with all that
+# is in it, and the scripts of the SSR get the new name.
+{{ script }}:
+  file.managed:
+    - mode: "0755"
     - makedirs: True
+    - contents: |
+        #!/bin/sh
+        # Called as init, startup or shutdown by the SSR, by its own name by the server.
+        old={{ old_namespace }} new={{ namespace }} interface={{ interface }}
+        has() { ip netns exec $1 ip link show dev $interface >/dev/null 2>&1; }
+        rename() (
+            [ $old != $new ] && [ -e /run/netns/$old ] || exit 0
+            flock 9
+            if has $new; then
+                ip netns delete $old
+            elif has $old; then
+                [ ! -e /run/netns/$new ] || ip netns delete $new
+                touch /run/netns/$new &&
+                    mount --bind /run/netns/$old /run/netns/$new &&
+                    ip netns delete $old
+            fi
+        ) 9>/run/dualguard-interface.lock
+        rename
+        name=$(basename "$0")
+        [ "$name" != dualguard-interface ] || exit 0
+        for argument; do
+            shift
+            case $argument in
+            --namespace=$old | --namespace=$old:*) argument=--namespace=$new${argument#--namespace=$old} ;;
+            esac
+            set -- "$@" "$argument"
+        done
+        exec {{ default_scripts }}/$name "$@"
+
+{% for name in ["init", "startup", "shutdown"] %}
+{{ script_dir }}/{{ name }}:
+  file.symlink:
+    - target: {{ script }}
+    - makedirs: True
+    - require:
+      - file: {{ script }}
 {% endfor %}
 
 # The SSR calls this when the interface has been down for ten seconds. That
@@ -211,12 +250,11 @@ dualguard server.conf:
     - makedirs: True
     - contents: |
         #!/bin/sh
-        {%- if namespace != old_namespace %}
-        # After an update, the interface can still be in the old namespace.
-        ip -n {{ old_namespace }} link set {{ interface }} netns 1 2>/dev/null
-        {%- endif %}
-        {{ default_scripts }}/init "$@" || exit
+        {{ script_dir }}/init "$@" || exit
         systemctl is-enabled --quiet dualguard-server || exit 0
+        # A server that waits for the interface goes on by itself. A restart would
+        # make it wait from the beginning, each time the SSR calls this.
+        [ "$(systemctl is-active dualguard-server)" != activating ] || exit 0
         exec systemctl restart --no-block dualguard-server
 
 # The SSR takes the interface down when this prints "down". With two nodes, the
@@ -329,11 +367,7 @@ dualguard server.conf:
         ExecStartPre=/bin/sh -c 'sha256sum {{ binary }} {{ config_dir }}/local.conf /etc/systemd/system/dualguard-server.service >{{ loaded }}'
         # No RuntimeDirectory: systemd would delete the sessions in it on every restart.
         # After a commit, the interface can appear later than this service.
-        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ namespace }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
-        {%- if namespace != old_namespace %}
-        # Left over from an older version.
-        ExecStartPre=-/bin/sh -c '! ip netns exec {{ old_namespace }} true 2>/dev/null || ip netns delete {{ old_namespace }}'
-        {%- endif %}
+        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do {{ script }}; ip netns exec {{ namespace }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
         ExecStart=/usr/sbin/ip netns exec {{ namespace }} {{ binary }} run
         ExecReload={{ binary }} reload
         Restart=on-failure
@@ -356,6 +390,7 @@ dualguard-server:
     - require:
       - cmd: dualguard daemon-reload
       - file: {{ script_dir }}/monitoring
+      - file: {{ script }}
 
 # Starts the server, or restarts it when it runs with other files. Sessions
 # continue. --no-block: the interface may need this run to finish first.
@@ -378,6 +413,7 @@ dualguard-server:
 {% for path in [
   binary,
   state_script,
+  script,
   command_dir,
   script_dir,
   plugins ~ "/state/128T-dualguard.yaml",

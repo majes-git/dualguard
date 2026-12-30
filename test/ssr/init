@@ -1,5 +1,6 @@
 #!/bin/sh
-# Stands in for t128-kni-namespace-scripts: moves the interface into its namespace.
+# Stands in for t128-kni-namespace-scripts: init moves the interface into its
+# namespace, shutdown moves it back and deletes the namespace.
 for a; do
 	case $a in
 	--kni-interface=*) interface=${a#*=} ;;
@@ -9,6 +10,14 @@ for a; do
 	--namespace=*) namespace=${a#*=} namespace=${namespace%:*} ;;
 	esac
 done
+case $0 in
+*/startup) exit ;;
+*/shutdown)
+	ip -n "$namespace" link set "$interface" netns 1
+	ip netns pids "$namespace" | xargs -r kill -9
+	exec ip netns delete "$namespace"
+	;;
+esac
 ip netns add "$namespace" 2>/dev/null
 ip link set "$interface" netns "$namespace" 2>/dev/null
 ip -n "$namespace" address replace "$ip/$prefix" dev "$interface"

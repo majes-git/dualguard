@@ -189,18 +189,40 @@ old_version() {
 }
 new_version() { wait_for in_one ip netns exec dualguard ip link show dg0 && ! in_one ip netns exec dg true 2>/dev/null; }
 data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
-reinit() { in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7; }
+script() { in_one /etc/128technology/plugins/network-scripts/host/dg/$1 --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=$2:7; }
 settings=$(config "$(advanced Other)")
 old_version
 commit $one "$settings" >/dev/null
 apply $one
 in_one ssr-interface /tmp/generated.json node0 # the SSR makes the interface anew
+script reinit dualguard # the monitoring has seen that the server is gone
 new_version || fail "the server is not in the new namespace"
 old_version
 commit $one "$settings" >/dev/null
 apply $one
-reinit # the SSR keeps the interface
-new_version || fail "the interface is still in the old namespace"
+new_version || fail "the interface is still in the old namespace" # the SSR keeps it
+before=$(pid)
+for name in dg dualguard; do # and it can call the scripts with both names
+	script init $name
+	new_version || fail "init moves the interface out of the new namespace"
+done
+[[ $(pid) == "$before" ]] || fail "init restarts the server"
+in_one systemctl stop dualguard-server
+script reinit dg
+new_version || fail "the server is not back after reinit"
+in_one curl -sk -m 5 -o /dev/null https://169.254.141.6:8444/v1/users || fail "the interface does not work"
+in_one systemctl stop dualguard-server
+script shutdown dg
+in_one ip netns ls | has . && fail "the namespace is still there"
+in_one systemctl start --no-block dualguard-server
+sleep 2
+before=$(in_one systemctl show -p InvocationID dualguard-server)
+script startup dg
+in_one ip netns add dg # an empty one must not get in the way
+in_one ssr-interface /tmp/generated.json node0
+script reinit dg
+new_version || fail "the server does not start after a shutdown of the interface"
+[[ $(in_one systemctl show -p InvocationID dualguard-server) == "$before" ]] || fail "reinit interrupts a server that waits for the interface"
 in_one dualguard-server user list | has alice || fail "the user is gone"
 unchanged $one
 
