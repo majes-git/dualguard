@@ -189,7 +189,7 @@ manage init --endpoint $wan.3 --address 10.77.0.1/24 --routes 10.77.0.0/24,10.50
 manage user add router --out "$tmp/router.dgconf" >/dev/null
 sed -n 's/^TOTP = //p' "$tmp/server/server.conf" >"$tmp/totp"
 serve() { DUALGUARD_USERSPACE=1 DUALGUARD_CONFIG="$tmp/server/server.conf" DUALGUARD_SOCKET="$tmp/server/sock" DUALGUARD_STATE="$tmp/server/state" DUALGUARD_RUNTIME="$tmp/server/run" \
-	ip netns exec owc-server "$bin/dualguard-server" run 2>>"$tmp/server.log" & }
+	ip netns exec owc-server "$bin/dualguard-server" run 2>>"$tmp/server.log" & echo $! >"$tmp/server.pid"; }
 serve
 ip netns exec owc-server python3 -I -c '
 import http.server, socket, threading
@@ -205,7 +205,7 @@ def names():
         ok = q[12:end].startswith(b"\3srv\4corp\7example\0\0\1")
         s.sendto(q[:2] + (b"\x85\x80\0\1\0\1\0\0\0\0" if ok else b"\x85\x80\0\1\0\0\0\0\0\0") + q[12:end] + (b"\xc0\x0c\0\1\0\1\0\0\0\5\0\4\x0a\x32\0\1" if ok else b""), a)
 threading.Thread(target=names, daemon=True).start()
-http.server.ThreadingHTTPServer(("10.50.0.1", 80), H).serve_forever()' &
+http.server.ThreadingHTTPServer(("", 80), H).serve_forever()' &
 wait_for 10 manage status
 
 step "login with a code"
@@ -244,6 +244,28 @@ wait_for 40 status 'v["status"].get("state")' connected # by itself, without a c
 wait_for 20 office
 router 'cat /tmp/dnsmasq*.d/dualguard-client.conf'
 wait_for 15 router 'nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1'
+
+step "the server ends the session"
+manage kick router
+wait_for 20 grep -q 'session ended' "$tmp/server.log"
+# WireGuard tells the client only by its missing handshakes, after more than 3 minutes
+wait_for 300 router 'logread | grep -c "login with the hardware key" | grep -qx 2'
+wait_for 20 office
+
+step "all traffic through the VPN"
+printf '[Server]\nRoutes = 0.0.0.0/0\n' >"$tmp/server/local.conf"
+kill "$(cat "$tmp/server.pid")"
+sleep 2
+serve
+wait_for 10 manage status
+router /etc/init.d/dualguard restart # for the new routes
+wait_for 90 router 'ip rule | grep -q 32103'
+wait_for 80 status 'v["status"]["routes"]' "['0.0.0.0/0']"
+wait_for 20 office
+ip netns exec owc-server ip addr add 203.0.113.9/32 dev lo # only the VPN leads there
+[[ $(lan curl -s -m 5 http://203.0.113.9/) == 10.77.0.* ]] || fail "the Internet is not behind the VPN"
+router 'cat /tmp/dnsmasq*.d/dualguard-client.conf; nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1' || fail "no DNS"
+router 'ping -c 1 -W 3 203.0.113.9' >/dev/null || fail "the router itself has no Internet"
 
 step "without the YubiKey"
 monitor '{"execute":"device_del","arguments":{"id":"reader"}}' >/dev/null

@@ -2,33 +2,35 @@
 
 [Deutsch](README.md) | **English**
 
-The DualGuard server also runs on a router with OpenWrt (x86_64), and LuCI can manage it. There are three packages:
+The server and the client of DualGuard also run on a router with OpenWrt (x86_64) 25.12 and newer, and LuCI can manage them:
 
 | Package | Content |
 | --- | --- |
 | `dualguard-server` | Server, service, settings in `/etc/config/dualguard` and firewall zone |
 | `luci-app-dualguard` | Pages in LuCI under VPN → DualGuard |
 | `luci-i18n-dualguard-de` | German translation of these pages |
+| `dualguard` | Client, service, settings in `/etc/config/dualguard-client` and firewall zone |
+| `luci-app-dualguard-client` | Pages in LuCI under VPN → DualGuard client |
+| `luci-i18n-dualguard-client-de` | German translation of these pages |
+| `dualguard-updates` | Updates from the [repository](REPOSITORY.en.md), and the packages again after an upgrade of OpenWrt |
 
-OpenWrt 25.12 and newer needs the files that end in `.apk`, OpenWrt 24.10 those that end in `.ipk`.
+Server and client can run on the same router.
 
 ## Installation
 
-Copy the files to the router, for example with `scp -O *.apk root@192.168.1.1:/tmp/`. The router needs Internet access, because it downloads the kernel module `kmod-wireguard` itself.
+The [repository](REPOSITORY.en.md) is the easiest way and also brings updates. Without it, copy the files to the router, for example with `scp -O *.apk root@192.168.1.1:/tmp/`. The router needs Internet access, because it downloads the kernel modules `kmod-wireguard` and `kmod-usb-acm` itself.
 
 ```sh
-# OpenWrt 25.12
 apk update
-apk add --allow-untrusted /tmp/dualguard-server-*.apk /tmp/luci-app-dualguard-*.apk
-
-# OpenWrt 24.10
-opkg update
-opkg install /tmp/dualguard-server_*.ipk /tmp/luci-app-dualguard_*.ipk
+# server
+apk add --allow-untrusted /tmp/dualguard-server-*.apk /tmp/luci-app-dualguard-[0-9]*.apk
+# client
+apk add --allow-untrusted /tmp/dualguard-[0-9]*.apk /tmp/luci-app-dualguard-client-*.apk
 ```
 
-`--allow-untrusted` is necessary because the packages are not signed. Then log out of LuCI and in again, so that the new menu entry appears. For German pages, also install `luci-i18n-dualguard-de`.
+`--allow-untrusted` is necessary because single files are not signed. Then log out of LuCI and in again, so that the new menu entry appears. For German pages, also install `luci-i18n-dualguard-de` or `luci-i18n-dualguard-client-de`.
 
-## Setup
+## Setting up the server
 
 1. Under VPN → DualGuard → Settings, enter the public address of the router, tick “Turn on the server” and save.
 2. Under Users, add a user for every device. The page shows the profile together with the QR code for the authenticator app only at that moment. The QR code is available again later, the profile is not.
@@ -45,7 +47,33 @@ dualguard-server user add max-laptop
 
 All other commands from the [README](../../README.en.md) work as well. `logread -e dualguard-server` shows the log.
 
-## Firewall
+## Setting up the client
+
+1. On the server, add a user for the router and allow hardware keys for it: in LuCI under “Rules for second factors” of the user, or with `dualguard-server user 2fa NAME --allow hardware_key`.
+2. On the router, add the profile under VPN → DualGuard client and connect once with a TOTP code.
+3. Plug in the YubiKey and choose “Create key…”. The key is made in the YubiKey and does not leave it.
+4. Choose “Set up for the profile…” and confirm with a new code. The code used for the login is not accepted a second time.
+
+From then on, the router logs in by itself, also after a reboot and after the end of a session. Nobody has to enter anything or touch the YubiKey. “Disconnect” pauses that until you connect again. Without a hardware key, only the login with a code works.
+
+- **YubiKey:** It needs the PIV function and firmware 4.3 or newer. DualGuard uses the PIV slot 95 (retired 20) and leaves the common slots 9a to 9e alone. OTP and FIDO continue to work.
+- **ESP32-C3:** Such a board is a cheap replacement, and the page “ESP32-C3” writes the firmware. The [description of the firmware](../../firmware/esp32c3/README.en.md) has more about it.
+- **Unplugging:** A running session continues without the key until it expires. There is no new one until the key is back.
+- **Network behind the router:** At first, the zone `dgclient` lets `lan` into the VPN. The server only knows the address of the router, so the traffic gets NAT, and nobody in the VPN reaches the router or its network.
+- **DNS:** If all traffic goes through the VPN, the router asks the DNS servers of the VPN. Otherwise it asks them only for the domains in the settings.
+
+Without LuCI:
+
+```sh
+dualguard import router.dgconf
+dualguard up router
+dualguard hardware-key create
+dualguard hardware-key add
+```
+
+`dualguard hardware-key` shows the keys that are plugged in, `logread -e dualguard` the log.
+
+## Firewall of the server
 
 - **Incoming:** While the server runs, UDP 51820 and 51821 are open from the zone `wan`, and TCP 443 if passkeys or the VPN over TLS are on. The rules follow the settings. “Open the ports in the firewall” turns them off.
 - **TCP 443:** LuCI has this port. The server therefore listens on 8446, and the firewall forwards port 443 of the public address to it. LuCI stays available at the address in the LAN. If a port forward of your own already leads from 443 to another computer, only one of them works.
@@ -59,11 +87,14 @@ All other commands from the [README](../../README.en.md) work as well. `logread 
 | `/etc/config/dualguard` | Settings. At each start, the service writes them to the section `[Server]` of `local.conf` |
 | `/etc/dualguard/server.conf` | Keys and users. Settings that LuCI does not have, such as `PostUp`, belong in its section `[Server]` |
 | `/etc/dualguard/local.conf` | Made from the settings. Other sections such as `[Sync]` stay |
-| `/etc/dualguard/state` | Passkeys, Touch ID, Windows Hello, security keys and certificates |
+| `/etc/dualguard/state` | Passkeys, Touch ID, Windows Hello, security keys, hardware keys and certificates |
+| `/etc/config/dualguard-client` | Settings of the client |
+| `/etc/dualguard/profiles` | Profiles of the client |
+| `/etc/dualguard/hardware.json` | Profile that stays connected with the hardware key |
 
-Both places are part of the backup of LuCI and survive an update of OpenWrt. **The packages themselves have to be installed again after an update of OpenWrt**, because no package feed has them.
+All these files are part of the backup of LuCI and survive an update of OpenWrt. **The packages themselves are missing after an update of OpenWrt.** `dualguard-updates` gets them back from the [repository](REPOSITORY.en.md), otherwise you have to install them again.
 
-Removing the packages removes the service and the firewall zone. `/etc/config/dualguard` and `/etc/dualguard` stay.
+Removing the packages removes the service and the firewall zone. The files in `/etc/config` and `/etc/dualguard` stay.
 
 ## Limits
 
@@ -78,3 +109,5 @@ packaging/openwrt/build.sh 1.4.0                     # needs Docker and Go
 DIST=/tmp/next packaging/openwrt/build.sh 1.4.1
 sudo test/openwrt.sh openwrt/rootfs:x86-64-25.12.6 bin dist /tmp/next
 ```
+
+`test/openwrt-client.sh` runs OpenWrt in QEMU with an imitated YubiKey at the USB. The start of the script says where to get the kernels.
