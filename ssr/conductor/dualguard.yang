@@ -214,12 +214,20 @@ module dualguard {
                       client chooses.";
                 }
 
-                leaf-list forbid-2fa {
+                leaf-list forbidden-factor {
                     type enumeration {
-                        enum passkey;
-                        enum touch-id;
-                        enum windows-hello;
-                        enum security-key;
+                        enum passkey {
+                            description "Passkeys in the browser.";
+                        }
+                        enum touch-id {
+                            description "Touch ID on a Mac.";
+                        }
+                        enum windows-hello {
+                            description "Windows Hello.";
+                        }
+                        enum security-key {
+                            description "FIDO2 security keys.";
+                        }
                     }
                     description
                       "Second factors that users may not use, except for those with
