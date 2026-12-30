@@ -17,6 +17,8 @@ final class Model: ObservableObject {
 
     private var timer: Timer?
     private var polling = false
+    /// The last login that was due, see ipc.OnDemand.
+    private var asked: Int64 = 0
 
     func start() {
         poll()
@@ -42,6 +44,7 @@ final class Model: ObservableObject {
                 let canAdd = touchID && status?.active.map(self.touchIDProfiles.contains) == false
                 if canAdd != self.canAddTouchID { self.canAddTouchID = canAdd }
                 self.set(status)
+                self.logInOnDemand()
             }
         }
     }
@@ -262,6 +265,50 @@ final class Model: ObservableObject {
                              "Der Sicherheitsschlüssel ist eingerichtet. Er funktioniert für dieses Profil auch an anderen Computern."), style: .informational)
             }
         }
+    }
+
+    /// Asks for a login that is due, once and not in front of another question.
+    private func logInOnDemand() {
+        guard let status, let due = status.onDemand?.due, due > asked, let name = status.onDemand?.profile,
+              !busy, NSApp.modalWindow == nil, !needsNoLogin(name) else { return }
+        asked = due
+        logIn(name)
+    }
+
+    func setOnDemand(_ name: String, _ choice: OnDemandChoice) {
+        perform(Request(command: "on_demand", name: name, allow: choice != .off, mode: choice == .selected ? "selected" : nil), completion: report)
+    }
+
+    /// Adds the current network to the trusted or the selected ones, or removes it.
+    func setListed(_ network: Network, _ listed: Bool, selected: Bool) {
+        var name: String?
+        if listed {
+            // The name of the WLAN would need access to the location.
+            guard let text = askNetworkName(network, selected: selected) else { return }
+            name = text
+        }
+        perform(Request(command: "trust", name: name, allow: listed, network: network.id, mode: selected ? "selected" : nil), completion: report)
+    }
+
+    private func askNetworkName(_ network: Network, selected: Bool) -> String? {
+        let alert = NSAlert()
+        if selected {
+            alert.messageText = tr("Connect by itself in this network?", "In diesem Netz selbst verbinden?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will connect by itself there from the next time on. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort ab dem nächsten Mal von selbst. Gib ihm einen Namen.")
+        } else {
+            alert.messageText = tr("Trust this network?", "Diesem Netz vertrauen?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will not connect by itself there. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort nicht von selbst. Gib ihm einen Namen.")
+        }
+        alert.addButton(withTitle: selected ? tr("Add", "Hinzufügen") : tr("Trust", "Vertrauen"))
+        alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = selected ? "Hotel" : tr("Office", "Büro")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
     /// Whether the profile is for a common WireGuard server.

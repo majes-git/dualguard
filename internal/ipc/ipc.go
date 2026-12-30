@@ -51,7 +51,20 @@ const (
 	CmdExport        = "export"
 	CmdImportArchive = "import_archive"
 
+	// CmdOnDemand lets a profile connect by itself, or stops that. The Mode tells
+	// where. CmdTrust adds the current Network to the trusted ones or, in the
+	// mode OnDemandSelected, to the chosen ones, with an optional Name, or removes
+	// one. See Status.OnDemand.
+	CmdOnDemand = "on_demand"
+	CmdTrust    = "trust"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
+)
+
+// Where a profile connects by itself.
+const (
+	OnDemandForeign  = "" // everywhere but in trusted networks
+	OnDemandSelected = "selected"
 )
 
 // States of the client.
@@ -93,6 +106,8 @@ type Request struct {
 	Profile          string `json:"profile,omitempty"`
 	File             string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
 	Allow            bool   `json:"allow,omitempty"`
+	Network          string `json:"network,omitempty"`     // CmdTrust, ID
+	Mode             string `json:"mode,omitempty"`        // CmdOnDemand, CmdTrust
 	Key              []byte `json:"key,omitempty"`         // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`    // CmdRegisterBiometric
 	Attestation      []byte `json:"attestation,omitempty"` // CmdRegisterBiometric, proof from the TPM
@@ -140,7 +155,28 @@ type Details struct {
 	Disconnected int64    `json:"disconnected,omitempty"` // the last time
 }
 
+// OnDemand is about the profile that connects by itself.
+type OnDemand struct {
+	Profile  string    `json:"profile,omitempty"` // empty while it is off
+	Network  *Network  `json:"network,omitempty"` // the current one
+	Known    bool      `json:"known,omitempty"`   // the network can be trusted
+	Mode     string    `json:"mode,omitempty"`
+	Trusted  bool      `json:"trusted,omitempty"`  // the current network
+	Selected bool      `json:"selected,omitempty"` // the current network
+	Networks []Network `json:"networks,omitempty"` // all that are trusted
+	Chosen   []Network `json:"chosen,omitempty"`   // all for OnDemandSelected
+	// Due is not 0 if the profile needs a login now. The user interface asks for
+	// it once for every number.
+	Due int64 `json:"due,omitempty"`
+}
+
+type Network struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Status struct {
+	OnDemand      *OnDemand  `json:"on_demand,omitempty"`
 	State         string     `json:"state"`
 	Active        string     `json:"active,omitempty"`
 	Profiles      []string   `json:"profiles"`

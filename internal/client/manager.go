@@ -67,6 +67,9 @@ type Manager struct {
 	export  exportPermission
 	journal *journal
 	history *history
+
+	onDemand     *onDemand
+	stopOnDemand context.CancelFunc
 }
 
 // waitingLogin is a login that needs a signature from the user interface.
@@ -83,6 +86,10 @@ func NewManager(dir string) (*Manager, error) {
 	m := &Manager{dir: dir, state: ipc.Disconnected, journal: newJournal()}
 	m.history = loadHistory(m.historyPath())
 	m.createCommandsFile()
+	m.onDemand = loadOnDemand(m.onDemandPath())
+	var ctx context.Context
+	ctx, m.stopOnDemand = context.WithCancel(context.Background())
+	go m.runOnDemand(ctx)
 	return m, nil
 }
 
@@ -147,7 +154,12 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdDisconnect:
 		m.op.Lock()
 		m.disconnect(true, "disconnecting")
+		m.onDemand.stayQuiet()
 		m.op.Unlock()
+	case ipc.CmdOnDemand:
+		err = m.setOnDemand(req.Name, req.Mode, req.Allow)
+	case ipc.CmdTrust:
+		err = m.trust(req.Network, req.Name, req.Mode, req.Allow)
 	case ipc.CmdAllowExport:
 		err = m.allowExport(req)
 	case ipc.CmdExport:
@@ -287,6 +299,7 @@ func (m *Manager) edit(name, text string) error {
 		}
 	})
 	m.history.rename(name, p.Name)
+	m.onDemand.rename(name, p.Name)
 	return os.Remove(filepath.Join(m.dir, name+profileExt))
 }
 
@@ -332,6 +345,7 @@ func (m *Manager) remove(name string) error {
 		return noProfile(name)
 	}
 	m.history.remove(name)
+	m.onDemand.rename(name, "")
 	return err
 }
 
@@ -347,6 +361,7 @@ func (m *Manager) connect(name string, credential Credential) error {
 
 	// An old tunnel would carry the login traffic, so it has to go first.
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	return m.establish(p, name, credential)
 }
 
@@ -365,6 +380,7 @@ func (m *Manager) connectWithBrowser(name string) error {
 		return errors.New("a WireGuard server knows no passkeys, connect without one")
 	}
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
 	login, err := startBrowserLogin(withSteps(context.Background(), m.steps(name)), p)
 	if err != nil {
@@ -670,6 +686,7 @@ func (m *Manager) countEnd(name string) {
 
 // Close removes the tunnel when the service stops.
 func (m *Manager) Close() {
+	m.stopOnDemand()
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.disconnect(true, "disconnecting, because the service stops")
@@ -815,7 +832,7 @@ func (m *Manager) activeSteps() steps {
 func (m *Manager) status() *ipc.Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL, LastLog: m.journal.lastID()}
+	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL, LastLog: m.journal.lastID(), OnDemand: m.onDemand.status()}
 	if m.state != ipc.Disconnected {
 		st.Active = m.name
 	}
