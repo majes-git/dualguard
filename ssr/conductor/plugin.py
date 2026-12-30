@@ -33,6 +33,9 @@ INTERFACE = "dg"  # also its network namespace. The server has dg0 in there.
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
 # The addresses that DNS had for each endpoint, for commits while it does not answer.
 ADDRESS_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-addresses.json")
+# Exists while a router has the settings of the plugin. Without the data model, the
+# conductor could not read them, so the removal of the package keeps it then.
+CONFIGURED_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-configured")
 # Certificates and keys that the conductor made for the REST API, by router.
 CERTIFICATE_DIR = pathlib.Path("/etc/128technology/dualguard-certificates")
 CERTIFICATE_DAYS = 3650
@@ -393,6 +396,13 @@ def encrypted_certificate(name, s, asset, old):
 def generate_pillar(config):
     """Writes the settings of all nodes and returns the asset IDs with changes."""
     changed = []
+    try:
+        if any(NAME in router for router in config["config"]["authority"].get("router", [])):
+            CONFIGURED_FILE.touch()
+        elif CONFIGURED_FILE.exists():
+            CONFIGURED_FILE.unlink()
+    except OSError as err:
+        log.warning("%s: %s", CONFIGURED_FILE, err)
     resolve(config)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     settings = {router["name"]: s for router, s in enabled_routers(config)}

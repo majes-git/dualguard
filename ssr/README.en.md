@@ -140,6 +140,7 @@ These commands are in the PCLI of the conductor and in its GUI, under “Plugins
 | Command | Effect |
 |---|---|
 | `dualguard-check` | Version, certificate, connection to the other node and problems, like `dualguard-server check` |
+| `dualguard-add` | Adds a user and shows the profile and the TOTP secret once, also as a QR code |
 | `dualguard-log` | Last logins, refused attempts and ended sessions of a user on this node |
 | `dualguard-kick` | Ends the session. The user can log in again |
 | `dualguard-disable`, `dualguard-enable` | Locks a user out and ends the session, or lets the user in again |
@@ -147,6 +148,12 @@ These commands are in the PCLI of the conductor and in its GUI, under “Plugins
 | `dualguard-2fa-remove` | Removes one of them by its ID, or all with `all` |
 
 With two nodes, any of them will do for a change, the other one takes it over. Only `dualguard-log` and `dualguard-check` are about a single node. Showing something needs `config-read` for the router, the other commands need `config-write`. New commands appear after a restart of `128T` on the conductor.
+
+`dualguard-add` shows everything as text, because the commands offer no download:
+
+- **Profile:** Copy it into a file whose name ends with `.dgconf`. It contains the private key, which the server does not keep. If the output is lost, only `dualguard-server user reset NAME` on the router helps.
+- **TOTP:** The secret can be typed into any authenticator app. The whole QR code has to fit on the screen, so zoom out in the browser. On a dark background it is inverted, which not all apps can read.
+- **Handing over:** Send the profile and the TOTP over separate channels.
 
 ## HA router
 
@@ -162,7 +169,7 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 - **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor. They restart it, and existing sessions continue.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
-- **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers, `/etc/128technology/dualguard-certificates` on the conductor.
+- **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. The extension of the configuration goes away with the package. If `dualguard` was still configured at that time, it stays, so that the conductor can still read its configuration. In that case, delete `dualguard` from all routers, commit, remove `/var/model/plugins/dualguard.*`, `/var/nodejs/data/presentation/edit/plugins/dualguard*.json` and `/var/plugins/.dualguard.cache`, and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers, `/etc/128technology/dualguard-certificates` on the conductor.
 
 ## Migrating from TunSafe
 

@@ -132,6 +132,14 @@ says "has no keys" 2fa --user-name alice
 says "Failed: " 2fa-remove --user-name alice --key-id all
 says "Failed: .*nobody" disable --user-name nobody
 says "Failed: user-name is not valid" log --user-name=--lines
+
+says "Added carol with address" add --user-name carol
+secret=$(sed -n 's/^Secret: *//p' "$tmp/out")
+[[ $secret ]] && in_one grep -q "$secret" /etc/dualguard/server.conf || fail "wrong TOTP secret"
+grep -q "secret=$secret" "$tmp/out" && grep -q '^PrivateKey = ' "$tmp/out" && grep -q '██████████████' "$tmp/out" || { cat "$tmp/out"; fail "the access is incomplete"; }
+in_one sh -c '! find / -xdev -name "carol*" | grep .' || fail "the profile is still on the router"
+says "Failed: .*carol.*exists" add --user-name carol
+in_one dualguard-server user remove carol >/dev/null
 says "Failed: user-name is not valid" kick --user-name 'a;b'
 
 # A router without the package of the conductor gets the description of the commands from Salt.
@@ -307,5 +315,18 @@ apply $two
 in_two systemctl is-active --quiet dualguard-server && fail "the server still runs"
 in_two test ! -e /usr/local/sbin/dualguard-server -a ! -e /usr/local/libexec/dualguard -a -e /etc/128technology/plugins/command/128T-dualguard.yaml -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
 unchanged $two
+
+echo "== remove the package"
+model="/var/model/plugins/dualguard.yang /var/model/plugins/dualguard.yin /var/plugins/.dualguard.cache
+	/var/nodejs/data/presentation/edit/plugins/dualguard.json /var/nodejs/data/presentation/edit/plugins/dualguard-router.json"
+others="/etc/ssr-upgrade/external-packages.d/128T-dualguard /var/cache/salt/minion/files/plugins/dualguard/init.sls"
+docker start $one >/dev/null
+for box in $one $two; do # the SSR makes these copies when it starts
+	docker exec $box sh -c 'for f; do mkdir -p "$(dirname "$f")" && echo x >"$f"; done' - $model $others /var/model/plugins/other.yang
+done
 in_two rpm -e 128T-dualguard
+in_two sh -c 'for f; do test ! -e "$f" || { echo "$f"; exit 1; }; done' - $model $others || fail "leftovers of the package"
+in_two test -e /var/model/plugins/other.yang || fail "the model of another plugin is gone"
+in_one rpm -e 128T-dualguard | has "still in the configuration" || fail "no warning"
+in_one sh -c 'for f; do test -e "$f" || exit 1; done' - $model || fail "the model is gone in spite of the configuration"
 echo "== passed"

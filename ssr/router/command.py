@@ -16,6 +16,7 @@ SERVER = "/usr/local/sbin/dualguard-server"
 # The arguments, and the command line of the server.
 COMMANDS = {
     "dualguard-check": ([], ["check"]),
+    "dualguard-add": (["user-name"], ["user", "add", "{user-name}", "--show"]),
     "dualguard-log": (["user-name"], ["user", "log", "{user-name}"]),
     "dualguard-kick": (["user-name"], ["kick", "{user-name}"]),
     "dualguard-disable": (["user-name"], ["user", "disable", "{user-name}"]),

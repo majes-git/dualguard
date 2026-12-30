@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +34,8 @@ const usage = `Usage: dualguard-server COMMAND
   run                    run the server
   user add NAME [--address IP] [--out FILE]
                          add a user, write the profile and show the QR code
+  user add NAME --show [--address IP]
+                         the same, but show the profile instead of writing it
   user add NAME --wireguard [--address IP] [--out FILE]
                          add a device with the common WireGuard app. It has no
                          second factor and stays admitted until you disable or
@@ -385,9 +389,13 @@ func addUser(name string, args []string) error {
 	address := flags.String("address", "", "addresses in the VPN, by default the next free one")
 	out := flags.String("out", "", "file for the profile, by default named after the user")
 	device := flags.Bool("wireguard", false, "for the common WireGuard app, without a second factor")
+	show := flags.Bool("show", false, "show the profile instead of writing a file")
 	flags.Parse(args)
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if *show && (*device || *out != "") {
+		return errors.New("--show does not go together with --wireguard or --out")
 	}
 	if *out == "" {
 		*out = profileFile(name, *device)
@@ -401,12 +409,16 @@ func addUser(name string, args []string) error {
 	if *address != "" {
 		addresses = strings.Split(*address, ",")
 	}
-	if _, err := os.Stat(*out); err == nil {
+	if _, err := os.Stat(*out); err == nil && !*show {
 		return fmt.Errorf("%s already exists", *out)
 	}
 	u, err := createUser(name, addresses, second, factorRules{}, false)
 	if err != nil {
 		return err
+	}
+	if *show {
+		fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+		return errors.Join(showAccess(*out, u), reloadIfRunning())
 	}
 	if err := conf.WriteFile(*out, u.profile); err != nil {
 		return errors.Join(err, deleteUser(name))
@@ -420,6 +432,45 @@ func addUser(name string, args []string) error {
 		return err
 	}
 	return reloadIfRunning()
+}
+
+// showAccess is for the commands of the SSR, which can only show text. Nobody can
+// get the profile later, because the server does not keep the private key.
+func showAccess(file string, u *newUser) error {
+	_, query, _ := strings.Cut(u.totpURL, "?")
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("This is shown only once. Send the two parts to the user over separate channels.\n\n"+
+		"1. Profile, to save as %s:\n\n%s\n", file, bytes.TrimSpace(u.profile))
+	fmt.Printf("\n2. TOTP for the authenticator app\n\nSecret: %s\nURL:    %s\n", values.Get("secret"), u.totpURL)
+	qr, err := qrcode.New(u.totpURL, qrcode.Low)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\nIf the QR code does not fit on the screen, zoom out.\n\n%s", wideQR(qr.Bitmap()))
+	return nil
+}
+
+// wideQR draws a QR code with two characters for each module. Unlike the half
+// blocks of ToSmallString, a camera can also read it with the large line spacing
+// of the GUI of the SSR.
+func wideQR(bitmap [][]bool) string {
+	const border = 2 // of the 4 modules around the code, to save space
+	var b strings.Builder
+	for _, row := range bitmap[border : len(bitmap)-border] {
+		line := ""
+		for _, dark := range row[border:] {
+			if dark {
+				line += "██"
+			} else {
+				line += "  "
+			}
+		}
+		b.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	return b.String()
 }
 
 // printAccess tells the administrator what to do with a new profile.
