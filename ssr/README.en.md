@@ -146,7 +146,7 @@ These commands are in the PCLI of the conductor and in its GUI, under “Plugins
 | `dualguard-2fa` | Lists Touch ID, Windows Hello and security keys of a user with their IDs |
 | `dualguard-2fa-remove` | Removes one of them by its ID, or all with `all` |
 
-With two nodes, any of them will do for a change, the other one takes it over. Only `dualguard-log` and `dualguard-check` are about a single node. Showing something needs `config-read` for the router, the other commands need `config-write`. New commands appear after a restart of `128T` on the conductor. They are not tested on a real SSR yet.
+With two nodes, any of them will do for a change, the other one takes it over. Only `dualguard-log` and `dualguard-check` are about a single node. Showing something needs `config-read` for the router, the other commands need `config-write`. New commands appear after a restart of `128T` on the conductor.
 
 ## HA router
 

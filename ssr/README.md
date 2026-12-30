@@ -146,7 +146,7 @@ Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins�
 | `dualguard-2fa` | Listet Touch ID, Windows Hello und Sicherheitsschlüssel eines Benutzers mit ihrer ID auf |
 | `dualguard-2fa-remove` | Entfernt einen davon anhand der ID, oder mit `all` alle |
 
-Bei zwei Nodes reicht für Änderungen ein beliebiger, der andere übernimmt sie. Nur `dualguard-log` und `dualguard-check` gelten je Node. Ansehen darf die Zustände, wer für den Router `config-read` hat, für die übrigen Befehle braucht es `config-write`. Neue Befehle erscheinen nach dem Neustart von `128T` auf dem Conductor. Auf einem echten SSR sind sie noch nicht getestet.
+Bei zwei Nodes reicht für Änderungen ein beliebiger, der andere übernimmt sie. Nur `dualguard-log` und `dualguard-check` gelten je Node. Ansehen darf die Zustände, wer für den Router `config-read` hat, für die übrigen Befehle braucht es `config-write`. Neue Befehle erscheinen nach dem Neustart von `128T` auf dem Conductor.
 
 ## HA-Router
 
