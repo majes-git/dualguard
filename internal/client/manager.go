@@ -71,7 +71,8 @@ type Manager struct {
 	history *history
 
 	onDemand     *onDemand
-	stopOnDemand context.CancelFunc
+	hardware     *hardware
+	stopOnDemand context.CancelFunc // and hardware
 }
 
 // waitingLogin is a login that needs a signature from the user interface.
@@ -95,9 +96,11 @@ func NewManager(dir string) (*Manager, error) {
 	m.history = loadHistory(m.historyPath())
 	m.createCommandsFile()
 	m.onDemand = loadOnDemand(m.onDemandPath())
+	m.hardware = loadHardware(m.hardwarePath())
 	var ctx context.Context
 	ctx, m.stopOnDemand = context.WithCancel(context.Background())
 	go m.runOnDemand(ctx)
+	go m.runHardware(ctx)
 	return m, nil
 }
 
@@ -126,6 +129,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var names []string
 	var archive []byte
 	var skipped int
+	var hardware *ipc.Hardware
 	switch req.Command {
 	case ipc.CmdStatus:
 	case ipc.CmdImport:
@@ -144,7 +148,9 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 		if len(req.Signature) > 0 {
 			credential, err = m.signed(req)
 		}
-		if err == nil {
+		if req.Mode == ipc.WithHardware {
+			err = m.connectWithHardware(req.Name, req.Hardware)
+		} else if err == nil {
 			err = m.connect(req.Name, credential)
 		}
 	case ipc.CmdBiometric:
@@ -164,10 +170,19 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdLocal:
 		err = m.allowLocalNetwork(req.Name, req.Allow)
 	case ipc.CmdDisconnect:
+		m.hardware.yield(true)
 		m.op.Lock()
 		m.disconnect(true, "disconnecting")
 		m.onDemand.stayQuiet()
 		m.op.Unlock()
+	case ipc.CmdHardware:
+		hardware = m.hardwareStatus(req.Lang)
+	case ipc.CmdSetHardware:
+		err = m.setHardware(req.Name, req.Hardware)
+	case ipc.CmdGenerateHardware:
+		err = m.generateHardware(req)
+	case ipc.CmdRegisterHardware:
+		err = m.registerHardware(req)
 	case ipc.CmdOnDemand:
 		err = m.setOnDemand(req.Name, req.Mode, req.Allow)
 	case ipc.CmdTrust:
@@ -203,7 +218,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
 		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials, Log: entries,
-		Names: names, Skipped: skipped, Archive: archive,
+		Names: names, Skipped: skipped, Archive: archive, Hardware: hardware,
 	}
 }
 
@@ -312,6 +327,7 @@ func (m *Manager) edit(name, text string) error {
 	})
 	m.history.rename(name, p.Name)
 	m.onDemand.rename(name, p.Name)
+	m.hardware.rename(name, p.Name)
 	return os.Remove(filepath.Join(m.dir, name+profileExt))
 }
 
@@ -358,6 +374,7 @@ func (m *Manager) remove(name string) error {
 	}
 	m.history.remove(name)
 	m.onDemand.rename(name, "")
+	m.hardware.rename(name, "")
 	return err
 }
 
@@ -366,8 +383,9 @@ func (m *Manager) connect(name string, credential Credential) error {
 	if err != nil {
 		return err
 	}
-	if !m.op.TryLock() {
-		return errors.New("another operation is in progress")
+	m.hardware.yield(false)
+	if !m.lock() {
+		return errBusy
 	}
 	defer m.op.Unlock()
 
@@ -384,8 +402,8 @@ func (m *Manager) connectWithBrowser(name string) error {
 	if err != nil {
 		return err
 	}
-	if !m.op.TryLock() {
-		return errors.New("another operation is in progress")
+	if !m.lock() {
+		return errBusy
 	}
 	defer m.op.Unlock()
 	if p.WireGuard != nil {
@@ -431,8 +449,8 @@ func (m *Manager) startBiometricLogin(name string, key []byte) (message []byte, 
 	if err != nil {
 		return nil, nil, err
 	}
-	if !m.op.TryLock() {
-		return nil, nil, errors.New("another operation is in progress")
+	if !m.lock() {
+		return nil, nil, errBusy
 	}
 	defer m.op.Unlock()
 	if p.WireGuard != nil {
@@ -747,6 +765,7 @@ func (m *Manager) countEnd(name string) {
 // Close removes the tunnel when the service stops.
 func (m *Manager) Close() {
 	m.stopOnDemand()
+	m.hardware.yield(true)
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.disconnect(true, "disconnecting, because the service stops")

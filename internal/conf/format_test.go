@@ -41,6 +41,7 @@ WebTLS = /etc/web.pem /etc/web.key
 WebPort = 4443
 Fallback = yes
 RequireTPM = no
+RequireYubiKey = yes
 Forbid2FA = passkey, touch_id
 APIListen = :8444
 APITLS = /etc/api.pem /etc/api.key
@@ -63,7 +64,7 @@ Address = 10.9.0.2/32, fd00::2/128
 TOTP = ` + secrets[7] + `
 Disabled = yes
 Forbid2FA = security_key, windows_hello
-Allow2FA = passkey
+Allow2FA = passkey, hardware_key
 
 [User]
 Name = phone

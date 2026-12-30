@@ -39,13 +39,14 @@ const usage = `Usage: dualguard-server COMMAND
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
   user biometrics NAME [--remove ID|all]
-                         list the keys for Touch ID, Windows Hello and
-                         security keys, or delete one or all of them
+                         list the keys for Touch ID, Windows Hello, security
+                         keys and hardware keys, or delete one or all of them
   user 2fa NAME [--forbid LIST] [--allow LIST]
                          show or change the second factors that the user may not
                          use, or may use although Forbid2FA in [Server] forbids
                          them: passkey, touch_id, windows_hello, security_key.
-                         "none" removes the rule
+                         "none" removes the rule. hardware_key always needs
+                         --allow: it logs in a router without a person
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
@@ -292,6 +293,10 @@ SessionLifetime = 12h
 # Windows Hello needs a key in the TPM, and the TPM has to prove that. With "no",
 # computers without such a proof can also use it.
 #RequireTPM = yes
+# Routers can log in with a key in hardware, without a person. Only users with
+# "Allow2FA = hardware_key" may do that. "yes" accepts only keys with a proof that they
+# are in a YubiKey.
+#RequireYubiKey = no
 # Second factors that nobody may use, except for users with Allow2FA. TOTP always
 # stays, because setting up the others takes a code.
 #Forbid2FA = passkey, touch_id, windows_hello, security_key
@@ -587,7 +592,7 @@ func biometrics(name string, remove string) error {
 			continue
 		}
 		if len(u.Biometrics) == 0 {
-			fmt.Printf("%s has no keys for Touch ID, Windows Hello or security keys.\n", name)
+			fmt.Printf("%s has no keys for Touch ID, Windows Hello, security keys or hardware keys.\n", name)
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
@@ -596,6 +601,9 @@ func biometrics(name string, remove string) error {
 			kind := key.Kind
 			if kind == biometric.WindowsHello && !key.TPM {
 				kind += " (no TPM)"
+			}
+			if key.YubiKey {
+				kind += " (YubiKey)"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", key.ID, kind, key.Name, key.Added.Local().Format(time.DateTime))
 		}

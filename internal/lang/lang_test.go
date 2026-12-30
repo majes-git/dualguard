@@ -46,11 +46,13 @@ func TestTranslate(t *testing.T) {
 // translation. If it fails, add them to messages.
 func TestComplete(t *testing.T) {
 	files, _ := filepath.Glob("../client/*.go")
+	hardware, _ := filepath.Glob("../hwkey/*.go")
+	files = append(files, hardware...)
 	files = append(files, "../conf/wireguard.go", "../conf/commands.go", "../aeszip/aeszip.go")
 	verb := regexp.MustCompile(`%[-+#0-9.\[\]]*[a-z]`)
 	letters := regexp.MustCompile(`[a-z]{2}`)
 	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") || strings.HasSuffix(file, "localnet_windows.go") { // only logs its errors
+		if strings.HasSuffix(file, "_test.go") || strings.HasSuffix(file, "localnet_windows.go") || strings.HasSuffix(file, "virtual.go") { // only logs its errors
 			continue
 		}
 		source, err := os.ReadFile(file)

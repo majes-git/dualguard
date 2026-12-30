@@ -417,4 +417,13 @@ func TestForbiddenFactors(t *testing.T) {
 			t.Errorf("%+v: %q, %v", test, got, err)
 		}
 	}
+	for text, forbidden := range map[string]bool{"": true, "Allow2FA = hardware_key": false, "Allow2FA = passkey": true} {
+		c, err := ParseServer([]byte(server + user + text + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Users[0].Forbids(HardwareKey, c.Forbid); got != forbidden {
+			t.Errorf("%q: hardware keys are forbidden: %v", text, got)
+		}
+	}
 }

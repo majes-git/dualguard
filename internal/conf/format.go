@@ -53,6 +53,9 @@ func (c *Server) Format(secrets bool) []byte {
 	}
 	line("Fallback", formatYesNo(c.Fallback))
 	line("RequireTPM", formatYesNo(c.RequireTPM))
+	if c.RequireYubiKey {
+		line("RequireYubiKey", formatYesNo(true))
+	}
 	line("Forbid2FA", strings.Join(c.Forbid, ", "))
 	line("APIListen", c.APIListen)
 	line("APITLS", c.APITLS)

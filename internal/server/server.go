@@ -111,6 +111,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *b
 		return nil, fmt.Errorf("login port: %w", err)
 	}
 	biometrics.RequireTPM.Store(c.RequireTPM)
+	biometrics.RequireYubiKey.Store(c.RequireYubiKey)
 	s := &Server{
 		passkeys: passkeys, biometrics: biometrics, conf: c, dev: dev, login: login, file: sessions,
 		privateKey: key, publicKey: key.PublicKey(),
@@ -189,6 +190,7 @@ func (s *Server) Reload(c *conf.Server) error {
 		return err
 	}
 	s.biometrics.RequireTPM.Store(c.RequireTPM)
+	s.biometrics.RequireYubiKey.Store(c.RequireYubiKey)
 	return s.setUsers(c)
 }
 
@@ -569,6 +571,9 @@ func (s *Server) registerBiometric(u *user, req *proto.Request, now time.Time) *
 	if errors.Is(err, biometric.ErrNoTPM) {
 		log.Printf("%s: new biometric key refused: %v", u.Name, err)
 		return &proto.Response{Error: proto.ErrNoTPM}
+	} else if errors.Is(err, biometric.ErrNoYubiKey) {
+		log.Printf("%s: new hardware key refused: %v", u.Name, err)
+		return &proto.Response{Error: proto.ErrNoYubiKey}
 	} else if err != nil {
 		return &proto.Response{Error: proto.ErrBadRequest}
 	}

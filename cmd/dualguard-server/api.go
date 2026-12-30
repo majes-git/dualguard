@@ -84,7 +84,7 @@ func reloaded(running, next *conf.Server) *conf.Server {
 	if next.TunnelKey != (wgtypes.Key{}) {
 		c.TunnelKey = next.TunnelKey
 	}
-	c.RequireTPM, c.Forbid = next.RequireTPM, next.Forbid
+	c.RequireTPM, c.RequireYubiKey, c.Forbid = next.RequireTPM, next.RequireYubiKey, next.Forbid
 	c.Admin, c.Tokens, c.Users = next.Admin, next.Tokens, next.Users
 	return &c
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/majes-git/dualguard/internal/client"
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/fido"
+	"github.com/majes-git/dualguard/internal/hwkey"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
 	"github.com/majes-git/dualguard/internal/server"
@@ -439,6 +440,82 @@ func TestBiometricLogin(t *testing.T) {
 		t.Errorf("login with a removed key: %v", err)
 	}
 	unknown("after the removal")
+}
+
+func TestHardwareKeyLogin(t *testing.T) {
+	e := start(t, 42140)
+	hwkey.AddVirtual(hwkey.NewVirtual(5, 4, 3))
+	ctx := context.Background()
+	if _, err := hwkey.Find(""); !errors.Is(err, hwkey.ErrNoKey) {
+		t.Fatalf("before setting it up: %v", err)
+	}
+	key, err := hwkey.Generate(ctx, "", hwkey.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logIn := func() error {
+		login, err := client.StartBiometricLogin(ctx, &e.profile, key.Key)
+		if err != nil {
+			return err
+		}
+		_, err = client.Login(ctx, &e.profile, client.Credential{Biometric: login, Signature: must(key.Sign(login.Message))})
+		return err
+	}
+	register := func(attestation [][]byte) (string, []string) {
+		t.Helper()
+		s := e.login()
+		n := e.tunnel(s, s.PresharedKey)
+		defer n.Close()
+		got, err := request(n, s.Service, &proto.Request{
+			Type: proto.TypeRegisterBiometric, Token: s.Token, Code: totp.Code(secret, time.Now().Add(30*time.Second)),
+			KeyKind: biometric.HardwareKey, BiometricKey: key.Key, Device: "router", Attestation: attestation[0], AttestationChain: attestation[1],
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, s.Biometrics
+	}
+	if got, offered := register(key.Attestation); got != proto.ErrNoBiometric || slices.Contains(offered, biometric.HardwareKey) {
+		t.Fatalf("without a permission: %q, offered %q", got, offered)
+	}
+	allowed := *e.conf
+	user := *e.conf.Users[0]
+	user.Allow = []string{conf.HardwareKey}
+	allowed.Users = []*conf.User{&user}
+	allowed.RequireYubiKey = true
+	if err := e.server.Reload(&allowed); err != nil {
+		t.Fatal(err)
+	}
+	e.server.Expire(time.Now().Add(24 * time.Hour))
+	time.Sleep(time.Until(time.Now().Truncate(30 * time.Second).Add(30 * time.Second))) // for a new code
+	if got, offered := register(key.Attestation); got != proto.ErrNoYubiKey || !slices.Contains(offered, biometric.HardwareKey) {
+		t.Fatalf("with the certificate of nobody: %q, offered %q", got, offered)
+	}
+	checked, err := e.biometrics.Check(biometric.HardwareKey, key.Key, nil, nil, time.Now())
+	if err == nil {
+		t.Fatal("no proof was necessary")
+	}
+	allowed.RequireYubiKey = false
+	if err := e.server.Reload(&allowed); err != nil {
+		t.Fatal(err)
+	}
+	if checked, err = e.biometrics.Check(biometric.HardwareKey, key.Key, nil, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.biometrics.Add(user.PublicKey, checked, "router"); err != nil {
+		t.Fatal(err)
+	}
+	if err := logIn(); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	allowed.Users = e.conf.Users // the permission ends
+	if err := e.server.Reload(&allowed); err != nil {
+		t.Fatal(err)
+	}
+	var refused *client.ServerError
+	if err := logIn(); !errors.As(err, &refused) || !refused.Forbidden {
+		t.Errorf("login without a permission: %v", err)
+	}
 }
 
 func TestSecurityKeyLogin(t *testing.T) {

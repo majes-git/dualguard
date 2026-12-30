@@ -1,6 +1,7 @@
 // Package biometric keeps the public keys that confirm a login without a browser:
 // those of computers with their own biometrics, which are Macs with Touch ID and
-// Windows PCs with Windows Hello, and those of security keys like a YubiKey.
+// Windows PCs with Windows Hello, those of security keys like a YubiKey, and those
+// of hardware that is always plugged in and signs without a person.
 //
 // The private key never leaves the security chip of the computer or the security
 // key, which only signs after a check of the user. The server sends a challenge, and the signature
@@ -52,15 +53,18 @@ const (
 	// SecurityKey is a FIDO2 key, which works at any computer. It has a PIN or
 	// checks a finger. See package fido.
 	SecurityKey = conf.SecurityKey
+	// HardwareKey keys do not check a user. See package hwkey.
+	HardwareKey = conf.HardwareKey
 )
 
 // Kinds are those that the server accepts. The algorithm follows from the key.
-var Kinds = []string{TouchID, WindowsHello, SecurityKey}
+var Kinds = []string{TouchID, WindowsHello, SecurityKey, HardwareKey}
 
 var (
-	ErrNone   = errors.New("the user has no such key for biometrics")
-	ErrBadKey = errors.New("invalid key")
-	ErrNoTPM  = errors.New("no valid proof from the TPM")
+	ErrNone      = errors.New("the user has no such key for biometrics")
+	ErrBadKey    = errors.New("invalid key")
+	ErrNoTPM     = errors.New("no valid proof from the TPM")
+	ErrNoYubiKey = errors.New("no valid proof from a YubiKey")
 )
 
 // Key belongs to one account on one computer.
@@ -70,6 +74,8 @@ type Key struct {
 	Name      string    `json:"name"`       // of the computer
 	Added     time.Time `json:"added"`
 	TPM       bool      `json:"tpm,omitempty"` // WindowsHello: the TPM has proved that it has the key
+	// HardwareKey: the proof is valid that it is in a YubiKey.
+	YubiKey bool `json:"yubikey,omitempty"`
 	// SecurityKey: the ID by which the security key finds its private key.
 	Credential []byte `json:"credential,omitempty"`
 }
@@ -82,15 +88,16 @@ func (k *Key) ID() string {
 
 // Info describes a key for the administrator.
 type Info struct {
-	ID    string    `json:"id"`
-	Kind  string    `json:"kind"`
-	Name  string    `json:"name"`
-	Added time.Time `json:"added"`
-	TPM   bool      `json:"tpm,omitempty"` // proved for a key of WindowsHello
+	ID      string    `json:"id"`
+	Kind    string    `json:"kind"`
+	Name    string    `json:"name"`
+	Added   time.Time `json:"added"`
+	TPM     bool      `json:"tpm,omitempty"`     // proved for a key of WindowsHello
+	YubiKey bool      `json:"yubikey,omitempty"` // proved for a HardwareKey
 }
 
 func (k *Key) info() Info {
-	return Info{ID: k.ID(), Kind: k.Kind, Name: k.Name, Added: k.Added, TPM: k.TPM}
+	return Info{ID: k.ID(), Kind: k.Kind, Name: k.Name, Added: k.Added, TPM: k.TPM, YubiKey: k.YubiKey}
 }
 
 type Service struct {
@@ -99,10 +106,13 @@ type Service struct {
 	// RequireTPM refuses keys of WindowsHello without a proof, also those that are
 	// already here.
 	RequireTPM atomic.Bool
+	// RequireYubiKey does the same for HardwareKey.
+	RequireYubiKey atomic.Bool
 
 	file   string
 	secret []byte // for the challenges
 	root   *x509.Certificate
+	yubico *yubicoRoots
 
 	mu sync.Mutex
 	// keys by the public key of the user in base64, so that a new user with an
@@ -117,7 +127,7 @@ func New(file string, privateKey wgtypes.Key) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{file: file, secret: secret, root: tpmRoot, keys: map[string][]Key{}}
+	s := &Service{file: file, secret: secret, root: tpmRoot, yubico: yubico, keys: map[string][]Key{}}
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -191,7 +201,7 @@ func (s *Service) KindsOf(user wgtypes.Key) (kinds []string) {
 }
 
 // Check returns a new key if the server accepts it. The attestation is only for
-// WindowsHello and may be nil. The credential is only for a SecurityKey.
+// WindowsHello and HardwareKey and may be nil. The credential is only for a SecurityKey.
 func (s *Service) Check(kind string, publicKey, credential []byte, attestation *Attestation, now time.Time) (*Key, error) {
 	if !valid(kind, publicKey) || (kind == SecurityKey) != (len(credential) > 0) || len(credential) > maxCredential {
 		return nil, ErrBadKey
@@ -203,6 +213,13 @@ func (s *Service) Check(kind string, publicKey, credential []byte, attestation *
 			return nil, fmt.Errorf("%w: %w", ErrNoTPM, err)
 		}
 		key.TPM = err == nil
+	}
+	if kind == HardwareKey {
+		err := s.yubico.check(attestation, publicKey, now)
+		if err != nil && s.RequireYubiKey.Load() {
+			return nil, fmt.Errorf("%w: %w", ErrNoYubiKey, err)
+		}
+		key.YubiKey = err == nil
 	}
 	return key, nil
 }
@@ -300,7 +317,8 @@ func (s *Service) knows(user wgtypes.Key, publicKey []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.ContainsFunc(s.keys[user.String()], func(k Key) bool {
-		return k.Kind != SecurityKey && string(k.PublicKey) == string(publicKey) && (k.Kind != WindowsHello || k.TPM || !s.RequireTPM.Load())
+		return k.Kind != SecurityKey && string(k.PublicKey) == string(publicKey) && (k.Kind != WindowsHello || k.TPM || !s.RequireTPM.Load()) &&
+			(k.Kind != HardwareKey || k.YubiKey || !s.RequireYubiKey.Load())
 	})
 }
 
@@ -428,13 +446,11 @@ func valid(kind string, publicKey []byte) bool {
 	if err != nil {
 		return false
 	}
-	switch kind {
-	case TouchID, SecurityKey:
-		key, ok := key.(*ecdsa.PublicKey)
-		return ok && key.Curve == elliptic.P256()
-	case WindowsHello:
-		key, ok := key.(*rsa.PublicKey)
-		return ok && key.N.BitLen() >= 2048 && key.N.BitLen() <= 4096
+	switch key := key.(type) {
+	case *ecdsa.PublicKey:
+		return key.Curve == elliptic.P256() && (kind == TouchID || kind == SecurityKey || kind == HardwareKey)
+	case *rsa.PublicKey:
+		return key.N.BitLen() >= 2048 && key.N.BitLen() <= 4096 && (kind == WindowsHello || kind == HardwareKey)
 	}
 	return false
 }

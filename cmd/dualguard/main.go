@@ -36,6 +36,8 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   up [NAME] --passkey    connect, asks for the passkey in the browser
   up [NAME] --security-key
                          connect with a security key like a YubiKey
+  up [NAME] --hardware-key
+                         connect with the hardware key of this computer
   passkey [--code N]     add a passkey for the connected profile
   security-key [--code N]
                          add a security key for the connected profile
@@ -43,6 +45,14 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
                          connected profile from the server, passkeys stay
   reset-2fa --security-key
                          the same, confirmed with a security key instead of a code
+  hardware-key           list the keys in hardware that log in without a person,
+                         for example in a YubiKey that stays in a router
+  hardware-key create [--key ID] [--replace] [--management-key HEX]
+                         make a new key in this hardware
+  hardware-key add [--key ID] [--code N]
+                         add it for the connected profile, which then stays connected
+  hardware-key auto NAME|off
+                         keep a profile connected with it
   down                   disconnect
   on-demand NAME|off     connect by itself in networks that are not trusted
   on-demand NAME --selected
@@ -66,6 +76,8 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   up [NAME] --passkey    verbindet, fragt im Browser nach dem Passkey
   up [NAME] --security-key
                          verbindet mit einem Sicherheitsschlüssel wie einem YubiKey
+  up [NAME] --hardware-key
+                         verbindet mit dem Hardware-Schlüssel dieses Computers
   passkey [--code N]     richtet einen Passkey für das verbundene Profil ein
   security-key [--code N]
                          richtet einen Sicherheitsschlüssel für das verbundene Profil ein
@@ -73,6 +85,14 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
                          des verbundenen Profils vom Server, Passkeys bleiben
   reset-2fa --security-key
                          dasselbe, bestätigt mit einem Sicherheitsschlüssel statt Code
+  hardware-key           listet Schlüssel in Hardware auf, die sich ohne Mensch
+                         anmelden, zum Beispiel in einem YubiKey am Router
+  hardware-key create [--key ID] [--replace] [--management-key HEX]
+                         erzeugt in dieser Hardware einen neuen Schlüssel
+  hardware-key add [--key ID] [--code N]
+                         richtet ihn für das verbundene Profil ein, das dann verbunden bleibt
+  hardware-key auto NAME|off
+                         hält ein Profil damit verbunden
   down                   trennt die Verbindung
   on-demand NAME|off     verbindet sich in nicht vertrauten Netzen von selbst
   on-demand NAME --selected
@@ -183,6 +203,10 @@ func command(name string, args []string) error {
 		return addPasskey(args)
 	case "security-key":
 		return addSecurityKey(args)
+	case "hardware-key":
+		return hardwareKey(args)
+	case "api":
+		return passThrough(args)
 	case "reset-2fa":
 		return resetTwoFactor(args)
 	case "on-demand", "trust", "select", "forget":
@@ -278,6 +302,7 @@ func up(args []string) error {
 	code := flags.String("code", "", "")
 	passkey := flags.Bool("passkey", false, "")
 	securityKey := flags.Bool("security-key", false, "")
+	hardware := flags.Bool("hardware-key", false, "")
 	if err := parseFlags(flags, args); err != nil {
 		return err
 	}
@@ -296,6 +321,13 @@ func up(args []string) error {
 	}
 	if *securityKey {
 		return upWithSecurityKey(name)
+	}
+	if *hardware {
+		st, err := call(&ipc.Request{Command: ipc.CmdConnect, Mode: ipc.WithHardware, Name: name})
+		if err == nil {
+			printStatus(st)
+		}
+		return err
 	}
 	connect := func(code string) error {
 		st, err := call(&ipc.Request{Command: ipc.CmdConnect, Name: name, Code: code})
