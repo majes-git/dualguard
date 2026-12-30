@@ -7,7 +7,7 @@ for a; do
 	--kni-ip=*) ip=${a#*=} ;;
 	--kni-gateway=*) gateway=${a#*=} ;;
 	--kni-prefix-length=*) prefix=${a#*=} ;;
-	--namespace=*) namespace=${a#*=} namespace=${namespace%:*} ;;
+	--namespace=*) namespace=${a#*=} id=${namespace#*:} namespace=${namespace%:*} ;;
 	esac
 done
 case $0 in
@@ -18,7 +18,7 @@ case $0 in
 	exec ip netns delete "$namespace"
 	;;
 esac
-ip netns add "$namespace" 2>/dev/null
+ip netns add "$namespace" 2>/dev/null && ip netns set "$namespace" "$id"
 ip link set "$interface" netns "$namespace" 2>/dev/null
 ip -n "$namespace" address replace "$ip/$prefix" dev "$interface"
 ip -n "$namespace" link set "$interface" up

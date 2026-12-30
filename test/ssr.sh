@@ -8,7 +8,7 @@ set -euo pipefail
 image=$1 rpm=$(realpath "$2")
 [[ -z ${SSR_PACKAGES:-} ]] || SSR_PACKAGES=$(realpath "$SSR_PACKAGES")
 cd "$(dirname "$0")"
-tmp=$(mktemp -d) net=dualguard-ssr
+tmp=$(mktemp -d) net=dualguard-ssr${SSR_PACKAGES:+-packages}
 one=$net-1 two=$net-2
 cleanup() { docker rm -f $one $two >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true; }
 trap 'cleanup; rm -rf "$tmp"' EXIT
@@ -181,8 +181,9 @@ echo "== a version with the old name of the namespace is updated"
 old_version() {
 	in_one sed -i '/"namespace"/d' $data # like before a commit with the new version
 	apply $one
+	in_one systemctl stop dualguard-server
+	script shutdown dualguard
 	in_one ssr-interface /tmp/generated.json node0 dg
-	in_one ip netns delete dualguard
 	in_one systemctl restart dualguard-server
 	wait_for in_one ip netns exec dg ip link show dg0
 	unchanged $one
@@ -223,6 +224,27 @@ in_one ssr-interface /tmp/generated.json node0
 script reinit dg
 new_version || fail "the server does not start after a shutdown of the interface"
 [[ $(in_one systemctl show -p InvocationID dualguard-server) == "$before" ]] || fail "reinit interrupts a server that waits for the interface"
+before=$(pid)
+script reinit dualguard
+new_version && [[ $(pid) == "$before" ]] || fail "reinit restarts a server that works"
+
+echo "== a namespace with a wrong ID is replaced"
+in_one sh -c 'systemctl stop dualguard-server
+	ip -n dualguard link set dg netns 1 && ip netns delete dualguard
+	ip netns add dualguard && ip netns set dualguard 5 && ip link set dg netns dualguard
+	systemctl start dualguard-server'
+new_version || fail "the server does not start"
+script reinit dualguard
+wait_for in_one ip netns exec dualguard ip link show dg0
+in_one ip netns ls | has -x "dualguard (id: 7)" || { in_one ip netns ls; fail "the ID is still wrong"; }
+in_one curl -sk -m 5 -o /dev/null https://169.254.141.6:8444/v1/users || fail "the interface does not work"
+
+echo "== links do not lead to the scripts of the SSR"
+in_one sh -c 'cd /etc/128technology/plugins/network-scripts/host/dg && ln -sf init reinit && ln -sf shutdown monitoring
+	sha256sum ../../default/kni_namespace/* /usr/local/libexec/dualguard-interface >/tmp/sums'
+apply $one
+in_one sh -c 'cd /etc/128technology/plugins/network-scripts/host/dg && ! [ -L reinit ] && ! [ -L monitoring ] && sha256sum -c --quiet /tmp/sums' ||
+	fail "a script of the SSR was overwritten"
 in_one dualguard-server user list | has alice || fail "the user is gone"
 unchanged $one
 

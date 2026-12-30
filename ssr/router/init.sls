@@ -201,6 +201,7 @@ dualguard server.conf:
 # is in it, and the scripts of the SSR get the new name.
 {{ script }}:
   file.managed:
+    - follow_symlinks: False # a link could lead to the scripts of the SSR
     - mode: "0755"
     - makedirs: True
     - contents: |
@@ -221,6 +222,7 @@ dualguard server.conf:
             fi
         ) 9>/run/dualguard-interface.lock
         rename
+        id=
         name=$(basename "$0")
         [ "$name" != dualguard-interface ] || exit 0
         for argument; do
@@ -228,9 +230,30 @@ dualguard server.conf:
             case $argument in
             --namespace=$old | --namespace=$old:*) argument=--namespace=$new${argument#--namespace=$old} ;;
             esac
+            case $argument in
+            --namespace=$new:*) id=${argument##*:} ;;
+            esac
             set -- "$@" "$argument"
         done
-        exec {{ default_scripts }}/$name "$@"
+        # The SSR gives the namespace an ID and seems to look for the interface there.
+        # Its script does not notice a wrong ID, so then it has to make a new namespace.
+        # The server must not keep the present one alive, because it can block the ID.
+        running=
+        if [ "$name" = init ] && [ -n "$id" ] && [ -e /run/netns/$new ] &&
+            ! ip netns list | grep -qx "$new (id: $id)"; then
+            ! systemctl is-active --quiet dualguard-server || running=yes
+            systemctl stop dualguard-server
+            ip -n $new link set $interface netns 1 2>/dev/null
+            has $new || ip netns delete $new
+            for _ in 1 2 3 4 5; do # the kernel frees the ID a little later
+                ip netns list-id | grep -q "^nsid $id " || break
+                sleep 1
+            done
+        fi
+        {{ default_scripts }}/$name "$@"
+        result=$?
+        [ -z "$running" ] || systemctl start --no-block dualguard-server
+        exit $result
 
 {% for name in ["init", "startup", "shutdown"] %}
 {{ script_dir }}/{{ name }}:
@@ -246,6 +269,7 @@ dualguard server.conf:
 # scripts.
 {{ script_dir }}/reinit:
   file.managed:
+    - follow_symlinks: False # a link could lead to the scripts of the SSR
     - mode: "0755"
     - makedirs: True
     - contents: |
@@ -255,12 +279,15 @@ dualguard server.conf:
         # A server that waits for the interface goes on by itself. A restart would
         # make it wait from the beginning, each time the SSR calls this.
         [ "$(systemctl is-active dualguard-server)" != activating ] || exit 0
+        # The server also survives when only the interface was down.
+        [ "$({{ script_dir }}/monitoring)" != up ] || exit 0
         exec systemctl restart --no-block dualguard-server
 
 # The SSR takes the interface down when this prints "down". With two nodes, the
 # other one then gets the clients.
 {{ script_dir }}/monitoring:
   file.managed:
+    - follow_symlinks: False # a link could lead to the scripts of the SSR
     - mode: "0755"
     - makedirs: True
     - contents: |
