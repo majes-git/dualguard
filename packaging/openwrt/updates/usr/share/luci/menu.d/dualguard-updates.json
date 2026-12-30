@@ -1,0 +1,8 @@
+{
+	"admin/vpn/dualguard-updates": {
+		"title": "DualGuard updates",
+		"order": 59,
+		"action": { "type": "view", "path": "dualguard-updates/updates" },
+		"depends": { "acl": [ "dualguard-updates" ] }
+	}
+}

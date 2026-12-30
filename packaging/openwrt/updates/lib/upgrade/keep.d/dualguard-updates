@@ -1,0 +1,11 @@
+# The repository with its key, and what installs the packages again. This list and those
+# of the other packages stay as well, for one more upgrade before that is done.
+/etc/apk/keys/dualguard.pem
+/etc/apk/repositories
+/etc/config/dualguard-updates
+/etc/dualguard-updates/
+/etc/init.d/dualguard-updates
+/etc/rc.d/S99dualguard-updates
+/lib/upgrade/dualguard-updates.sh
+/lib/upgrade/keep.d/*dualguard*
+/usr/libexec/dualguard-updates
