@@ -46,7 +46,7 @@ func TestTranslate(t *testing.T) {
 // translation. If it fails, add them to messages.
 func TestComplete(t *testing.T) {
 	files, _ := filepath.Glob("../client/*.go")
-	files = append(files, "../conf/wireguard.go", "../conf/commands.go")
+	files = append(files, "../conf/wireguard.go", "../conf/commands.go", "../aeszip/aeszip.go")
 	verb := regexp.MustCompile(`%[-+#0-9.\[\]]*[a-z]`)
 	letters := regexp.MustCompile(`[a-z]{2}`)
 	for _, file := range files {

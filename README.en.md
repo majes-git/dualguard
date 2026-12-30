@@ -87,6 +87,8 @@ The users then log in again. Their profiles stay the same. Only [WireGuard devic
 
 `reload` only applies users, API tokens, the access to the management UI and `RequireTPM`. Other changes need a restart.
 
+`config` shows the configuration that the running server uses, in the format of `server.conf`. It includes the settings from `local.conf` and all default values. Changes that still need a restart do not appear yet. Keys, TOTP secrets and hashes are shown as `(hidden)`, `config --secrets` shows them too.
+
 **Restart and upgrade:** Existing sessions continue, even while a new package is installed. The new process takes over the session keys from `/run/dualguard-server/sessions.json` and contacts the clients on its own. They only notice a short interruption. They receive new `Routes`, `DNS` and `MTU` values at the next login. Users have to log in again after a reboot of the machine, when `Port` or the first address in `Address` changes, and when their own entry was changed. `kick NAME` ends a single session. To end all of them:
 
 ```sh
@@ -355,9 +357,18 @@ sudo dualguard passkey       # sets up a passkey while connected
 sudo dualguard security-key  # sets up a security key while connected
 sudo dualguard status
 sudo dualguard down
+sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
 ```
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.
+
+## Backing up and moving profiles
+
+“Export…” in the main window (the symbol with the arrow on macOS) and `sudo dualguard export FILE.zip` save all profiles in a ZIP file. It has their secret keys, too. So an administrator has to confirm the export, and the file is encrypted with AES-256. The password needs at least 12 characters. The names of the profiles stay readable without it.
+
+The client imports this file again, and ZIP files from the WireGuard apps as well. It leaves out what is already there. If another profile has the same name, the new one gets a number. To unpack the file by hand, use 7-Zip for example. The tools that come with Windows and macOS may not know AES in ZIP files.
+
+Touch ID and Windows Hello belong to the device and are not part of the export, and neither is `commands.conf`.
 
 ## Client on Windows and macOS
 
@@ -379,9 +390,21 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 **Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
 
+**On demand:** A profile can connect without a click as soon as the computer is in another network, either everywhere but in trusted networks or only in selected ones. The setting is off at first, and only one profile can have it.
+
+- If the profile needs a second factor, the app asks for it, for example with Touch ID or Windows Hello. **Until you confirm, the traffic does not go through the VPN.** Common WireGuard profiles connect without a question.
+- With “In other networks”, nothing happens in trusted networks, such as at home or in the office. Use “Trust the current network” for them.
+- With “Only in selected networks”, the profile only connects where you have ticked “Connect in the current network”. **Everywhere else, the traffic does not go through the VPN.**
+- You set both while the computer is in the network. It applies from the next time on.
+- When the computer comes to a trusted network or leaves the selected ones, the client ends a connection that has started on demand, and logs out of the server. A connection that you have started yourself stays, and so does any connection in networks whose router it cannot recognize.
+- The question only comes when the server is reachable, so in guest networks often after their login page. If you cancel it or disconnect, the client stays quiet until the next network. When a session ends, the app asks again.
+- The client recognizes a network by the IP and hardware address of its router, not by the name of the WLAN. So it needs no access to your location, another WLAN with the same name counts as another network, and it also works with a cable. With a new router or at another site, you have to add the network again. Somebody who knows the hardware address of the router can imitate it.
+- Networks without an IPv4 router do not start a connection.
+- `dualguard on-demand` shows the networks, `dualguard forget NAME` removes one. `dualguard on-demand NAME --selected`, `trust` and `select` are the settings of the window. On Linux, on demand only works with WireGuard profiles, because there is no app that asks for the second factor.
+
 **Log:** It is hidden at first, and the bottom of the window lets you show it. “Clear” only removes the lines so far from the window, until the app starts again. The log file stays as it is. It has the steps of connecting and disconnecting, for example the kind of login, DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 
-“About DualGuard…” in the menu of the apps and `dualguard version` on Linux show the version, the WireGuard version in use and the link to this repository.
+“About DualGuard…” in the menu of the apps and, on Linux, `dualguard version` and `dualguard-server version` show the version, the WireGuard version in use and the link to this repository.
 
 ## Language
 

@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import LocalAuthentication
+import UniformTypeIdentifiers
 
 /// The state of the service and everything the user can do with it. Used on
 /// the main thread only.
@@ -16,6 +17,8 @@ final class Model: ObservableObject {
 
     private var timer: Timer?
     private var polling = false
+    /// The last login that was due, see ipc.OnDemand.
+    private var asked: Int64 = 0
 
     func start() {
         poll()
@@ -41,6 +44,7 @@ final class Model: ObservableObject {
                 let canAdd = touchID && status?.active.map(self.touchIDProfiles.contains) == false
                 if canAdd != self.canAddTouchID { self.canAddTouchID = canAdd }
                 self.set(status)
+                self.logInOnDemand()
             }
         }
     }
@@ -263,6 +267,50 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Asks for a login that is due, once and not in front of another question.
+    private func logInOnDemand() {
+        guard let status, let due = status.onDemand?.due, due > asked, let name = status.onDemand?.profile,
+              !busy, NSApp.modalWindow == nil, !needsNoLogin(name) else { return }
+        asked = due
+        logIn(name)
+    }
+
+    func setOnDemand(_ name: String, _ choice: OnDemandChoice) {
+        perform(Request(command: "on_demand", name: name, allow: choice != .off, mode: choice == .selected ? "selected" : nil), completion: report)
+    }
+
+    /// Adds the current network to the trusted or the selected ones, or removes it.
+    func setListed(_ network: Network, _ listed: Bool, selected: Bool) {
+        var name: String?
+        if listed {
+            // The name of the WLAN would need access to the location.
+            guard let text = askNetworkName(network, selected: selected) else { return }
+            name = text
+        }
+        perform(Request(command: "trust", name: name, allow: listed, network: network.id, mode: selected ? "selected" : nil), completion: report)
+    }
+
+    private func askNetworkName(_ network: Network, selected: Bool) -> String? {
+        let alert = NSAlert()
+        if selected {
+            alert.messageText = tr("Connect by itself in this network?", "In diesem Netz selbst verbinden?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will connect by itself there from the next time on. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort ab dem nächsten Mal von selbst. Gib ihm einen Namen.")
+        } else {
+            alert.messageText = tr("Trust this network?", "Diesem Netz vertrauen?")
+            alert.informativeText = tr("DualGuard recognizes the network by its router (\(network.id)) and will not connect by itself there. Give it a name.",
+                                       "DualGuard erkennt das Netz an seinem Router (\(network.id)) und verbindet sich dort nicht von selbst. Gib ihm einen Namen.")
+        }
+        alert.addButton(withTitle: selected ? tr("Add", "Hinzufügen") : tr("Trust", "Vertrauen"))
+        alert.addButton(withTitle: tr("Cancel", "Abbrechen"))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = selected ? "Hotel" : tr("Office", "Büro")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+
     /// Whether the profile is for a common WireGuard server.
     func needsNoLogin(_ name: String) -> Bool { status?.wireguard?.contains(name) == true }
 
@@ -374,15 +422,81 @@ final class Model: ObservableObject {
 
     func importProfile() {
         let panel = NSOpenPanel()
-        panel.message = tr("Choose a DualGuard profile (.dualguard) or a WireGuard configuration (.conf).",
-                           "Wähle ein DualGuard-Profil (.dualguard) oder eine WireGuard-Konfiguration (.conf).")
+        panel.message = tr("Choose a DualGuard profile (.dualguard), a WireGuard configuration (.conf) or an export (.zip).",
+                           "Wähle ein DualGuard-Profil (.dualguard), eine WireGuard-Konfiguration (.conf) oder einen Export (.zip).")
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { importProfile(url) }
     }
 
+    private let unreadable = ServiceError(code: "other", message: tr("The file cannot be read.", "Die Datei ist nicht lesbar."))
+
+    /// Saves all profiles in a ZIP file with a password.
+    func exportProfiles() {
+        let title = tr("Export profiles", "Profile exportieren")
+        let hint = tr("The ZIP file will contain all profiles with their secret keys. Choose a password for it.",
+                      "Die ZIP-Datei enthält alle Profile mit ihren geheimen Schlüsseln. Wähle ein Passwort dafür.")
+        guard let password = askArchivePassword(title, hint: hint, isNew: true) else { return }
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "dualguard-\(day.string(from: Date())).zip"
+        panel.allowedContentTypes = [.zip]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let ticket = newTicket()
+        do {
+            guard try allowExport(ticket) else { return }
+        } catch {
+            report(error as? ServiceError)
+            return
+        }
+        performForResponse(Request(command: "export", key: ticket, password: password)) { response in
+            guard let archive = response.archive, response.error == nil else { return self.report(response.error ?? .notRunning) }
+            do {
+                try archive.write(to: url, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            } catch {
+                return self.report(ServiceError(code: "other", message: error.localizedDescription))
+            }
+            self.show(tr("The profiles are exported. DualGuard and apps like Keka or 7-Zip can open the file, the Finder may not be able to.",
+                         "Die Profile sind exportiert. DualGuard und Apps wie Keka oder 7-Zip können die Datei öffnen, der Finder möglicherweise nicht."),
+                      style: .informational)
+        }
+    }
+
+    /// Asks for the password until it is right or the user gives up.
+    private func importArchive(_ data: Data, password: String?) {
+        guard data.count <= 90 << 10 else {
+            return report(ServiceError(code: "other", message: tr("The ZIP file is too large.", "Die ZIP-Datei ist zu groß.")))
+        }
+        performForResponse(Request(command: "import_archive", password: password, archive: data)) { response in
+            if let error = response.error, error.code == "password" {
+                let hint = password == nil ? tr("Enter the password of the ZIP file.", "Gib das Passwort der ZIP-Datei ein.") : errorText(error)
+                if let next = askArchivePassword(tr("Import profiles", "Profile importieren"), hint: hint, isNew: false) {
+                    self.importArchive(data, password: next)
+                }
+                return
+            }
+            if let error = response.error { return self.report(error) }
+            let names = response.names ?? []
+            var text = tr("Imported profiles: \(names.count)", "Importierte Profile: \(names.count)")
+            if !names.isEmpty { text += " (" + names.joined(separator: ", ") + ")" }
+            if let skipped = response.skipped, skipped > 0 { text += "\n" + tr("Already there: \(skipped)", "Schon vorhanden: \(skipped)") }
+            if let ignored = response.ignored, !ignored.isEmpty {
+                text += "\n" + tr("These settings are ignored: ", "Diese Einstellungen werden ignoriert: ") + ignored.joined(separator: ", ")
+            }
+            self.show(text, style: .informational)
+        }
+    }
+
     func importProfile(_ url: URL) {
+        if url.pathExtension.lowercased() == "zip" {
+            guard let data = try? Data(contentsOf: url) else { return report(unreadable) }
+            return importArchive(data, password: nil)
+        }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            report(ServiceError(code: "other", message: tr("The file cannot be read.", "Die Datei ist nicht lesbar.")))
+            report(unreadable)
             return
         }
         performForResponse(Request(command: "import", profile: text, file: url.lastPathComponent)) { response in

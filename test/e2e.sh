@@ -128,6 +128,12 @@ reach6 || fail "lan is not reachable with IPv6"
 ran "PreUp PostUp dualguard"
 in_server "$bin/dualguard-server" status
 
+step "the running configuration"
+in_server "$bin/dualguard-server" config | tee "$tmp/shown"
+grep -qx "APIListen = 203.0.113.1:8444" "$tmp/shown" || fail "the local settings are missing"
+grep -E "^(PrivateKey|PresharedKey|TOTP|Hash) = " "$tmp/shown" | grep -v "(hidden)$" && fail "a secret is not hidden"
+in_server "$bin/dualguard-server" config --secrets | grep -qxF "$(grep -m1 ^PrivateKey "$DUALGUARD_CONFIG")" || fail "the key is missing"
+
 step "German texts"
 german() { LC_ALL=de_DE.UTF-8 "$bin/dualguard" "$@" 2>&1 | tee "$tmp/german"; }
 german status
