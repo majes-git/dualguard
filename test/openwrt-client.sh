@@ -273,8 +273,8 @@ if [[ -z ${QUICK:-} ]]; then
 step "the server ends the session"
 manage kick router
 wait_for 20 grep -q 'session ended' "$tmp/server.log"
-# WireGuard tells the client only by its missing handshakes, after more than 3 minutes
-wait_for 300 router 'logread | grep -c "login with the hardware key" | grep -qx 2'
+# The server tells the client, which logs in again by itself
+wait_for 20 router 'logread | grep -c "login with the hardware key" | grep -qx 2'
 wait_for 20 office
 fi
 

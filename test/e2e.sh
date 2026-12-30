@@ -212,9 +212,28 @@ sleep 11 # the client renews its key with the new server
 reach || fail "lan is not reachable after a renewal with the new server"
 grep "renewing the key" "$tmp/client.log" && echo "(a renewal had to be repeated)"
 
-step "kicked users are out"
+noticed() { # SECONDS MESSAGE
+	local start=$SECONDS
+	until "$bin/dualguard" status | tee "$tmp/status" | grep -q "State: *login required"; do
+		((SECONDS - start < $1)) || { cat "$tmp/status"; fail "the client did not notice the end of its session in $1 seconds"; }
+		sleep 0.2
+	done
+	grep -q "$2" "$tmp/status" || { cat "$tmp/status"; fail "expected \"$2\""; }
+	echo "noticed after about $((SECONDS - start)) s"
+}
+
+step "kicked users are out, and their client knows at once"
 in_server "$bin/dualguard-server" kick e2e | grep -q "Ended the session of e2e" || fail "no confirmation"
+noticed 3 "the administrator has ended the session"
 reach && fail "lan is reachable after kick"
+
+step "the client also notices if the message is lost"
+"$bin/dualguard" up e2e --code "$(code 1)" >/dev/null || { sleep 31; "$bin/dualguard" up e2e --code "$(code 1)" >/dev/null; }
+sleep 1
+in_server iptables -I OUTPUT -o dg0 -j DROP
+in_server "$bin/dualguard-server" kick e2e
+noticed 50 "the session has ended"
+in_server iptables -D OUTPUT -o dg0 -j DROP
 
 step "removed users cannot log in"
 in_server "$bin/dualguard-server" user remove e2e
@@ -240,6 +259,7 @@ head -1 <<<"$created" | python3 -I -c 'import json, sys; print(json.load(sys.std
 reach || fail "lan is not reachable as a user of the API"
 [[ $(api "$token" GET users/e2e) == *'"connected":true'* ]] || fail "the API does not show the connection"
 expect 204 "$(api "$token" DELETE users/e2e/session)"
+noticed 3 "the administrator has ended the session"
 reach && fail "lan is reachable after the API ended the session"
 old=$(code)
 expect 200 "$(api "$token" POST users/e2e/totp)"
@@ -251,6 +271,7 @@ step "a reset replaces all credentials"
 reach || fail "lan is not reachable before the reset"
 reset=$(api "$token" POST users/e2e/reset)
 expect 200 "$reset"
+noticed 3 "the administrator has ended the session"
 reach && fail "lan is reachable after the reset"
 refused "$(code)" "does not respond" # the old profile with the new secret
 head -1 <<<"$reset" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/reset.dgconf"

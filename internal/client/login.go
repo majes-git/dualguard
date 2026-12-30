@@ -42,10 +42,11 @@ type ServerError struct {
 	Code       string // see package proto, or ErrClock
 	RetryAfter int    // seconds
 	Forbidden  bool   // the administrator does not allow this second factor
+	Kicked     bool   // the administrator has ended the session
 }
 
 func loginError(resp *proto.Response, now time.Time) *ServerError {
-	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter, Forbidden: resp.Forbidden}
+	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter, Forbidden: resp.Forbidden, Kicked: resp.Kicked}
 	if e.Code == proto.ErrWrongCode && resp.Time != 0 && now.Sub(time.Unix(resp.Time, 0)).Abs() >= maxClockSkew {
 		e.Code = ErrClock
 	}
@@ -80,6 +81,9 @@ func (e *ServerError) Error() string {
 	case proto.ErrNoCode:
 		return "this profile needs a passkey instead of a code"
 	case proto.ErrNoSession:
+		if e.Kicked {
+			return "the administrator has ended the session"
+		}
 		return "the session has ended"
 	case proto.ErrVersion:
 		return "client and server versions do not match"
@@ -296,6 +300,11 @@ func (w *path) login(ctx context.Context, endpoint netip.AddrPort, req *proto.Re
 		return nil, err
 	}
 	defer tunnel.Close()
+	return exchange(ctx, tunnel, req, timeout)
+}
+
+// exchange sends a request through a login tunnel.
+func exchange(ctx context.Context, tunnel *wg.Netstack, req *proto.Request, timeout time.Duration) (*proto.Response, error) {
 	if !tunnel.WaitForHandshake(ctx, timeout) {
 		return nil, errNoHandshake
 	}

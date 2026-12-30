@@ -104,6 +104,7 @@ var messages = []struct{ english, german string }{
 		"Touch ID, Windows Hello und Sicherheitsschlüssel sind für dieses Profil vom Server entfernt"},
 	{"this profile needs a passkey instead of a code", "dieses Profil braucht einen Passkey statt eines Codes"},
 	{"the session has ended", "die Sitzung ist beendet"},
+	{"the administrator has ended the session", "der Administrator hat die Sitzung beendet"},
 	{"client and server versions do not match", "die Versionen von Client und Server passen nicht zusammen"},
 	{"the server refused the request (*)", "der Server hat die Anfrage abgelehnt ($1)"},
 	{"the server does not respond", "der Server antwortet nicht"},

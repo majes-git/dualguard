@@ -278,7 +278,7 @@ func (s *Server) drain() {
 	defer s.mu.Unlock()
 	s.closing = true
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		busy := time.Since(s.answered) < lingerTime
+		busy := time.Since(s.answered) < lingerTime || s.leaving > 0
 		for _, u := range s.users {
 			busy = busy || u.busy
 		}

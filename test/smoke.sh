@@ -26,6 +26,15 @@ ClientCommands = yes\
 ClientMetric = 100/' "$DUALGUARD_CONFIG"
 serve() { "$server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pid=$!; sleep 2; }
 serve
+ended() { # SECONDS REASON, after the server has ended the session
+	local start=$SECONDS
+	until status=$("$client" status) && grep -q "State: *login required" <<<"$status"; do
+		((SECONDS - start < $1)) || { echo "FAILED: the client did not notice the end of its session in $1 seconds"; exit 1; }
+		sleep 0.2
+	done
+	grep -q "$2" <<<"$status" || { echo "FAILED: expected $2, got $status"; exit 1; }
+	echo "noticed after about $((SECONDS - start)) s"
+}
 web() { curl --noproxy '*' -sS --max-time 3 "http://${1:-10.99.0.1}/" | grep hello; }
 
 "$client" import "$tmp/smoke.dgconf"
@@ -117,6 +126,16 @@ kill $pid; wait $pid || true; serve # a new server accepts the code again
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "0.0.0.0/0"
 web
 sleep 2; metric; web
+echo "the server ends the session"
+echo now >"$DUALGUARD_CONFIG.kick"
+ended 4 "the administrator has ended the session"
+if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+kill $pid; wait $pid || true; serve
+"$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" >/dev/null
+web; sleep 1
+echo "the same, but the message is lost"
+echo silent >"$DUALGUARD_CONFIG.kick"
+ended 60 "the session has ended"
 "$client" down; sleep 1
 "$client" status
 "$client" remove smoke

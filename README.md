@@ -52,6 +52,8 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 
 `check` zeigt Version, Laufzeit, Zertifikate und die Verbindung zum anderen Server eines Paars. Darunter stehen Probleme, zum Beispiel ein abgelaufenes Zertifikat, eine Änderung, die noch einen Neustart braucht, oder ein altes Programm, das nach einem Update weiterläuft. Gibt es welche, ist der Exit-Code 1.
 
+**Sitzung beenden:** Beendet `kick`, `user disable`, `user reset` oder `user remove` eine Sitzung, meldet der Server das dem Client durch den Tunnel, bevor er ihn sperrt. Der Client zeigt dann sofort, dass eine neue Anmeldung nötig ist. Geht die Meldung verloren, fragt der Client nach rund 30 Sekunden am Anmeldeport nach. Dafür müssen Server und Client neuer als Version 1.4.6 sein, sonst dauert es gut drei Minuten. Nach `kick` darf sich der Benutzer neu anmelden, ein Router mit [Hardware-Schlüssel](packaging/openwrt/README.md) tut das von selbst. `user disable` sperrt ihn dauerhaft.
+
 `user log NAME` zeigt die letzten Anmeldungen, abgelehnten Versuche und beendeten Sitzungen eines Benutzers aus dem Journal, höchstens 30 Tage alt. `--lines 50` zeigt mehr als die üblichen 20 Zeilen. Jeder Server eines Paars kennt nur seine eigenen Meldungen.
 
 `user disable` sperrt einen Benutzer: Seine Sitzung endet, und er kommt nicht mehr ins VPN. Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten und gelten nach `user enable` wieder. In `server.conf` steht dafür `Disabled = yes` beim Benutzer.

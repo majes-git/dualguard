@@ -54,6 +54,8 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 
 `check` shows the version, the time of the start, the certificates and the connection to the other server of a pair. Below, it lists problems, for example an expired certificate, a change that still needs a restart, or an old program that is still running after an update. If there are any, the exit code is 1.
 
+**Ending a session:** When `kick`, `user disable`, `user reset` or `user remove` ends a session, the server tells the client through the tunnel before it locks it out. The client then shows at once that a new login is required. If that message is lost, the client asks at the login port after about 30 seconds. This needs a server and a client newer than version 1.4.6, otherwise it takes more than three minutes. After `kick`, the user can log in again, and a router with a [hardware key](packaging/openwrt/README.en.md) does so by itself. `user disable` locks the user out for good.
+
 `user log NAME` shows the last logins, refused attempts and ended sessions of a user from the journal, at most 30 days old. `--lines 50` shows more than the usual 20 lines. Each server of a pair only has its own messages.
 
 `user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys, Touch ID, Windows Hello and security keys stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.

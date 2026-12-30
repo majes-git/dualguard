@@ -774,7 +774,15 @@ func (m *Manager) Close() {
 
 // watch renews the key and notices when a new login is required. In that case
 // the tunnel stays, so that nothing leaks until the user decides.
-func (m *Manager) watch(ctx context.Context, s *Session, t tunnel) {
+func (m *Manager) watch(connection context.Context, s *Session, t tunnel) {
+	ctx, cancel := context.WithCancel(connection)
+	defer cancel()
+	go func() {
+		if ended := s.waitForEnd(ctx, t); ended != nil && ctx.Err() == nil {
+			cancel() // before the new state, which nothing here may change anymore
+			m.requireLogin(connection, toIPC(ended))
+		}
+	}()
 	interval := time.Duration(s.RenewEvery) * time.Second
 	renewAt := time.Now().Add(interval)
 	tls := s.Path.TLS

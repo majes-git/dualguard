@@ -61,6 +61,8 @@ type session struct {
 	received, sent uint64    // at the last sign of the client, only in a pair
 	handshake      time.Time // the last one at that time
 	silent         time.Time // since when it does not answer, or zero
+
+	watcher *watcher // the client waits for the end of the session, or nil
 }
 
 type Server struct {
@@ -75,6 +77,7 @@ type Server struct {
 	login                 *wg.Netstack
 	file                  string // for the sessions, may be empty
 	closing               bool
+	leaving               int              // peers that still get to know the end of their session
 	answered              time.Time        // last answer to a client
 	checked               time.Time        // last look at the endpoints
 	keysTried             time.Time        // last call of tryKeys
@@ -150,7 +153,7 @@ func (s *Server) Expire(now time.Time) {
 	defer s.mu.Unlock()
 	for _, u := range s.users {
 		if u.session != nil && !u.WireGuard && !now.Before(u.session.expires) {
-			s.endSession(u, "expired")
+			s.endSession(u, expired)
 		}
 	}
 	if s.onChange != nil {
@@ -172,9 +175,7 @@ func (s *Server) endSession(u *user, reason string) {
 	if u.session == nil {
 		return
 	}
-	if err := s.dev.RemovePeer(u.session.publicKey); err != nil {
-		log.Printf("%s: removing peer: %v", u.Name, err)
-	}
+	s.dismiss(u, reason)
 	if !u.WireGuard {
 		s.ended[u.PublicKey] = s.after(u.session.updated)
 	}
@@ -204,7 +205,7 @@ func (s *Server) setTunnelKey(key wgtypes.Key) error {
 		return nil
 	}
 	for _, u := range s.users {
-		s.endSession(u, "new TunnelKey")
+		s.endSession(u, newTunnelKey)
 	}
 	if err := s.dev.Configure(key, s.conf.Port, 0); err != nil {
 		return err
@@ -236,7 +237,7 @@ func (s *Server) setUsers(c *conf.Server) error {
 			u = old
 			u.User = cu // what is forbidden may differ
 		} else if old != nil {
-			s.endSession(old, "user changed")
+			s.endSession(old, userChanged)
 		}
 		next[cu.PublicKey] = u
 	}
@@ -256,9 +257,9 @@ func (s *Server) setUsers(c *conf.Server) error {
 	}
 	for key, old := range s.users {
 		if next[key] == nil {
-			reason := "user removed"
+			reason := userRemoved
 			if slices.ContainsFunc(disabled, func(u *conf.User) bool { return u.PublicKey == key }) {
-				reason = "user disabled"
+				reason = userDisabled
 			}
 			s.endSession(old, reason)
 			if err := s.login.RemovePeer(key); err != nil {
@@ -367,7 +368,12 @@ func (s *Server) serve(l net.Listener, lookup func(netip.Addr) *user, loginTunne
 // handle serves one request. WireGuard has authenticated the source address
 // of the connection in both tunnels.
 func (s *Server) handle(c net.Conn, lookup func(netip.Addr) *user, loginTunnel bool) {
-	defer c.Close()
+	keep := false
+	defer func() {
+		if !keep {
+			c.Close()
+		}
+	}()
 	c.SetDeadline(time.Now().Add(proto.Timeout))
 	remote, err := netip.ParseAddrPort(c.RemoteAddr().String())
 	if err != nil {
@@ -384,7 +390,9 @@ func (s *Server) handle(c net.Conn, lookup func(netip.Addr) *user, loginTunnel b
 
 	var req proto.Request
 	var resp *proto.Response
-	if err = proto.ReadMessage(c, &req); err == nil {
+	if err = proto.ReadMessage(c, &req); err == nil && req.Type == proto.TypeWatch && !loginTunnel {
+		resp, keep = s.watch(u, &req, c)
+	} else if err == nil {
 		resp = s.answer(u, &req, loginTunnel)
 	}
 	// Before the answer, because the client may send its next request right after it.
@@ -476,6 +484,11 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 		s.save()
 		s.change()
 		return &proto.Response{Ciphertext: ciphertext}
+	case req.Type == proto.TypeCheck && loginTunnel:
+		if !u.owns(req.Token) {
+			return &proto.Response{Error: proto.ErrNoSession}
+		}
+		return &proto.Response{}
 	case req.Type == proto.TypeLogout:
 		if u.owns(req.Token) {
 			// let the response leave through the tunnel first
@@ -484,7 +497,7 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if u.session == ended {
-					s.endSession(u, "logout")
+					s.endSession(u, loggedOut)
 				}
 			})
 		}
@@ -676,7 +689,7 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 		return refused
 	}
 
-	s.endSession(u, "new login")
+	s.endSession(u, newLogin)
 	if err := s.dev.SetPeer(&wg.Peer{PublicKey: clientKey, PresharedKey: psk, AllowedIPs: u.Addresses}); err != nil {
 		log.Printf("%s: adding peer: %v", u.Name, err)
 		return &proto.Response{Error: proto.ErrServerFault}
@@ -856,7 +869,7 @@ func (s *Server) Kick(name string) error {
 			if u.session == nil {
 				return fmt.Errorf("user %q: %w", name, ErrNotConnected)
 			}
-			s.endSession(u, "ended by administrator")
+			s.endSession(u, endedByAdmin)
 			return nil
 		}
 	}
