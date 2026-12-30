@@ -45,7 +45,7 @@ else
 		[smoke]
 		PreUp = echo PreUp >>"$tmp/ran"
 		PreUp = echo password: hunter2
-		PostUp = ifconfig %i && echo PostUp dualguard >>"$tmp/ran"
+		PostUp = ifconfig %i && echo PostUp dg0 >>"$tmp/ran"
 		PreDown = ifconfig %i && echo PreDown >>"$tmp/ran"
 		PostDown = echo PostDown >>"$tmp/ran"
 	CONF
@@ -63,7 +63,7 @@ esac
 if "$client" up smoke --code 000000; then echo "FAILED: wrong code"; exit 1; fi
 "$client" up smoke --code "$("$server" -config "$DUALGUARD_CONFIG" -code)"
 web
-ran "PreUp PostUp dualguard"
+ran "PreUp PostUp dg0"
 if [[ -n $log ]]; then
 	[[ $(wc -c <"$log") -lt 1000000 && $(wc -c <"$log.old") -gt 1000000 ]] || { echo "FAILED: no new log file"; ls -l "$log"*; exit 1; }
 	grep -q "PostUp" "$log" || { echo "FAILED: nothing in the new log file"; exit 1; }
@@ -85,7 +85,7 @@ for i in {1..14}; do # until there is a new code
 done
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
-ran "PreUp PostUp dualguard PreDown PostDown"
+ran "PreUp PostUp dg0 PreDown PostDown"
 echo "the steps for the main window"
 "$biometric" - log 0 | tee "$tmp/steps"
 [[ -z ${MSYSTEM:-} ]] || grep "the metric of the tunnel is 100 (IPv4).*, set by the server" "$tmp/steps" || { echo "FAILED: no metric in the log"; exit 1; }
