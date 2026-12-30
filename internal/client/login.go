@@ -230,29 +230,34 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 }
 
 func (w *path) loginOverTLS(ctx context.Context, req *proto.Request) (*proto.Response, error) {
-	servers, err := w.resolveFallback(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
-	}
-	var r *relay.Client
-	for i, server := range servers {
-		stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", server)
-		w.FallbackAddress = server
-		wait, cancel := ctx, context.CancelFunc(func() {})
-		if i < len(servers)-1 { // leave time for the next one
-			wait, cancel = context.WithTimeout(ctx, udpTimeout)
-		}
-		r, err = relay.Dial(wait, w.FallbackURL, server, w.ServerKey, relay.Login, nil)
-		cancel()
-		if err == nil {
-			break
-		}
-	}
+	r, err := w.dialFallback(ctx, func(ctx context.Context) (*relay.Client, error) {
+		stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", w.FallbackAddress)
+		return relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, nil)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
 	}
 	defer r.Close()
 	return w.login(ctx, r.Endpoint(), req, connectTimeout)
+}
+
+// dialFallback calls dial for each address for TLS, until one works.
+func (w *path) dialFallback(ctx context.Context, dial func(context.Context) (*relay.Client, error)) (*relay.Client, error) {
+	servers, err := w.resolveFallback(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, server := range servers[:len(servers)-1] {
+		w.FallbackAddress = server
+		wait, cancel := context.WithTimeout(ctx, udpTimeout) // leaves time for the next one
+		r, err := dial(wait)
+		cancel()
+		if err == nil {
+			return r, nil
+		}
+	}
+	w.FallbackAddress = servers[len(servers)-1]
+	return dial(ctx)
 }
 
 // loginTunnel starts a handshake with the login port.
