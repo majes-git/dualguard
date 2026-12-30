@@ -99,7 +99,7 @@ Below `advanced`:
 
 A change restarts the server. Existing sessions continue after a short interruption. Everyone has to log in again only when `port` or `tunnel-subnet` changes and after a reboot of a router with a single node.
 
-The generated interface and its network namespace are named `dg`, the services `dualguard-ROUTER` and `dualguard-ROUTER-api`. The first service is public. To change a generated element, set `override-generated true` on it.
+The generated interface is named `dg`, its network namespace `dualguard`, the services `dualguard-ROUTER` and `dualguard-ROUTER-api`. The first service is public. To change a generated element, set `override-generated true` on it.
 
 ## Service addresses
 
@@ -167,7 +167,7 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 ## Upgrades and removal
 
-- **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor. They restart it, and existing sessions continue.
+- **New version:** Install the new package on the conductor and restart `128T`. The routers get the new server from the conductor. They restart it, and existing sessions continue. After an update from 1.4.4 or older, the network namespace is still named `dg`. The next commit with a change moves it to `dualguard`, which interrupts the VPN for a moment.
 - **Image upgrade of the SSR:** The plugin registers its files so that the upgrade keeps them, including keys and users on the routers. This has not been tested. Back up `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` on the routers first and export the configuration. After an upgrade of the conductor, install the package again.
 - **Removal:** Delete `dualguard` from all routers and commit. Only when the state has been applied everywhere, run `dnf remove 128T-dualguard` on the conductor and restart `128T`. The extension of the configuration goes away with the package. If `dualguard` was still configured at that time, it stays, so that the conductor can still read its configuration. In that case, delete `dualguard` from all routers, commit, remove `/var/model/plugins/dualguard.*`, `/var/nodejs/data/presentation/edit/plugins/dualguard*.json` and `/var/plugins/.dualguard.cache`, and restart `128T`. `/etc/128technology/dualguard` and `/var/lib/128technology/dualguard` stay on the routers, `/etc/128technology/dualguard-certificates` on the conductor.
 

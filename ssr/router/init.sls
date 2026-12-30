@@ -9,7 +9,10 @@
 {% set tls = config.get("tls") %}
 {% set pair = config.get("pair") %} {#- this node and the other one #}
 
-{% set interface = "dg" %} {#- of the SSR, also the name of the namespace #}
+{% set interface = "dg" %} {#- of the SSR #}
+{#- Before 1.4.5 it was "dg". It stays so until a commit moves the interface. #}
+{% set old_namespace = "dg" %}
+{% set namespace = config.get("namespace", old_namespace) %}
 {% set source = "salt://" ~ sls | replace(".", "/") %}
 {% set binary = "/usr/local/sbin/dualguard-server" %}
 {% set config_dir = "/etc/128technology/dualguard" %}
@@ -208,6 +211,10 @@ dualguard server.conf:
     - makedirs: True
     - contents: |
         #!/bin/sh
+        {%- if namespace != old_namespace %}
+        # After an update, the interface can still be in the old namespace.
+        ip -n {{ old_namespace }} link set {{ interface }} netns 1 2>/dev/null
+        {%- endif %}
         {{ default_scripts }}/init "$@" || exit
         systemctl is-enabled --quiet dualguard-server || exit 0
         exec systemctl restart --no-block dualguard-server
@@ -222,7 +229,7 @@ dualguard server.conf:
         #!/bin/sh
         # A restart of the server removes dg0 for a moment, so look again.
         for delay in 1 1 0; do
-            if ip netns exec {{ interface }} ip link show dev dg0 >/dev/null 2>&1; then
+            if ip netns exec {{ namespace }} ip link show dev dg0 >/dev/null 2>&1; then
                 echo up
                 exit
             fi
@@ -322,8 +329,12 @@ dualguard server.conf:
         ExecStartPre=/bin/sh -c 'sha256sum {{ binary }} {{ config_dir }}/local.conf /etc/systemd/system/dualguard-server.service >{{ loaded }}'
         # No RuntimeDirectory: systemd would delete the sessions in it on every restart.
         # After a commit, the interface can appear later than this service.
-        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ interface }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
-        ExecStart=/usr/sbin/ip netns exec {{ interface }} {{ binary }} run
+        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ namespace }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
+        {%- if namespace != old_namespace %}
+        # Left over from an older version.
+        ExecStartPre=-/bin/sh -c '! ip netns exec {{ old_namespace }} true 2>/dev/null || ip netns delete {{ old_namespace }}'
+        {%- endif %}
+        ExecStart=/usr/sbin/ip netns exec {{ namespace }} {{ binary }} run
         ExecReload={{ binary }} reload
         Restart=on-failure
         RestartSec=5

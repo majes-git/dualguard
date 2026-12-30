@@ -88,7 +88,7 @@ done
 [[ -z $(commit $one "$(config "")") ]] || fail "an unchanged configuration was reported"
 apply $one
 in_one ssr-interface /tmp/generated.json node0
-wait_for in_one ip netns exec dg ip link show dg0
+wait_for in_one ip netns exec dualguard ip link show dg0
 wait_for in_one dualguard-server status
 in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | has /etc/tls/key.pem || fail "an upgrade would lose the certificate"
 [[ $(in_one /etc/128technology/plugins/network-scripts/host/dg/monitoring) == up ]] || fail "monitoring does not say up"
@@ -174,11 +174,37 @@ unchanged $one
 
 echo "== the namespace is replaced"
 in_one ssr-interface /tmp/generated.json node0
-in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dg:7
-wait_for in_one ip netns exec dg ip link show dg0
+in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7
+wait_for in_one ip netns exec dualguard ip link show dg0
+
+echo "== a version with the old name of the namespace is updated"
+old_version() {
+	in_one sed -i '/"namespace"/d' $data # like before a commit with the new version
+	apply $one
+	in_one ssr-interface /tmp/generated.json node0 dg
+	in_one ip netns delete dualguard
+	in_one systemctl restart dualguard-server
+	wait_for in_one ip netns exec dg ip link show dg0
+	unchanged $one
+}
+new_version() { wait_for in_one ip netns exec dualguard ip link show dg0 && ! in_one ip netns exec dg true 2>/dev/null; }
+data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
+reinit() { in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7; }
+settings=$(config "$(advanced Other)")
+old_version
+commit $one "$settings" >/dev/null
+apply $one
+in_one ssr-interface /tmp/generated.json node0 # the SSR makes the interface anew
+new_version || fail "the server is not in the new namespace"
+old_version
+commit $one "$settings" >/dev/null
+apply $one
+reinit # the SSR keeps the interface
+new_version || fail "the interface is still in the old namespace"
+in_one dualguard-server user list | has alice || fail "the user is gone"
+unchanged $one
 
 echo "== without data, the server stays"
-data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
 in_one mv $data /tmp/data
 unchanged $one
 in_one systemctl is-active --quiet dualguard-server || fail "the server is gone"
@@ -274,7 +300,7 @@ grep -q "do not know the address" "$tmp/salt" || { cat "$tmp/salt"; fail "no exp
 commit $two "$(config "$(advanced Other)" "$(node node0 other $one), $(node node1 router $two)")" >/dev/null
 apply $two
 in_two ssr-interface /tmp/generated.json node1
-in_two ip netns exec dg ip address | has 169.254.141.10 || fail "wrong address on the second node"
+in_two ip netns exec dualguard ip address | has 169.254.141.10 || fail "wrong address on the second node"
 sleep 3
 in_two test ! -e /etc/dualguard/server.conf || fail "the second node has made new keys"
 [[ $(in_two /usr/local/libexec/dualguard-state --summary | tail -1) == starting,* ]] || fail "the state is not starting"
