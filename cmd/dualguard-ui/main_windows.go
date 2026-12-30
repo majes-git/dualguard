@@ -29,6 +29,7 @@ type app struct {
 	log         *walk.TextEdit
 	showLog     *walk.PushButton
 	copyLog     *walk.PushButton
+	clearLog    *walk.PushButton
 	logLines    []string
 	notice      *walk.Label
 	connect     *walk.PushButton
@@ -38,7 +39,10 @@ type app struct {
 	hello       *walk.Action
 	securityKey *walk.Action
 	remove      *walk.PushButton
+	export      *walk.PushButton
 	local       *walk.CheckBox
+	onDemand    *walk.ComboBox
+	trust       *walk.CheckBox
 	icons       map[string]*walk.Icon
 	leds        map[string]*walk.Icon
 	profiles    *profileList
@@ -49,6 +53,7 @@ type app struct {
 	canAddHello bool   // see canAddHello
 	menu        string // what the tray menu shows
 	lastSeen    string // last state that the tray reported
+	asked       int64  // the last login that was due, see ipc.OnDemand
 }
 
 func main() {
@@ -125,6 +130,10 @@ func (a *app) create() error {
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
 				HSpacer{},
+				PushButton{
+					AssignTo: &a.clearLog, Visible: false, Text: tr("Clear", "Leeren"), OnClicked: a.emptyLog,
+					ToolTipText: tr("Empties this window. The log file stays.", "Leert nur diese Anzeige. Die Logdatei bleibt."),
+				},
 				PushButton{AssignTo: &a.copyLog, Visible: false, Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
 			}},
 			TextEdit{
@@ -171,8 +180,9 @@ func (a *app) profileWidgets() Widget {
 			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{Text: tr("Import…", "Importieren…"), OnClicked: a.importProfile},
-				PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
+				PushButton{AssignTo: &a.export, Text: tr("Export…", "Exportieren…"), OnClicked: a.exportProfiles},
 			}},
+			PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
 		},
 	}
 }
@@ -197,6 +207,19 @@ func (a *app) detailPane() Widget {
 				},
 				HSpacer{},
 			}},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				Label{Text: tr("Connect by itself:", "Selbst verbinden (On-Demand):")},
+				ComboBox{
+					AssignTo: &a.onDemand, MinSize: Size{Width: 200}, OnCurrentIndexChanged: a.changeOnDemand,
+					Model: []string{tr("Off", "Aus"), tr("In other networks", "In fremden Netzen"), tr("Only in selected networks", "Nur in ausgewählten Netzen")},
+					ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+						"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
+				},
+				HSpacer{},
+			}},
+			CheckBox{
+				AssignTo: &a.trust, Alignment: AlignHNearVCenter, Visible: false, OnClicked: a.toggleTrust,
+			},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
 				SplitButton{
@@ -291,6 +314,7 @@ func (a *app) update(st *ipc.Status) {
 	}
 	a.lastSeen = state
 	a.updateMenu(tip)
+	a.logInOnDemand()
 }
 
 func (a *app) refresh() {
@@ -307,7 +331,7 @@ func (a *app) refresh() {
 	} else if st.Notice != nil {
 		notice = errorText(st.Notice)
 	} else if len(st.Profiles) == 0 {
-		notice = tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf).")
+		notice = tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip).")
 	}
 	a.notice.SetText(notice)
 	a.showDetails(a.details(a.selected()))
@@ -328,6 +352,7 @@ func (a *app) refresh() {
 	a.connect.SetEnabled(!a.busy && a.selected() != "" && a.stateName() != ipc.Connecting)
 	a.local.SetChecked(a.status != nil && slices.Contains(a.status.LocalNetwork, a.selected()))
 	a.local.SetEnabled(!a.busy && a.selected() != "")
+	a.refreshOnDemand()
 	a.edit.SetEnabled(!a.busy && a.selected() != "")
 	active := a.status != nil && a.up() && a.selected() == a.status.Active
 	passkey, hello, securityKey := active && a.status.Register, active && a.canAddHello && len(a.status.Biometrics) > 0, active && a.canAddSecurityKey()
@@ -336,6 +361,7 @@ func (a *app) refresh() {
 	a.securityKey.SetVisible(securityKey)
 	a.twoFactor.SetVisible(passkey || hello || securityKey)
 	a.twoFactor.SetEnabled(!a.busy)
+	a.export.SetEnabled(!a.busy && a.status != nil && len(a.status.Profiles) > 0)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
 
@@ -572,7 +598,7 @@ func (a *app) askCode(question, action, problem string, offerOthers bool) (code,
 func (a *app) importProfile() {
 	dialog := walk.FileDialog{
 		Title:  tr("Import profile", "Profil importieren"),
-		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf)|*.dualguard;*.conf",
+		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf, *.zip)|*.dualguard;*.conf;*.zip",
 	}
 	if ok, err := dialog.ShowOpen(a.window); err != nil || !ok {
 		a.report(err)
@@ -581,6 +607,10 @@ func (a *app) importProfile() {
 	data, err := os.ReadFile(dialog.FilePath)
 	if err != nil {
 		a.report(err)
+		return
+	}
+	if strings.EqualFold(filepath.Ext(dialog.FilePath), ".zip") {
+		a.importArchive(data, "")
 		return
 	}
 	a.busy = true

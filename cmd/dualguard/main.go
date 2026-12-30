@@ -28,6 +28,8 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   status                 show the connection
   list                   list the profiles
   import FILE [NAME]     add a profile, or a WireGuard configuration (.conf)
+  import FILE.zip        add the profiles from an export, asks for its password
+  export FILE.zip        save all profiles with their keys, encrypted with a password
   edit NAME              change a profile in $EDITOR
   remove NAME            delete a profile
   up [NAME] [--code N]   connect, asks for the code if it is needed and not given
@@ -38,6 +40,13 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   security-key [--code N]
                          add a security key for the connected profile
   down                   disconnect
+  on-demand NAME|off     connect by itself in networks that are not trusted
+  on-demand NAME --selected
+                         connect by itself only in selected networks
+  on-demand              show the networks
+  trust [NAME]           trust the current network
+  select [NAME]          select the current network
+  forget NAME            remove a trusted or selected network
   version                show the version
   service                run the service (done by the system)
 `, `Aufruf: dualguard BEFEHL
@@ -45,6 +54,8 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   status                 zeigt die Verbindung
   list                   listet die Profile auf
   import DATEI [NAME]    fügt ein Profil oder eine WireGuard-Konfiguration (.conf) hinzu
+  import DATEI.zip       fügt die Profile aus einem Export hinzu, fragt nach dem Passwort
+  export DATEI.zip       speichert alle Profile samt Schlüsseln, verschlüsselt mit einem Passwort
   edit NAME              ändert ein Profil in $EDITOR
   remove NAME            löscht ein Profil
   up [NAME] [--code N]   verbindet, fragt nach dem Code, wenn er nötig ist und fehlt
@@ -55,6 +66,13 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   security-key [--code N]
                          richtet einen Sicherheitsschlüssel für das verbundene Profil ein
   down                   trennt die Verbindung
+  on-demand NAME|off     verbindet sich in nicht vertrauten Netzen von selbst
+  on-demand NAME --selected
+                         verbindet sich nur in ausgewählten Netzen von selbst
+  on-demand              zeigt die Netze
+  trust [NAME]           vertraut dem aktuellen Netz
+  select [NAME]          wählt das aktuelle Netz aus
+  forget NAME            entfernt ein vertrautes oder ausgewähltes Netz
   version                zeigt die Version
   service                startet den Dienst (macht das System)
 `)
@@ -115,6 +133,9 @@ func command(name string, args []string) error {
 		if len(args) < 1 || len(args) > 2 {
 			return errors.New(tr("usage: dualguard import FILE [NAME]", "Aufruf: dualguard import DATEI [NAME]"))
 		}
+		if len(args) == 1 && strings.EqualFold(filepath.Ext(args[0]), ".zip") {
+			return importArchive(args[0])
+		}
 		data, err := os.ReadFile(args[0])
 		if err != nil {
 			return err
@@ -133,6 +154,10 @@ func command(name string, args []string) error {
 				"Diese Einstellungen werden ignoriert: %s. DualGuard führt keine Befehle aus Profilen aus.\n"), strings.Join(resp.Ignored, ", "))
 		}
 		return nil
+	case "export":
+		return export(args)
+	case "allow-export":
+		return allowExport(args)
 	case "edit":
 		if len(args) != 1 {
 			return errors.New(tr("usage: dualguard edit NAME", "Aufruf: dualguard edit NAME"))
@@ -150,6 +175,8 @@ func command(name string, args []string) error {
 		return addPasskey(args)
 	case "security-key":
 		return addSecurityKey(args)
+	case "on-demand", "trust", "select", "forget":
+		return onDemand(name, args)
 	case "down":
 		_, err := call(&ipc.Request{Command: ipc.CmdDisconnect})
 		return err
