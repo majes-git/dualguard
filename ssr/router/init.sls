@@ -18,6 +18,7 @@
 {% set default_scripts = plugins ~ "/network-scripts/default/kni_namespace" %}
 {% set script_dir = plugins ~ "/network-scripts/host/" ~ interface %}
 {% set state_script = "/usr/local/libexec/dualguard-state" %}
+{% set loaded = "/run/dualguard-server.loaded" %} {#- checksums of what the running server started with #}
 {% set exists = salt["file.file_exists"] %}
 {% set peer_port = 8446 %}
 
@@ -287,6 +288,7 @@ dualguard server.conf:
         BindsTo=128T.service
 
         [Service]
+        ExecStartPre=/bin/sh -c 'sha256sum {{ binary }} {{ config_dir }}/local.conf /etc/systemd/system/dualguard-server.service >{{ loaded }}'
         # No RuntimeDirectory: systemd would delete the sessions in it on every restart.
         # After a commit, the interface can appear later than this service.
         ExecStartPre=/bin/sh -c 'for i in $(seq 60); do ip netns exec {{ interface }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
@@ -298,36 +300,31 @@ dualguard server.conf:
         [Install]
         WantedBy=multi-user.target 128T.service
 
+# The next two look at the present state instead of the changes in this run. An
+# earlier run may have been interrupted after it had replaced the files.
 dualguard daemon-reload:
   cmd.run:
     - name: systemctl daemon-reload
-    - onchanges:
+    - unless: '[ "$(systemctl show -p NeedDaemonReload --value dualguard-server)" = no ]'
+    - require:
       - file: /etc/systemd/system/dualguard-server.service
 
-# --no-block: the interface may need this run to finish first.
 dualguard-server:
   service.enabled:
     - require:
       - cmd: dualguard daemon-reload
       - file: {{ script_dir }}/monitoring
 
-dualguard start:
-  cmd.run:
-    - name: systemctl start --no-block dualguard-server
-    - unless: systemctl is-active dualguard-server | grep -qE '^(active|activating)'
-    - require:
-      - service: dualguard-server
-
-dualguard restart: # sessions continue
+# Starts the server, or restarts it when it runs with other files. Sessions
+# continue. --no-block: the interface may need this run to finish first.
+dualguard restart:
   cmd.run:
     - name: systemctl restart --no-block dualguard-server
-    - onlyif: systemctl is-enabled dualguard-server
+    - unless: systemctl is-active dualguard-server | grep -qE '^(active|activating)' && sha256sum --check --status {{ loaded }}
     - require:
       - service: dualguard-server
-    - onchanges:
       - file: dualguard binary
       - file: {{ config_dir }}/local.conf
-      - file: /etc/systemd/system/dualguard-server.service
 
 {% elif committed and exists("/etc/systemd/system/dualguard-server.service") %}
 # The keys and users stay in {{ config_dir }} and {{ state_dir }}, also after an

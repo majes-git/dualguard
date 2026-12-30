@@ -112,6 +112,18 @@ wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "no restart"
 in_one dualguard-server user list | has alice || fail "the user is gone"
 
+echo "== an interrupted update restarts the server later"
+unchanged $one
+before=$(pid)
+in_one sh -c 'printf x >>/var/lib/128technology/plugins/salt/dualguard/dualguard-server' # a new version
+in_one salt-call --local --retcode-passthrough --log-level=error state.sls_id "dualguard binary" dualguard saltenv=plugins >"$tmp/salt" 2>&1 ||
+	{ cat "$tmp/salt"; fail "the program was not replaced"; }
+[[ $(pid) == "$before" ]] || fail "the restart does not come from the rest of the state"
+apply $one
+wait_for in_one dualguard-server status
+[[ $(pid) != "$before" ]] || fail "the old version is still running"
+unchanged $one
+
 echo "== the namespace is replaced"
 in_one ssr-interface /tmp/generated.json node0
 in_one /etc/128technology/plugins/network-scripts/host/dualguard/reinit --kni-interface=dualguard --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7
