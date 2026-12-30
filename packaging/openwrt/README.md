@@ -129,4 +129,4 @@ DIST=/tmp/next packaging/openwrt/build.sh 1.4.1
 sudo test/openwrt.sh openwrt/rootfs:x86-64-25.12.6 bin dist /tmp/next
 ```
 
-`test/openwrt-client.sh` startet OpenWrt in QEMU mit einem nachgebildeten YubiKey am USB. Mit `TPM=crb` oder `TPM=tis` nimmt es stattdessen ein nachgebildetes TPM. `packaging/openwrt/tpm-crb/build.sh` baut `kmod-dualguard-tpm-crb` und lädt dafür von jeder Version von OpenWrt 25.12 das SDK.
+`test/openwrt-client.sh` startet OpenWrt in QEMU mit einem nachgebildeten YubiKey am USB. Mit `TPM=crb` oder `TPM=tis` nimmt es stattdessen ein nachgebildetes TPM, mit `TPM=tis` läuft es auch auf GitHub bei jedem Pull Request. `packaging/openwrt/tpm-crb/build.sh` baut `kmod-dualguard-tpm-crb` und lädt dafür von jeder Version von OpenWrt 25.12 das SDK.

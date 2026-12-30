@@ -269,14 +269,38 @@ wait_for 20 office
 router 'cat /tmp/dnsmasq*.d/dualguard-client.conf'
 wait_for 15 router 'nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1'
 
+logins() { router 'logread | grep -c "login with the hardware key" || true'; }
+again() { (($(logins) > $1)) && status 'v["status"].get("state")' connected; } # by itself
+# A click on Disconnect pauses the logins until the user connects again, also with the key.
+reconnect() {
+	request '{"command": "disconnect"}' >/dev/null
+	status 'v["hardware"].get("paused")' || fail "no pause"
+	answer=$(request '{"command": "connect", "name": "router", "mode": "hardware"}')
+	[[ $(field 'v.get("error")' <<<"$answer") == None ]] || fail "$answer"
+	wait_for 20 office
+	before=$(logins)
+}
+
 if [[ -z ${QUICK:-} ]]; then
 step "the server ends the session"
+reconnect
 manage kick router
-wait_for 20 grep -q 'session ended' "$tmp/server.log"
+wait_for 20 grep -q 'session ended (ended by administrator)' "$tmp/server.log"
 # WireGuard tells the client only by its missing handshakes, after more than 3 minutes
-wait_for 300 router 'logread | grep -c "login with the hardware key" | grep -qx 2'
+wait_for 300 again "$before"
 wait_for 20 office
 fi
+
+step "the session expires"
+printf '[Server]\nSessionLifetime = 1m\n' >"$tmp/server/local.conf"
+kill "$(cat "$tmp/server.pid")"
+sleep 2
+serve
+wait_for 10 manage status
+reconnect
+wait_for 100 again "$before"
+wait_for 20 office
+status 'v["hardware"].get("paused")' None || fail "still paused"
 
 step "all traffic through the VPN"
 printf '[Server]\nRoutes = 0.0.0.0/0\n' >"$tmp/server/local.conf"
