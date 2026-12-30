@@ -229,7 +229,9 @@ type Hardware struct {
 	Profile string           `json:"profile,omitempty"` // stays connected
 	Key     string           `json:"key,omitempty"`     // for this profile, empty for the first one
 	Paused  bool             `json:"paused,omitempty"`  // the user has disconnected
-	Job     *HardwareJob     `json:"job,omitempty"`     // the last one
+	// Keys are the IDs of the keys that the server knows for a profile, by its name.
+	Keys map[string][]string `json:"keys,omitempty"`
+	Job  *HardwareJob        `json:"job,omitempty"` // the last one
 }
 
 type HardwareDevice struct {

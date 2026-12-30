@@ -16,6 +16,9 @@ msgstr "Protokoll"
 msgid "Settings"
 msgstr "Einstellungen"
 
+msgid "%s (not plugged in)"
+msgstr "%s (nicht eingesteckt)"
+
 msgid "%s then logs in with the hardware key by itself, also after a restart of the router."
 msgstr "%s meldet sich danach mit dem Hardware-Schlüssel von selbst an, auch nach einem Neustart des Routers."
 

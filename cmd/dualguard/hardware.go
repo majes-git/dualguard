@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,15 @@ func listHardware() error {
 		}
 		if d.Error != "" {
 			state = d.Error
+		}
+		var profiles []string
+		for name, keys := range h.Keys {
+			if slices.Contains(keys, d.ID) {
+				profiles = append(profiles, name)
+			}
+		}
+		if slices.Sort(profiles); len(profiles) > 0 {
+			state += tr(", set up for ", ", eingerichtet für ") + strings.Join(profiles, ", ")
 		}
 		fmt.Printf("%s   %s   %s\n", d.ID, d.Name, state)
 	}

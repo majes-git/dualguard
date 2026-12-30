@@ -409,6 +409,7 @@ func (m *Manager) connectWithBrowser(name string) error {
 	if p.WireGuard != nil {
 		return errors.New("a WireGuard server knows no passkeys, connect without one")
 	}
+	m.hardware.yield(false)
 	m.disconnect(true, newLogin)
 	m.onDemand.connects(name, false)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })

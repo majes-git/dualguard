@@ -92,7 +92,28 @@ function connect(name) {
 	], _('Connect'), 'action', ({ code }) => checkCode(code).then(() => request('connect', { name, code })));
 }
 
-const connectWithKey = name => request('connect', { name, mode: 'hardware', hardware: state.hardware.key }).then(refresh, e => { refresh(); throw e; });
+// The names of the hardware keys that the server knows for a profile.
+function keysOf(name) {
+	const h = state.hardware;
+	return (h.keys?.[name] ?? []).map(id => {
+		const device = (h.devices ?? []).find(d => d.id == id);
+		if (device)
+			return device.name;
+		const [ kind, serial ] = id.split(':');
+		const text = ({ yubikey: 'YubiKey', esp32: 'ESP32', tpm: 'TPM' }[kind] ?? kind) + (serial ? ' ' + serial : '');
+		return h.job?.running ? text : _('%s (not plugged in)').format(text);
+	});
+}
+
+// Prefers the key that keeps the profile connected, then one that the server knows.
+function keyFor(name) {
+	const h = state.hardware, ready = id => (h.devices ?? []).some(d => d.ready && d.id == id);
+	if (h.profile == name && (!h.key || ready(h.key)))
+		return h.key;
+	return h.keys?.[name]?.find(ready) ?? h.key;
+}
+
+const connectWithKey = name => request('connect', { name, mode: 'hardware', hardware: keyFor(name) }).then(refresh, e => { refresh(); throw e; });
 
 function badge() {
 	const [ text, color ] = {
@@ -140,7 +161,7 @@ function addProfile() {
 
 function profiles() {
 	const table = E('table', { 'class': 'table', 'id': 'dualguard-profiles' }, E('tr', { 'class': 'tr table-titles' },
-		[ _('Name'), _('Server'), _('Last connected'), '' ].map(title => E('th', { 'class': 'th' }, title))));
+		[ _('Name'), _('Server'), _('Hardware key'), _('Last connected'), '' ].map(title => E('th', { 'class': 'th' }, title))));
 	const ready = (state.hardware.devices ?? []).some(d => d.ready);
 	cbi_update_table(table, state.status.profiles.map(name => {
 		const details = (state.status.details ?? []).find(d => d.name == name) ?? {};
@@ -148,6 +169,7 @@ function profiles() {
 		return [
 			name,
 			details.endpoint ?? '-',
+			E('span', [ keysOf(name).join(', ') || '-' ]),
 			date(details.connected),
 			E('div', {}, [
 				button(_('Connect…'), 'action', () => connect(name), active), ' ',
@@ -203,11 +225,12 @@ function hardware() {
 	const allowed = s.state == 'connected' && s.biometrics?.includes('hardware_key');
 	const running = h.job?.running;
 	const table = E('table', { 'class': 'table', 'id': 'dualguard-hardware' }, E('tr', { 'class': 'tr table-titles' },
-		[ _('Hardware'), _('Serial number'), _('Status'), '' ].map(title => E('th', { 'class': 'th' }, title))));
+		[ _('Hardware'), _('Serial number'), _('Status'), _('Profile'), '' ].map(title => E('th', { 'class': 'th' }, title))));
 	cbi_update_table(table, (h.devices ?? []).map(d => [
 		E('span', [ d.name ]),
 		E('span', [ d.serial ?? '-' ]),
 		E('span', [ d.error ?? (d.ready ? _('has a key') : _('no key yet')) ]),
+		E('span', [ Object.keys(h.keys ?? {}).filter(name => h.keys[name].includes(d.id)).sort().join(', ') || '-' ]),
 		E('div', {}, d.error ? (d.kind == 'esp32' ? E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/vpn/dualguard-client/esp32') }, _('Write the firmware…')) : '') : [
 			button(d.ready ? _('Replace key…') : _('Create key…'), d.ready ? '' : 'action', () => createKey(d)), ' ',
 			d.ready ? button(_('Set up for the profile…'), 'action', () => addKey(d)) : ''

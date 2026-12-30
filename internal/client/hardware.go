@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,6 +47,9 @@ type hardware struct {
 type hardwareSettings struct {
 	Profile string `json:"profile,omitempty"` // stays connected
 	Key     string `json:"key,omitempty"`     // hwkey.Device.ID, empty for the first one
+	// Keys are those that the server knows for a profile, as far as this computer has
+	// noticed. They are only for display.
+	Keys map[string][]string `json:"keys,omitempty"`
 }
 
 func loadHardware(path string) *hardware {
@@ -56,37 +61,100 @@ func loadHardware(path string) *hardware {
 	if err != nil && !os.IsNotExist(err) {
 		log.Printf("%s: %v", hardwareFile, err)
 	}
+	if s := &h.settings; s.Keys == nil && s.Profile != "" && s.Key != "" { // from before 1.4.6
+		s.Keys = map[string][]string{s.Profile: {s.Key}}
+	}
 	return h
 }
 
 func (m *Manager) hardwarePath() string { return filepath.Join(filepath.Dir(m.dir), hardwareFile) }
 
-// change stores new settings and starts again at once.
-func (h *hardware) change(s hardwareSettings) error {
+// keep stores which profile stays connected with which key, and starts again at once.
+func (h *hardware) keep(profile, key string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	s := h.settings
+	s.Profile, s.Key = profile, key
+	err := h.store(s)
+	if err == nil {
+		h.paused, h.retryAt, h.delay = false, time.Time{}, 0
+	}
+	return err
+}
+
+// store is for callers that hold h.mu.
+func (h *hardware) store(s hardwareSettings) error {
 	data, err := json.Marshal(s)
 	if err == nil {
 		err = conf.WriteFile(h.path, data)
 	}
 	if err == nil {
-		h.settings, h.paused, h.retryAt, h.delay = s, false, time.Time{}, 0
+		h.settings = s
 	}
 	return err
 }
 
+// changeKeys changes a copy of hardwareSettings.Keys.
+func (h *hardware) changeKeys(change func(map[string][]string)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.settings
+	s.Keys = map[string][]string{}
+	for name, keys := range h.settings.Keys {
+		s.Keys[name] = slices.Clone(keys)
+	}
+	change(s.Keys)
+	maps.DeleteFunc(s.Keys, func(_ string, keys []string) bool { return len(keys) == 0 })
+	if maps.EqualFunc(s.Keys, h.settings.Keys, slices.Equal) {
+		return
+	}
+	if err := h.store(s); err != nil {
+		log.Printf("%s: %v", hardwareFile, err)
+	}
+}
+
+// knows remembers whether the server knows the key for this profile.
+func (h *hardware) knows(profile, key string, known bool) {
+	h.changeKeys(func(keys map[string][]string) {
+		if !known {
+			keys[profile] = without(keys[profile], key)
+		} else if !slices.Contains(keys[profile], key) {
+			keys[profile] = append(keys[profile], key)
+		}
+	})
+}
+
+// replaced forgets a key that the hardware does not have any more.
+func (h *hardware) replaced(key string) {
+	h.changeKeys(func(keys map[string][]string) {
+		for name := range keys {
+			keys[name] = without(keys[name], key)
+		}
+	})
+}
+
+func without(keys []string, key string) []string {
+	return slices.DeleteFunc(keys, func(k string) bool { return k == key })
+}
+
+// rename is also for profiles that are gone, then without a new name.
 func (h *hardware) rename(old, name string) {
 	if h == nil {
 		return
 	}
+	h.changeKeys(func(keys map[string][]string) {
+		if name != "" {
+			keys[name] = keys[old]
+		}
+		delete(keys, old)
+	})
 	h.mu.Lock()
 	s := h.settings
 	h.mu.Unlock()
 	if s.Profile != old {
 		return
 	}
-	s.Profile = name
-	if err := h.change(s); err != nil {
+	if err := h.keep(name, s.Key); err != nil {
 		log.Printf("%s: %v", hardwareFile, err)
 	}
 }
@@ -232,9 +300,17 @@ func (m *Manager) loginWithHardware(ctx context.Context, name, id string) error 
 	}
 	if err != nil {
 		m.set(func() { m.state = ipc.Disconnected })
-		return hardwareError(err)
+	} else {
+		err = m.establish(p, name, Credential{Biometric: login, Signature: signature, Hardware: key.Device.Name})
 	}
-	return hardwareError(m.establish(p, name, Credential{Biometric: login, Signature: signature, Hardware: key.Device.Name}))
+	err = hardwareError(err)
+	var refused *ServerError
+	if err == nil {
+		h.knows(name, key.Device.ID(), true)
+	} else if errors.As(err, &refused) && refused.Code == errNoHardwareKey {
+		h.knows(name, key.Device.ID(), false)
+	}
+	return err
 }
 
 // hardwareError replaces what the server says about unknown keys of any kind.
@@ -252,6 +328,7 @@ func (m *Manager) connectWithHardware(name, id string) error {
 		return errBusy
 	}
 	defer m.op.Unlock()
+	m.hardware.yield(false)
 	return m.loginWithHardware(context.Background(), name, id)
 }
 
@@ -284,7 +361,8 @@ func (m *Manager) registerHardware(req *ipc.Request) error {
 		return errors.New("the connection has changed meanwhile")
 	}
 	m.steps(name).info("the hardware key %s can log in from now on", key.Device.Name)
-	return m.hardware.change(hardwareSettings{Profile: name, Key: key.Device.ID()})
+	m.hardware.knows(name, key.Device.ID(), true)
+	return m.hardware.keep(name, key.Device.ID())
 }
 
 // setHardware keeps a profile connected, or none.
@@ -299,7 +377,7 @@ func (m *Manager) setHardware(name, id string) error {
 		}
 	}
 	m.hardware.yield(false)
-	return m.hardware.change(hardwareSettings{Profile: name, Key: id})
+	return m.hardware.keep(name, id)
 }
 
 // generateHardware makes a key in the background, because some hardware takes minutes.
@@ -315,6 +393,9 @@ func (m *Manager) generateHardware(req *ipc.Request) error {
 	options := hwkey.Options{Replace: req.Allow, ManagementKey: req.Key}
 	go func() {
 		key, err := hwkey.Generate(context.Background(), req.Hardware, options)
+		if err == nil {
+			h.replaced(key.Device.ID())
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		done := *job
@@ -333,7 +414,7 @@ func (m *Manager) generateHardware(req *ipc.Request) error {
 func (m *Manager) hardwareStatus(language string) *ipc.Hardware {
 	h := m.hardware
 	h.mu.Lock()
-	s := &ipc.Hardware{Profile: h.settings.Profile, Key: h.settings.Key, Paused: h.paused}
+	s := &ipc.Hardware{Profile: h.settings.Profile, Key: h.settings.Key, Keys: h.settings.Keys, Paused: h.paused}
 	if h.job != nil {
 		job := *h.job
 		job.Error = translate(language, job.Error)

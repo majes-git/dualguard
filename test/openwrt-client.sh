@@ -258,6 +258,8 @@ answer=$(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \
 [[ $(field 'v.get("error")' <<<"$answer") == None ]] || fail "$answer"
 manage user biometrics router
 status 'v["hardware"]["profile"]' router || fail "does not stay connected"
+status 'v["hardware"]["keys"]' "{'router': ['$key']}" || fail "does not show the key of the profile"
+router dualguard hardware-key | grep "set up for router"
 
 step "names in the VPN"
 router "uci add_list dualguard-client.client.domain=corp.example; uci commit dualguard-client; reload_config"

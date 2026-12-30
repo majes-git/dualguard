@@ -72,7 +72,7 @@ dualguard hardware-key create
 dualguard hardware-key add
 ```
 
-`dualguard hardware-key` shows the available keys, `logread -e dualguard` the log.
+`dualguard hardware-key` shows the available keys and their profiles, `logread -e dualguard` the log.
 
 ## TPM in the router
 

@@ -108,6 +108,8 @@ async function code() { // a new one, because each works once
     await shot("client-einrichten");
     await press("Einrichten");
     await page.getByText("Bleibt verbunden").waitFor();
+    await hardware.locator("tr", { hasText: "hat einen Schlüssel" }).getByText("router", { exact: true }).waitFor();
+    await profiles.locator("tr", { hasText: "router" }).getByText(/^(QEMU|YubiKey|TPM)/).waitFor();
     await shot("client-verbindung");
 
     console.log("== disconnect and connect with the key");
@@ -116,6 +118,7 @@ async function code() { // a new one, because each works once
     await page.getByText(/angehalten, bis du wieder verbindest/).waitFor();
     await profiles.getByRole("button", { name: "Mit Hardware-Schlüssel verbinden" }).click();
     await state(/^● verbunden/);
+    await page.getByText(/angehalten, bis du wieder verbindest/).waitFor({ state: "detached" });
 
     console.log("== settings");
     await open("settings");
