@@ -349,3 +349,31 @@ Endpoint = [2001:db8::1]:51820
 		t.Errorf("DeviceFile = %q", got)
 	}
 }
+
+func TestForbiddenFactors(t *testing.T) {
+	const server = "[Server]\nPrivateKey = " + "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=" + "\nAddress = 10.99.0.1/24\nRoutes = 10.0.0.0/8\n"
+	const user = "[User]\nName = anna\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nPresharedKey = TrMvSoP4jYQlY6RIzBgbssQqY3vxI2Pi+y71lOWWXX0=\nAddress = 10.99.0.2\n"
+	for _, test := range []struct{ server, user, want string }{
+		{"", "", ""},
+		{"Forbid2FA = passkey, Touch_ID", "", "passkey touch_id"},
+		{"Forbid2FA = passkey, touch_id", "Allow2FA = passkey", "touch_id"},
+		{"Forbid2FA = passkey", "Forbid2FA = security_key\nAllow2FA = passkey", "security_key"},
+		{"", "Forbid2FA = windows_hello", "windows_hello"},
+		{"Forbid2FA =", "Allow2FA =", ""},
+		{"Forbid2FA = totp", "", "error"},
+		{"Forbid2FA = nose", "", "error"},
+		{"", "Forbid2FA = passkey\nAllow2FA = passkey", "error"},
+	} {
+		c, err := ParseServer([]byte(server + test.server + "\n" + user + test.user + "\n"))
+		got := "error"
+		if err == nil {
+			got = strings.Join(c.Users[0].Forbidden(c.Forbid), " ")
+			if locked := len(c.LockedOut()) > 0; locked != strings.Contains(got, Passkey) { // there is no TOTP
+				t.Errorf("%+v: locked out: %v", test, locked)
+			}
+		}
+		if got != test.want {
+			t.Errorf("%+v: %q, %v", test, got, err)
+		}
+	}
+}

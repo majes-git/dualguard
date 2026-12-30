@@ -553,6 +553,84 @@ func TestSecurityKeyLogin(t *testing.T) {
 	}
 }
 
+// A forbidden factor must fail at every step, but the key stays for the time after.
+func TestForbiddenFactors(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42130)
+	ctx := context.Background()
+	private := must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))
+	public := must(x509.MarshalPKIXPublicKey(&private.PublicKey))
+	alice := e.conf.Users[0]
+	reload := func(server, forbid, allow []string) {
+		t.Helper()
+		c, u := *e.conf, *alice
+		u.Forbid, u.Allow = forbid, allow
+		c.Forbid, c.Users = server, []*conf.User{&u}
+		if err := e.server.Reload(&c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forbidden := func(err error, code string) bool {
+		var refused *client.ServerError
+		return errors.As(err, &refused) && refused.Code == code && refused.Forbidden
+	}
+
+	s := e.login()
+	n := e.tunnel(s, s.PresharedKey)
+	register := func(kind string) *proto.Response {
+		t.Helper()
+		resp, err := exchange(n, s.Service, &proto.Request{
+			Type: proto.TypeRegisterBiometric, Token: s.Token, Code: totp.Code(secret, time.Now().Add(30*time.Second)), KeyKind: kind, BiometricKey: public,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	reload([]string{conf.TouchID}, nil, nil)
+	if got := register(biometric.TouchID); got.Error != proto.ErrNoBiometric || !got.Forbidden {
+		t.Errorf("registration: %+v", got)
+	}
+	reload([]string{conf.TouchID}, nil, []string{conf.TouchID}) // the session goes on, and the code is still unused
+	if got := register(biometric.TouchID); got.Error != "" {
+		t.Fatalf("registration with an exception: %+v", got)
+	}
+
+	sign := func(message []byte) []byte {
+		hash := sha256.Sum256(message)
+		return must(ecdsa.SignASN1(rand.Reader, private, hash[:]))
+	}
+	login := must(client.StartBiometricLogin(ctx, &e.profile, public))
+	reload(nil, []string{conf.TouchID, conf.Passkey, conf.SecurityKey}, nil)
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Biometric: login, Signature: sign(login.Message)}); !forbidden(err, proto.ErrNoBiometric) {
+		t.Errorf("login that has already started: %v", err)
+	}
+	if _, err := client.StartBiometricLogin(ctx, &e.profile, public); !forbidden(err, proto.ErrNoBiometric) {
+		t.Errorf("new login: %v", err)
+	}
+	if _, err := client.StartBiometricLogin(ctx, &e.profile, nil); !forbidden(err, proto.ErrNoSecurityKey) {
+		t.Errorf("security key: %v", err)
+	}
+	if _, err := client.Login(ctx, &e.profile, client.Credential{Proof: []byte("proof")}); !forbidden(err, proto.ErrNoPasskey) {
+		t.Errorf("passkey: %v", err)
+	}
+	users, err := e.server.Status()
+	if err != nil || len(users[0].Biometrics) != 1 || !users[0].Connected {
+		t.Errorf("the key or the session is gone: %+v, %v", users, err)
+	}
+
+	reload(nil, nil, nil)
+	login = must(client.StartBiometricLogin(ctx, &e.profile, public))
+	reload([]string{conf.WindowsHello}, []string{conf.SecurityKey}, nil)
+	next, err := client.Login(ctx, &e.profile, client.Credential{Biometric: login, Signature: sign(login.Message)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(next.Biometrics, []string{biometric.TouchID}) {
+		t.Errorf("the server offers %q", next.Biometrics)
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

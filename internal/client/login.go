@@ -41,10 +41,11 @@ var errNoHandshake = fmt.Errorf("%w", ErrUnreachable)
 type ServerError struct {
 	Code       string // see package proto, or ErrClock
 	RetryAfter int    // seconds
+	Forbidden  bool   // the administrator does not allow this second factor
 }
 
 func loginError(resp *proto.Response, now time.Time) *ServerError {
-	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter}
+	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter, Forbidden: resp.Forbidden}
 	if e.Code == proto.ErrWrongCode && resp.Time != 0 && now.Sub(time.Unix(resp.Time, 0)).Abs() >= maxClockSkew {
 		e.Code = ErrClock
 	}
@@ -52,6 +53,9 @@ func loginError(resp *proto.Response, now time.Time) *ServerError {
 }
 
 func (e *ServerError) Error() string {
+	if e.Forbidden {
+		return "the administrator does not allow this second factor for this profile"
+	}
 	switch e.Code {
 	case proto.ErrWrongCode:
 		return "the code is wrong"

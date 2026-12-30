@@ -44,7 +44,7 @@ func TestConfigShowsWhatIsInUse(t *testing.T) {
 		t.Errorf("at the start:\n%s", text)
 	}
 
-	local("MTU = 1200\nRequireTPM = no\n")
+	local("MTU = 1200\nRequireTPM = no\nForbid2FA = passkey\n")
 	if err := changeConfig(func(data []byte) ([]byte, error) {
 		return append(bytes.Clone(data), conf.FormatToken("tool", "secret", conf.RoleUsers)...), nil
 	}); err != nil {
@@ -57,7 +57,7 @@ func TestConfigShowsWhatIsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := show(true)
-	for _, line := range []string{"MTU = 1300", "RequireTPM = no", "Name = tool", "PrivateKey = " + c.PrivateKey.String()} { // MTU needs a restart
+	for _, line := range []string{"MTU = 1300", "RequireTPM = no", "Forbid2FA = passkey", "Name = tool", "PrivateKey = " + c.PrivateKey.String()} { // MTU needs a restart
 		if !strings.Contains(text, "\n"+line+"\n") {
 			t.Errorf("%s is missing after the reload:\n%s", line, text)
 		}
