@@ -1,0 +1,2 @@
+# The emulator has no USB, there the protocol uses the first UART.
+CONFIG_KEY_UART=y
