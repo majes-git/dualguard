@@ -14,7 +14,8 @@ import (
 )
 
 func init() {
-	drivers = append(drivers, yubiKeys{devices: "/sys/bus/usb/devices", nodes: "/dev/bus/usb"})
+	// The TPM goes last, because without a choice something plugged in goes first.
+	drivers = append(drivers, yubiKeys{devices: "/sys/bus/usb/devices", nodes: "/dev/bus/usb"}, tpms{class: "/sys/class/tpm", nodes: "/dev", table: "/sys/firmware/acpi/tables/TPM2"})
 }
 
 const yubico = "1050" // vendor

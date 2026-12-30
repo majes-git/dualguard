@@ -2,15 +2,13 @@
 # Tests the client for OpenWrt in QEMU, with a YubiKey from test/virtualcard at the USB:
 # host -- (lan) OpenWrt (wan) -- server. Run as root on Linux, needs docker, go, cpio,
 # bsdtar, ssh and qemu-system-x86:
-# test/openwrt-client.sh IMAGE BINDIR DIST KERNEL [MODULES]
-# IMAGE is for example openwrt/rootfs:x86-64-25.12.6 and DIST has the packages.
-# The kernel module of WireGuard for OpenWrt is not in these images, so there are two ways:
-# - KERNEL of OpenWrt, from openwrt/imagebuilder, without MODULES. Tests only the USB.
-# - KERNEL and MODULES (lib/modules/VERSION) of Alpine Linux, from linux-lts. Tests all.
-# KEEP=1 leaves everything running, for test/luci-client.js.
+# test/openwrt-client.sh RELEASE BINDIR DIST, for example with 25.12.7. DIST has the packages.
+# TPM=crb or TPM=tis uses a TPM with this interface instead of the YubiKey, needs swtpm.
+# The kernel and its modules are the ones of OpenWrt, from the images of its SDK.
+# QUICK=1 leaves out the slow step. KEEP=1 leaves everything running, for test/luci-client.js.
 set -euo pipefail
 export LC_ALL=C
-image=$1 bin=$(realpath "$2") dist=$(realpath "$3") kernel=$(realpath "$4") modules=${5:+$(realpath "$5")}
+release=$1 bin=$(realpath "$2") dist=$(realpath "$3")
 cd "$(dirname "$0")/.."
 tmp=${TMP_DIR:-/tmp/dualguard-openwrt-client}
 lan=172.31.4 wan=172.31.5
@@ -21,6 +19,7 @@ remove() {
 		ip netns pids $ns 2>/dev/null | xargs -r kill || true
 		ip netns del $ns 2>/dev/null || true
 	done
+	[[ ! -e $tmp/tpm/pid ]] || kill "$(cat "$tmp/tpm/pid")" 2>/dev/null || true
 	rm -rf "$tmp"
 }
 cleanup() {
@@ -69,26 +68,52 @@ code() { # new ones, because each works once
 	PY
 }
 
-step "OpenWrt from $image"
+step "OpenWrt $release"
 remove
 mkdir -p "$tmp"/{root,server}
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
-container=$(docker create "$image")
+container=$(docker create "openwrt/rootfs:x86-64-$release")
 # straight into the format of the kernel, which takes several archives in a row
-docker export "$container" | bsdtar -cf "$tmp/base" --format newc --exclude 'dev/*' --exclude .dockerenv \
-	${modules:+--exclude 'lib/modules/*' --exclude 'etc/modules*.d/*'} @-
+docker export "$container" | bsdtar -cf "$tmp/base" --format newc --exclude 'dev/*' --exclude .dockerenv @-
 docker rm "$container" >/dev/null
 root=$tmp/root
-mkdir -p "$root"/{etc/dropbear,etc/uci-defaults,etc/modules.d,etc/modules-boot.d,lib/modules,dev}
+mkdir -p "$root"/{etc/dropbear,etc/uci-defaults,dev}
 cp "$tmp/key.pub" "$root/etc/dropbear/authorized_keys"
 chmod 600 "$root/etc/dropbear/authorized_keys"
 mkdir -p "$root/root/dist"
 cp "$dist"/{dualguard,luci-app-dualguard-client,luci-i18n-dualguard-client-de}-[0-9]*.apk "$root/root/dist/"
-for name in kmod-wireguard kmod-usb-acm; do
-	mkdir -p "$tmp/empty"
-	docker run --rm -v "$tmp:$tmp" alpine:3.23 apk mkpkg --files "$tmp/empty" --output "$tmp/$name.apk" --info name:$name --info version:1-r1 --info arch:noarch
-	mv "$tmp/$name.apk" "$root/root/dist/"
-done
+docker run --rm --entrypoint sh "openwrt/imagebuilder:x86-64-$release" -c 'cat build_dir/target-*/linux-*/bzImage' >"$tmp/kernel"
+# The packages of OpenWrt are not reachable from every computer, but their content is.
+kmod() { # NAME DEPENDS MODULES
+	mkdir -p "$tmp/$1/etc/modules.d"
+	docker run --rm --entrypoint sh "openwrt/sdk:x86-64-$release" -euc '
+		cd build_dir/target-*/linux-*/linux-*/
+		directory=lib/modules/${PWD##*/linux-}
+		mkdir -p "/tmp/x/$directory"
+		for m in "$@"; do find . -name "$m.ko" -exec cp {} "/tmp/x/$directory/" \;; done
+		tar -C /tmp/x -c .' - $3 | tar -C "$tmp/$1" -x
+	[[ $(find "$tmp/$1" -name '*.ko' | wc -l) == $(wc -w <<<"$3") ]] || fail "modules are missing in $1"
+	printf '%s\n' $3 | tr - _ >"$tmp/$1/etc/modules.d/50-$1"
+	mkdir -p "$tmp/$1/lib/apk/packages"
+	(cd "$tmp/$1"; find etc lib/modules -type f | sed 's|^|/|') >"$tmp/$1.list"
+	mv "$tmp/$1.list" "$tmp/$1/lib/apk/packages/"
+	printf '#!/bin/sh\nexport root= pkgname=%s\n. /lib/functions.sh\ndefault_postinst\n' "$1" >"$tmp/postinst"
+	docker run --rm -v "$tmp:$tmp" alpine:3.23 apk mkpkg --script post-install:"$tmp/postinst" --files "$tmp/$1" --output "$tmp/$1.apk" --info name:$1 --info version:1-r1 --info arch:noarch --info "depends:$2"
+	mv "$tmp/$1.apk" "$root/root/dist/"
+}
+kmod kmod-wireguard "" "udp_tunnel ip6_udp_tunnel libchacha chacha-x86_64 libchacha20poly1305 libpoly1305 poly1305-x86_64 libcurve25519-generic kpp curve25519-x86_64 libcurve25519 wireguard"
+kmod kmod-usb-acm "" cdc-acm
+if [[ -n ${TPM:-} ]]; then
+	mkdir "$root/root/tpm"
+	kmod kmod-tpm "" tpm
+	if [[ $TPM == tis ]]; then
+		kmod kmod-tpm-tis kmod-tpm "tpm_tis_core tpm_tis"
+		mv "$root/root/dist/kmod-tpm-tis.apk" "$root/root/tpm/"
+	else
+		cp "$dist"/kmod-dualguard-tpm-crb-*.apk "$root/root/tpm/"
+	fi
+	mv "$root/root/dist/kmod-tpm.apk" "$root/root/tpm/"
+fi
 cat >"$root/etc/uci-defaults/99-test" <<-UCI
 	uci set network.lan.ipaddr=$lan.2/24
 	uci set network.wan.proto=static
@@ -98,30 +123,6 @@ cat >"$root/etc/uci-defaults/99-test" <<-UCI
 	uci set dhcp.lan.ignore=1
 	uci commit
 UCI
-if [[ -n $modules ]]; then
-	version=$(basename "$modules")
-	mkdir "$root/lib/modules/$version"
-	python3 -I -c '
-import gzip, os, sys
-source, root, version = sys.argv[1:]
-wanted = ("virtio_pci virtio_net bridge xhci_hcd xhci_pci wireguard nf_tables nft_chain_nat nft_ct nft_fib_inet nft_flow_offload "
-    "nft_limit nft_log nft_masq nft_nat nft_redir nft_reject_inet nft_numgen nft_quota nft_hash nf_flow_table_inet nf_log_syslog af_packet ipv6").split()
-files = {}
-for line in open(f"{source}/modules.dep"):
-    path, needs = line.split(":")
-    files[os.path.basename(path)[:-6].replace("-", "_")] = (path, needs.split())
-order = []
-for name in wanted:
-    if name in files: # and not built in
-        path, needs = files[name]
-        order += [p for p in [*reversed(needs), path] if p not in order]
-for path in order:
-    with open(f"{root}/lib/modules/{version}/{os.path.basename(path)[:-3]}", "wb") as f:
-        f.write(gzip.open(f"{source}/{path}").read())
-for directory in "modules.d", "modules-boot.d":
-    open(f"{root}/etc/{directory}/01-test", "w").write("".join(os.path.basename(p)[:-6] + "\n" for p in order))
-' "$modules" "$root" "$version"
-fi
 mknod "$root/dev/console" c 5 1
 # as in the images of OpenWrt that run from RAM, for the jails of its services
 cat >"$root/init" <<-'INIT'
@@ -138,7 +139,6 @@ chmod 700 "$root/etc/dropbear"
 step "networks"
 for ns in "${spaces[@]}"; do ip netns add $ns; ip -n $ns link set lo up; done
 ip netns exec owc-vm sysctl -qw net.ipv4.ip_forward=0
-n=0
 for net in lan wan; do
 	ns=owc-$net; [[ $net == lan ]] || ns=owc-server
 	ip -n owc-vm link add br-$net type bridge
@@ -153,14 +153,20 @@ ip -n owc-lan route add default via $lan.2
 ip -n owc-server addr add 10.50.0.1/32 dev lo # the office
 
 usb='"driver":"usb-ccid","id":"reader","bus":"xhci.0"' card='"driver":"ccid-card-passthru","id":"card","bus":"reader.0","chardev":"card"'
-ip netns exec owc-vm qemu-system-x86_64 -m 1024 -smp 2 -nodefaults -no-reboot -display none -kernel "$kernel" -initrd "$tmp/initrd" -append "console=ttyS0" \
+devices=(-device "{$usb}" -device "{$card}")
+if [[ -n ${TPM:-} ]]; then
+	mkdir "$tmp/tpm"
+	swtpm socket --tpm2 --tpmstate dir="$tmp/tpm" --ctrl type=unixio,path="$tmp/tpm/socket" --daemon --pid file="$tmp/tpm/pid"
+	devices=(-chardev socket,id=tpm,path="$tmp/tpm/socket" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-$TPM,tpmdev=tpm0)
+fi
+ip netns exec owc-vm qemu-system-x86_64 -m 1024 -smp 2 -nodefaults -no-reboot -display none -kernel "$tmp/kernel" -initrd "$tmp/initrd" -append "console=ttyS0" \
 	-serial file:"$tmp/console.log" -qmp unix:"$tmp/monitor",server=on,wait=off -device virtio-rng-pci \
 	-netdev tap,id=n0,ifname=tap-lan,script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=52:54:00:00:00:01 \
 	-netdev tap,id=n1,ifname=tap-wan,script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=52:54:00:00:00:02 \
 	-device qemu-xhci,id=xhci -chardev socket,id=card,host=127.0.0.1,port=5600,server=on,wait=off \
-	-device "{$usb}" -device "{$card}" >"$tmp/qemu.log" 2>&1 &
+	"${devices[@]}" >"$tmp/qemu.log" 2>&1 &
 go build -o "$tmp/virtualcard" ./test/virtualcard
-ip netns exec owc-vm "$tmp/virtualcard" 127.0.0.1:5600 2>"$tmp/card.log" &
+[[ -n ${TPM:-} ]] || ip netns exec owc-vm "$tmp/virtualcard" 127.0.0.1:5600 2>"$tmp/card.log" &
 wait_for 240 router true
 router uname -a
 
@@ -171,7 +177,15 @@ router "/etc/init.d/dualguard restart; uci show dualguard-client; uci show firew
 wait_for 30 status 'v["running"]'
 status 'v["status"]["state"]' disconnected || fail "wrong state"
 
-step "a key in the YubiKey"
+if [[ -n ${TPM:-} ]]; then
+	step "the driver of the TPM"
+	rpc status | field 'v["hardware"]["devices"][0]["error"]' | tee "$tmp/error"
+	grep -q "missing (package kmod-.*tpm-$TPM for kernel $(router uname -r))" "$tmp/error" || fail "wrong message"
+	router 'apk add --force-non-repository --no-network --allow-untrusted --repositories-file /dev/null /root/tpm/*.apk; dmesg | grep -i tpm; ls /dev/tpm*'
+	wait_for 10 status '"error" in v["hardware"]["devices"][0]' False
+fi
+
+step "a key in the hardware"
 wait_for 20 status 'len(v["hardware"]["devices"] or [])' 1
 rpc status | field 'v["hardware"]'
 key=$(rpc status | field 'v["hardware"]["devices"][0]["id"]')
@@ -181,8 +195,6 @@ rpc status | field 'v["hardware"]'
 router dualguard hardware-key
 request "{\"command\": \"generate_hardware\", \"hardware\": \"$key\"}" >/dev/null # not without a confirmation
 wait_for 10 status 'bool(v["hardware"].get("job", {}).get("error"))'
-
-if [[ -z $modules ]]; then echo "OK, without a VPN"; exit; fi
 
 step "server"
 manage init --endpoint $wan.3 --address 10.77.0.1/24 --routes 10.77.0.0/24,10.50.0.0/24 --dns 10.50.0.1 >/dev/null
@@ -245,12 +257,14 @@ wait_for 20 office
 router 'cat /tmp/dnsmasq*.d/dualguard-client.conf'
 wait_for 15 router 'nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1'
 
+if [[ -z ${QUICK:-} ]]; then
 step "the server ends the session"
 manage kick router
 wait_for 20 grep -q 'session ended' "$tmp/server.log"
 # WireGuard tells the client only by its missing handshakes, after more than 3 minutes
 wait_for 300 router 'logread | grep -c "login with the hardware key" | grep -qx 2'
 wait_for 20 office
+fi
 
 step "all traffic through the VPN"
 printf '[Server]\nRoutes = 0.0.0.0/0\n' >"$tmp/server/local.conf"
@@ -267,6 +281,7 @@ ip netns exec owc-server ip addr add 203.0.113.9/32 dev lo # only the VPN leads 
 router 'cat /tmp/dnsmasq*.d/dualguard-client.conf; nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1' || fail "no DNS"
 router 'ping -c 1 -W 3 203.0.113.9' >/dev/null || fail "the router itself has no Internet"
 
+if [[ -z ${TPM:-} ]]; then
 step "without the YubiKey"
 monitor '{"execute":"device_del","arguments":{"id":"reader"}}' >/dev/null
 wait_for 15 status 'len(v["hardware"]["devices"] or [])' 0
@@ -283,6 +298,7 @@ monitor "{\"execute\":\"device_add\",\"arguments\":{$card}}" >/dev/null
 ip netns exec owc-vm "$tmp/virtualcard" 127.0.0.1:5600 2>>"$tmp/card.log" &
 wait_for 80 status 'v["status"]["state"]' connected # it tries once per minute
 wait_for 20 office
+fi
 
 step "disconnect"
 request '{"command": "disconnect"}' >/dev/null

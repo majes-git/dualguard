@@ -74,7 +74,7 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.taboption('factors', form.Flag, 'require_yubikey', _('Hardware keys only in a YubiKey'), _('The certificate of Yubico must prove that the key was made in a YubiKey. An ESP32 cannot do that. Which users may use hardware keys is up to their rules.'));
+		o = s.taboption('factors', form.Flag, 'require_yubikey', _('Hardware keys only in a YubiKey'), _('The certificate of Yubico must prove that the key was made in a YubiKey. An ESP32 or TPM cannot do that. Which users may use hardware keys is up to their rules.'));
 		o.rmempty = false;
 
 		o = s.taboption('tls', form.Flag, 'fallback', _('VPN over TLS'), _('For clients in networks that block UDP. They then use TCP port 443.'));

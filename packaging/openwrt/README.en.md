@@ -12,6 +12,7 @@ The server and the client of DualGuard also run on a router with OpenWrt (x86_64
 | `dualguard` | Client, service, settings in `/etc/config/dualguard-client` and firewall zone |
 | `luci-app-dualguard-client` | Pages in LuCI under VPN → DualGuard client |
 | `luci-i18n-dualguard-client-de` | German translation of these pages |
+| `kmod-dualguard-tpm-crb` | Driver for a [TPM](#tpm-in-the-router) with the interface CRB, which OpenWrt does not have |
 | `dualguard-updates` | Updates from the [repository](REPOSITORY.en.md), and the packages again after an upgrade of OpenWrt |
 
 Server and client can run on the same router.
@@ -51,7 +52,7 @@ All other commands from the [README](../../README.en.md) work as well. `logread 
 
 1. On the server, add a user for the router and allow hardware keys for it: in LuCI under “Rules for second factors” of the user, or with `dualguard-server user 2fa NAME --allow hardware_key`.
 2. On the router, add the profile under VPN → DualGuard client and connect once with a TOTP code.
-3. Plug in the YubiKey and choose “Create key…”. The key is made in the YubiKey and does not leave it.
+3. Plug in the YubiKey or prepare the [TPM](#tpm-in-the-router), and choose “Create key…”. The key is made in this hardware and does not leave it.
 4. Choose “Set up for the profile…” and confirm with a new code. The code used for the login is not accepted a second time.
 
 From then on, the router logs in by itself, also after a reboot and after the end of a session. Nobody has to enter anything or touch the YubiKey. “Disconnect” pauses that until you connect again. Without a hardware key, only the login with a code works.
@@ -71,7 +72,25 @@ dualguard hardware-key create
 dualguard hardware-key add
 ```
 
-`dualguard hardware-key` shows the keys that are plugged in, `logread -e dualguard` the log.
+`dualguard hardware-key` shows the available keys, `logread -e dualguard` the log.
+
+## TPM in the router
+
+A TPM 2.0 in the router replaces the YubiKey. It has to be turned on in the setup of the BIOS, where Intel often calls it “PTT”. It also needs a driver, and VPN → DualGuard client says at the TPM which one:
+
+```sh
+apk update
+apk add --allow-untrusted /tmp/kmod-dualguard-tpm-crb-*.apk   # CRB, mostly a TPM in the processor
+apk add kmod-tpm-tis                                          # TIS, mostly a separate chip
+```
+
+From the [repository](REPOSITORY.en.md), `apk add kmod-dualguard-tpm-crb` is enough. After a few seconds, you can create a key on the page.
+
+- **What it protects against:** A copy of the profile or the backup is not enough for a login, and neither is the disk without the router. Whoever takes the whole router also has the key. Then block the user on the server.
+- **What stays:** The key is in the TPM at the handle 0x81006447. It survives reboots, upgrades and a new installation of OpenWrt.
+- **What deletes it:** Clearing the TPM in the setup of the BIOS, and sometimes an update of the BIOS. Then connect once with a code and set up a new key.
+- **Owner password:** If another system has set one in the TPM, DualGuard cannot create a key. Only clearing the TPM in the setup of the BIOS helps. That also deletes the keys of other systems, for example for BitLocker.
+- **New versions of OpenWrt:** `kmod-dualguard-tpm-crb` has the driver for every kernel of OpenWrt 25.12 up to the version in the name of the package. A newer kernel needs a newer package. So only upgrade OpenWrt once the package with that version exists. Otherwise the TPM is missing until the package is updated, and until then only the login with a code works.
 
 ## Firewall of the server
 
@@ -110,4 +129,4 @@ DIST=/tmp/next packaging/openwrt/build.sh 1.4.1
 sudo test/openwrt.sh openwrt/rootfs:x86-64-25.12.6 bin dist /tmp/next
 ```
 
-`test/openwrt-client.sh` runs OpenWrt in QEMU with an imitated YubiKey at the USB. The start of the script says where to get the kernels.
+`test/openwrt-client.sh` runs OpenWrt in QEMU with an imitated YubiKey at the USB. With `TPM=crb` or `TPM=tis`, it uses an imitated TPM instead. `packaging/openwrt/tpm-crb/build.sh` builds `kmod-dualguard-tpm-crb` and downloads the SDK of every version of OpenWrt 25.12 for that.

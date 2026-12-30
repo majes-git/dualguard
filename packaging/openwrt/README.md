@@ -12,6 +12,7 @@ Server und Client von DualGuard laufen auch auf einem Router mit OpenWrt (x86_64
 | `dualguard` | Client, Dienst, Einstellungen in `/etc/config/dualguard-client` und Firewall-Zone |
 | `luci-app-dualguard-client` | Seiten in LuCI unter VPN → DualGuard-Client |
 | `luci-i18n-dualguard-client-de` | Deutsche Übersetzung dieser Seiten |
+| `kmod-dualguard-tpm-crb` | Treiber für ein [TPM](#tpm-im-router) mit CRB-Schnittstelle, den OpenWrt nicht mitbringt |
 | `dualguard-updates` | Updates aus der [Paketquelle](REPOSITORY.md) und Nachinstallation nach einem Upgrade von OpenWrt |
 
 Server und Client können auf demselben Router laufen.
@@ -51,7 +52,7 @@ Alle anderen Befehle aus der [README](../../README.md) gehen auch, das Protokoll
 
 1. Am Server einen Benutzer für den Router anlegen und ihm Hardware-Schlüssel erlauben: in LuCI beim Benutzer unter „Regeln für zweite Faktoren“, sonst mit `dualguard-server user 2fa NAME --allow hardware_key`.
 2. Am Router unter VPN → DualGuard-Client das Profil hinzufügen und einmal mit einem TOTP-Code verbinden.
-3. Den YubiKey anstecken und „Schlüssel erzeugen…“ wählen. Der Schlüssel entsteht im YubiKey und verlässt ihn nicht.
+3. Den YubiKey anstecken oder das [TPM](#tpm-im-router) vorbereiten und „Schlüssel erzeugen…“ wählen. Der Schlüssel entsteht in dieser Hardware und verlässt sie nicht.
 4. „Für das Profil einrichten…“ wählen und mit einem neuen Code bestätigen. Der Code der Anmeldung gilt kein zweites Mal.
 
 Danach meldet sich der Router selbst an, auch nach einem Neustart und nach dem Ende einer Sitzung. Niemand muss dafür etwas eingeben oder den YubiKey berühren. „Trennen“ hält das an, bis man wieder verbindet. Ohne Hardware-Schlüssel geht nur die Anmeldung mit einem Code.
@@ -71,7 +72,25 @@ dualguard hardware-key create
 dualguard hardware-key add
 ```
 
-`dualguard hardware-key` zeigt die angesteckten Schlüssel, `logread -e dualguard` das Protokoll.
+`dualguard hardware-key` zeigt die vorhandenen Schlüssel, `logread -e dualguard` das Protokoll.
+
+## TPM im Router
+
+Ein TPM 2.0 im Router ersetzt den YubiKey. Es muss im BIOS-Setup eingeschaltet sein, bei Intel heißt es oft „PTT“. Außerdem braucht es einen Treiber, und welcher das ist, steht unter VPN → DualGuard-Client beim TPM:
+
+```sh
+apk update
+apk add --allow-untrusted /tmp/kmod-dualguard-tpm-crb-*.apk   # CRB, meist ein TPM im Prozessor
+apk add kmod-tpm-tis                                          # TIS, meist ein eigener Chip
+```
+
+Aus der [Paketquelle](REPOSITORY.md) genügt `apk add kmod-dualguard-tpm-crb`. Nach wenigen Sekunden lässt sich auf der Seite ein Schlüssel erzeugen.
+
+- **Wovor es schützt:** Eine Kopie des Profils oder der Sicherung reicht nicht für eine Anmeldung, auch nicht der ausgebaute Datenträger. Wer den ganzen Router mitnimmt, hat auch den Schlüssel. Dann muss man den Benutzer am Server sperren.
+- **Was bleibt:** Der Schlüssel liegt im TPM unter dem Handle 0x81006447. Er übersteht Neustarts, Upgrades und eine Neuinstallation von OpenWrt.
+- **Was ihn löscht:** Das Löschen des TPM im BIOS-Setup, manchmal auch ein BIOS-Update. Danach verbindet man sich einmal mit einem Code und richtet einen neuen Schlüssel ein.
+- **Besitzer-Passwort:** Hat ein anderes System im TPM eines gesetzt, kann DualGuard keinen Schlüssel anlegen. Dann hilft nur, das TPM im BIOS-Setup zu löschen. Das löscht auch die Schlüssel anderer Systeme, zum Beispiel für BitLocker.
+- **Neue Versionen von OpenWrt:** `kmod-dualguard-tpm-crb` enthält den Treiber für jeden Kernel von OpenWrt 25.12 bis zu der Version, die im Namen des Pakets steht. Für einen neueren Kernel braucht es ein neueres Paket. Mach ein Upgrade von OpenWrt deshalb erst, wenn es das Paket mit dieser Version gibt. Sonst fehlt das TPM, bis das Paket aktualisiert ist, und solange geht nur die Anmeldung mit einem Code.
 
 ## Firewall des Servers
 
@@ -110,4 +129,4 @@ DIST=/tmp/next packaging/openwrt/build.sh 1.4.1
 sudo test/openwrt.sh openwrt/rootfs:x86-64-25.12.6 bin dist /tmp/next
 ```
 
-`test/openwrt-client.sh` startet OpenWrt in QEMU mit einem nachgebildeten YubiKey am USB. Wie man die Kernel dafür bekommt, steht am Anfang des Skripts.
+`test/openwrt-client.sh` startet OpenWrt in QEMU mit einem nachgebildeten YubiKey am USB. Mit `TPM=crb` oder `TPM=tis` nimmt es stattdessen ein nachgebildetes TPM. `packaging/openwrt/tpm-crb/build.sh` baut `kmod-dualguard-tpm-crb` und lädt dafür von jeder Version von OpenWrt 25.12 das SDK.

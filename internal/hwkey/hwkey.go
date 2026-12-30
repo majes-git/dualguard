@@ -1,5 +1,5 @@
-// Package hwkey uses private keys in hardware that is always plugged in, such as a
-// YubiKey in a router. They sign without a touch or a PIN, so that a computer without
+// Package hwkey uses private keys in hardware that is always there, such as a YubiKey
+// or TPM in a router. They sign without a touch or a PIN, so that a computer without
 // a person can log in. This proves that the hardware is there, but not who uses it.
 //
 // Each kind of hardware is a Driver. Nothing here needs cgo or other programs.
@@ -102,8 +102,9 @@ func use(id string, f func(Token) error) (*Device, error) {
 	devices := list()
 	usable := slices.DeleteFunc(slices.Clone(devices), func(d Device) bool { return d.Error != "" || id != "" && d.ID() != id })
 	if len(usable) == 0 {
+		kind, _, _ := strings.Cut(id, ":")
 		for _, d := range devices {
-			if d.Error != "" {
+			if d.Error != "" && (id == "" || d.Kind == kind) {
 				return nil, fmt.Errorf("%s: %s", d.Name, d.Error)
 			}
 		}

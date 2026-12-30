@@ -194,7 +194,7 @@ function rules(u) {
 			E('option', { 'value': 'forbid' }, _('forbidden'))
 		]);
 		select.value = optional && value == 'forbid' ? '' : value;
-		return row(title, optional ? [ select, E('div', { 'class': 'cbi-value-description' }, _('For a router or server that logs in by itself, with a YubiKey or ESP32 that stays plugged in.')) ] : select);
+		return row(title, optional ? [ select, E('div', { 'class': 'cbi-value-description' }, _('For a router or server that logs in by itself, with a YubiKey, an ESP32 or a TPM.')) ] : select);
 	});
 	return E('details', {}, [
 		E('summary', _('Rules for second factors')),

@@ -46,7 +46,7 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   reset-2fa --security-key
                          the same, confirmed with a security key instead of a code
   hardware-key           list the keys in hardware that log in without a person,
-                         for example in a YubiKey that stays in a router
+                         for example in a YubiKey or the TPM of a router
   hardware-key create [--key ID] [--replace] [--management-key HEX]
                          make a new key in this hardware
   hardware-key add [--key ID] [--code N]
@@ -86,7 +86,7 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   reset-2fa --security-key
                          dasselbe, bestätigt mit einem Sicherheitsschlüssel statt Code
   hardware-key           listet Schlüssel in Hardware auf, die sich ohne Mensch
-                         anmelden, zum Beispiel in einem YubiKey am Router
+                         anmelden, zum Beispiel in einem YubiKey oder im TPM
   hardware-key create [--key ID] [--replace] [--management-key HEX]
                          erzeugt in dieser Hardware einen neuen Schlüssel
   hardware-key add [--key ID] [--code N]

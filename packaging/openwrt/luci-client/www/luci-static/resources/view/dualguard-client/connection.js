@@ -166,7 +166,7 @@ function profiles() {
 function createKey(d) {
 	const yubikey = d.kind == 'yubikey';
 	ask(_('New key in %s').format(d.name), [
-		E('p', _('The key is made inside the hardware and never leaves it. It works without a touch, as long as the hardware is plugged in.')),
+		E('p', d.kind == 'tpm' ? _('The key is made inside the TPM and never leaves it. It is lost if somebody clears the TPM in the setup of the BIOS, and an update of the BIOS can do that too. Then set up a new one.') : _('The key is made inside the hardware and never leaves it. It works without a touch, as long as the hardware is plugged in.')),
 		d.ready ? E('p', _('There is a key already. It stops working, and the new one has to be set up again.')) : '',
 		d.warning ? E('p', { 'class': 'alert-message warning' }, [ d.warning ]) : '',
 		yubikey ? row(_('Management key'), [
@@ -217,7 +217,7 @@ function hardware() {
 	}
 	return E('div', { 'class': 'cbi-section' }, [
 		E('h3', _('Hardware key')),
-		E('div', { 'class': 'cbi-section-descr' }, _('With a YubiKey or an ESP32 that stays plugged in, the router logs in by itself. Someone with a copy of the profile alone cannot.')),
+		E('div', { 'class': 'cbi-section-descr' }, _('With a YubiKey or an ESP32 that stays plugged in, or with the TPM in the router, it logs in by itself. Someone with a copy of the profile alone cannot.')),
 		h.job?.error ? E('div', { 'class': 'alert-message danger' }, [ _('The last key was not made: %s').format(h.job.error.message) ]) : '',
 		table,
 		hint ? E('p', {}, E('em', hint)) : '',

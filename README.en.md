@@ -189,7 +189,7 @@ dualguard up max-laptop --security-key
 
 ## Hardware keys without a user
 
-A router or server has nobody who enters a code or touches a button. A key logs it in that is in a YubiKey (PIV) or an [ESP32-C3](firmware/esp32c3/README.en.md) and cannot leave it. The client for Linux and [OpenWrt](packaging/openwrt/README.en.md#setting-up-the-client) supports that. A copy of the profile is then not enough for a login.
+A router or server has nobody who enters a code or touches a button. A key logs it in that is in a YubiKey (PIV), an [ESP32-C3](firmware/esp32c3/README.en.md) or the TPM 2.0 of the device and cannot leave it. The client for Linux and [OpenWrt](packaging/openwrt/README.en.md#setting-up-the-client) supports that. A copy of the profile is then not enough for a login.
 
 Because no person agrees to such a login, the server has to allow it for every single user:
 
@@ -204,7 +204,7 @@ dualguard hardware-key create   # makes the key in the hardware
 dualguard hardware-key add      # adds it on the server, with a new code
 ```
 
-From then on, the client keeps the profile connected, also after a reboot. `dualguard hardware-key auto off` turns that off. `RequireYubiKey = yes` in `[Server]` only accepts keys that were made in a YubiKey according to the certificate of Yubico. An ESP32-C3 cannot prove that. `dualguard-server user biometrics NAME` shows the keys of a user and deletes them.
+From then on, the client keeps the profile connected, also after a reboot. `dualguard hardware-key auto off` turns that off. `RequireYubiKey = yes` in `[Server]` only accepts keys that were made in a YubiKey according to the certificate of Yubico. An ESP32-C3 or TPM cannot prove that. `dualguard-server user biometrics NAME` shows the keys of a user and deletes them.
 
 ## Forbidding second factors
 

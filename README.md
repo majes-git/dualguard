@@ -187,7 +187,7 @@ dualguard up max-laptop --security-key
 
 ## Hardware-Schlüssel ohne Benutzer
 
-Ein Router oder Server hat niemanden, der einen Code eingibt oder einen Knopf drückt. Ihn meldet ein Schlüssel an, der in einem YubiKey (PIV) oder einem [ESP32-C3](firmware/esp32c3/README.md) steckt und ihn nicht verlassen kann. Der Client für Linux und [OpenWrt](packaging/openwrt/README.md#client-einrichten) unterstützt das. Eine Kopie des Profils reicht dann nicht für die Anmeldung.
+Ein Router oder Server hat niemanden, der einen Code eingibt oder einen Knopf drückt. Ihn meldet ein Schlüssel an, der in einem YubiKey (PIV), einem [ESP32-C3](firmware/esp32c3/README.md) oder dem TPM 2.0 des Geräts steckt und ihn nicht verlassen kann. Der Client für Linux und [OpenWrt](packaging/openwrt/README.md#client-einrichten) unterstützt das. Eine Kopie des Profils reicht dann nicht für die Anmeldung.
 
 Weil dabei kein Mensch zustimmt, muss man es am Server für jeden Benutzer einzeln erlauben:
 
@@ -202,7 +202,7 @@ dualguard hardware-key create   # erzeugt den Schlüssel in der Hardware
 dualguard hardware-key add      # trägt ihn am Server ein, mit einem neuen Code
 ```
 
-Danach hält der Client das Profil verbunden, auch nach einem Neustart. `dualguard hardware-key auto off` schaltet das ab. `RequireYubiKey = yes` in `[Server]` nimmt nur Schlüssel an, die laut Zertifikat von Yubico in einem YubiKey entstanden sind. Ein ESP32-C3 kann das nicht nachweisen. `dualguard-server user biometrics NAME` zeigt die Schlüssel eines Benutzers und löscht sie.
+Danach hält der Client das Profil verbunden, auch nach einem Neustart. `dualguard hardware-key auto off` schaltet das ab. `RequireYubiKey = yes` in `[Server]` nimmt nur Schlüssel an, die laut Zertifikat von Yubico in einem YubiKey entstanden sind. Ein ESP32-C3 oder TPM kann das nicht nachweisen. `dualguard-server user biometrics NAME` zeigt die Schlüssel eines Benutzers und löscht sie.
 
 ## Zweite Faktoren verbieten
 
