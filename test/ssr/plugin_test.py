@@ -14,8 +14,19 @@ spec = importlib.util.spec_from_file_location("plugin", str(path))
 plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
 
+DNS = {"vpn.example.com": ["203.0.113.10"]}
+
+
+def getaddrinfo(name, *_):
+    if name not in DNS:
+        raise plugin.socket.gaierror("Name or service not known")
+    return [(2, 2, 17, "", (address, 0)) for address in DNS[name]]
+
+
+plugin.socket.getaddrinfo = getaddrinfo
+
 SECTION = {
-    "endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"],
+    "endpoint": "vpn.example.com",
     "tunnel-subnet": "10.0.0.0/24", "tunnel-tenant": "vpn",
 }
 FABRIC = {"type": "fabric", "address": [{"ip-address": "172.16.1.1", "prefix-length": 24}]}
@@ -35,6 +46,39 @@ def settings(**changes):
 
 
 class PluginTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        plugin.ADDRESS_FILE = pathlib.Path(directory.name) / "addresses.json"
+        plugin.endpoint_addresses.cache_clear()
+        self.addCleanup(DNS.update, copy.deepcopy(DNS))
+        self.addCleanup(DNS.clear)
+
+    def addresses(self, **changes):
+        """The addresses of the service in the next run of the plugin."""
+        plugin.endpoint_addresses.cache_clear()
+        return next((o["value"]["address"] for o in plugin.generate_config(config(**changes))
+                     if "/service/" in o["path"]), None)
+
+    def test_addresses(self):
+        self.assertEqual(self.addresses(), ["203.0.113.10/32"])
+        # The configuration of a version that needed service-address.
+        self.assertEqual(self.addresses(service_address=["203.0.113.10/32"]), ["203.0.113.10/32"])
+        self.assertEqual(self.addresses(service_address="203.0.113.0/24"), ["203.0.113.0/24"])
+        self.assertEqual(self.addresses(service_address=["198.51.100.1/32"]), ["198.51.100.1/32", "203.0.113.10/32"])
+        self.assertEqual(self.addresses(endpoint="198.51.100.7"), ["198.51.100.7/32"])
+        self.assertEqual(self.addresses(endpoint="2001:db8::1", service_address="198.51.100.1/32"), ["198.51.100.1/32"])
+
+        DNS["vpn.example.com"] = ["203.0.113.20", "203.0.113.3", "127.0.0.1", "203.0.113.20"]
+        self.assertEqual(self.addresses(), ["203.0.113.3/32", "203.0.113.20/32"])
+        DNS.clear()
+        self.assertEqual(self.addresses(), ["203.0.113.3/32", "203.0.113.20/32"])  # from the last commit
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(self.problems(endpoint="new.example.com"), ["endpoint"])
+        self.assertIsNone(self.addresses(endpoint="new.example.com"))
+        self.assertEqual(self.problems(endpoint="new.example.com", service_address="198.51.100.1/32"), [])
+        self.assertEqual(self.problems(endpoint="2001:db8::1"), ["endpoint"])
+
     def problems(self, *args, **changes):
         result = plugin.validate(config(*args, **changes))
         return [p["path"].split("/dualguard/")[1] for p in result["errors"]]

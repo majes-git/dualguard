@@ -78,7 +78,7 @@ cat >"$top/plugin.spec" <<-SPEC
 	/var/lib/128technology/plugins/salt/dualguard
 	/var/plugins/dualguard
 	%postun
-	if [ "\$1" = 0 ]; then rm -rf /var/lib/128technology/plugins/salt/data/dualguard; fi
+	if [ "\$1" = 0 ]; then rm -rf /var/lib/128technology/plugins/salt/data/dualguard /var/lib/128technology/plugins/dualguard-addresses.json; fi
 	exit 0
 SPEC
 rpmbuild --quiet -bb --target x86_64-linux --define "_topdir $top" "$top/plugin.spec"

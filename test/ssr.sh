@@ -43,7 +43,7 @@ tls=', "tls-cert": "/etc/tls/cert.pem", "tls-key": "/etc/tls/key.pem"'
 config() { # SETTINGS [NODES]
 	cat <<-JSON
 		{"config": {"authority": {"router": [{"name": "r1", "node": [${2:-$node}],
-		"dualguard": {"endpoint": "vpn.example.com", "service-address": ["203.0.113.10/32"], "tunnel-subnet": "10.0.0.0/24",
+		"dualguard": {"endpoint": "vpn.example.com", "tunnel-subnet": "10.0.0.0/24",
 		"tunnel-tenant": "vpn"$tls$1}}]}}}
 	JSON
 }
@@ -56,7 +56,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
 	-keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 docker build -q ${BUILD_OPTIONS:-} -t $net --build-arg IMAGE="$image" ssr >/dev/null
 for box in $one $two; do
-	docker run -d --name $box --hostname $box --network $net --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $net >/dev/null
+	docker run -d --name $box --hostname $box --add-host vpn.example.com:203.0.113.10 --network $net --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup $net >/dev/null
 	docker cp -q "$rpm" $box:/tmp/plugin.rpm
 	wait_for docker exec $box systemctl is-active 128T
 	docker exec $box rpm -i /tmp/plugin.rpm
@@ -181,13 +181,19 @@ for host in vpn.example.com 203.0.113.10; do api $host | has '"name":"alice"' ||
 
 echo "== a new address, without a restart"
 before=$(pid)
-commit $one "$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.113.11\/32"/')" >/dev/null
+commit $one "$(config "$(advanced Other)" | sed 's/"endpoint"/"service-address": ["203.0.113.11\/32"], &/')" >/dev/null
 apply $one
 api 203.0.113.11 | has '"name":"alice"' || fail "the certificate has no new address"
 [[ $(pid) == "$before" ]] || fail "a new certificate restarts the server"
 
+in_one python3 - <<-'PYTHON' || fail "wrong addresses of the service"
+	import json
+	services = [o["value"]["address"] for o in json.load(open("/tmp/generated.json")) if "/service/" in o["path"]]
+	assert services == [["203.0.113.11/32", "203.0.113.10/32"]] * 2, services
+PYTHON
+
 echo "== an update while the settings are wrong restarts the server later"
-now=$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.113.11\/32"/')
+now=$(config "$(advanced Other)" | sed 's/"endpoint"/"service-address": ["203.0.113.11\/32"], &/')
 commit $one "$(sed 's/"advanced"/"passkey": true, &/' <<<"$now")" >/dev/null
 in_one sh -c 'printf x >>/var/lib/128technology/plugins/salt/dualguard/dualguard-server' # a new version
 apply $one may-fail && fail "the state passed without a certificate for passkeys"
