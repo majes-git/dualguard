@@ -1,0 +1,95 @@
+#!/bin/sh
+# Installs DualGuard packages from their repository: new versions with "update", and
+# with "restore" everything that an upgrade of OpenWrt has removed.
+
+DIR=/etc/dualguard-updates
+LOCK=/var/run/dualguard-updates.lock
+
+log() { # LEVEL TEXT...
+	local level=$1
+	shift
+	logger -t dualguard-updates -p "daemon.$level" "$*"
+}
+
+installed() { [ -e "/lib/apk/packages/$1.list" ]; }
+
+# What the administrator has installed, without the dependencies. Packages from a file
+# have a checksum behind their name, which pins them to this file.
+packages() { sed -n 's/[<>=~@].*//; /dualguard/p' /etc/apk/world; }
+
+# apk writes one line for each step. The system log gets the errors only.
+run_apk() {
+	local output
+	if output=$(apk --wait 120 "$@" 2>&1); then
+		return 0
+	fi
+	echo "$output" | grep -E 'ERROR|WARNING|error' | tail -n 5 | while read -r line; do log err "$line"; done
+	return 1
+}
+
+versions() { apk query --installed --format json --fields name,version '*dualguard*' 2>/dev/null; }
+
+update() {
+	local names before reachable=1
+	names=$(packages)
+	[ -n "$names" ] || return 0
+	before=$(versions)
+	run_apk update || { reachable=; log warn "not every repository is reachable"; }
+	# only these packages, since OpenWrt itself is updated with a new image
+	if ! run_apk add --upgrade $names; then
+		log err "the update has failed"
+		return 1
+	fi
+	if [ "$before" != "$(versions)" ]; then
+		log notice "updated"
+	elif [ -n "$reachable" ]; then
+		log info "no newer version"
+	fi
+}
+
+missing() {
+	local name
+	while read -r name; do installed "$name" || echo "$name"; done <$DIR/pending
+}
+
+restore() {
+	local wait=10 names name
+	while [ -s $DIR/pending ]; do
+		names=$(missing)
+		[ -n "$names" ] || break
+		log notice "installing after the upgrade of OpenWrt:" $names
+		# The connection to the Internet and the right time can take a while.
+		if run_apk update; then
+			# If one package is gone from the repository, the others still come back.
+			run_apk add $names || for name in $names; do run_apk add "$name"; done
+		else
+			run_apk add $names
+		fi
+		names=$(missing)
+		[ -n "$names" ] || break
+		log warn "still missing, next attempt in $wait seconds:" $names
+		sleep $wait
+		wait=$((wait * 2))
+		[ $wait -le 1800 ] || wait=1800
+	done
+	rm -f $DIR/pending
+	log notice "all packages are installed"
+}
+
+main() {
+	case "$1" in
+	update | restore)
+		exec 9>$LOCK
+		flock -n 9 || { log warn "another run is not finished"; exit 1; }
+		"$1" 9>&-
+		;;
+	packages) packages ;;
+	*)
+		echo "Usage: $0 update|restore|packages" >&2
+		exit 1
+		;;
+	esac
+}
+
+main "$@"
+exit

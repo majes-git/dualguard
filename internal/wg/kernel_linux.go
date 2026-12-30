@@ -29,14 +29,22 @@ func New(name string, mtu int, forceUserspace bool) (Device, error) {
 }
 
 func newKernel(name string, mtu int) (Device, error) {
-	out, err := exec.Command("ip", "link", "add", name, "mtu", fmt.Sprint(mtu), "type", "wireguard").CombinedOutput()
+	// BusyBox takes "mtu" here for the name of the interface.
+	out, err := exec.Command("ip", "link", "add", name, "type", "wireguard").CombinedOutput()
 	if err != nil {
-		if strings.Contains(string(out), "nknown device type") || strings.Contains(string(out), "not supported") {
+		// The second one is from iproute2, or from BusyBox with musl as "Not supported".
+		if text := strings.ToLower(string(out)); strings.Contains(text, "unknown device type") || strings.Contains(text, "not supported") {
 			return nil, errNoKernel
 		}
 		return nil, fmt.Errorf("creating interface %s: %v: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	ctrl, err := wgctrl.New()
+	if err == nil {
+		if out, e := exec.Command("ip", "link", "set", name, "mtu", fmt.Sprint(mtu)).CombinedOutput(); e != nil {
+			ctrl.Close()
+			err = fmt.Errorf("setting the MTU of interface %s: %v: %s", name, e, strings.TrimSpace(string(out)))
+		}
+	}
 	if err != nil {
 		exec.Command("ip", "link", "del", name).Run()
 		return nil, err

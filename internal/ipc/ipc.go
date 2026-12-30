@@ -64,8 +64,22 @@ const (
 	CmdOnDemand = "on_demand"
 	CmdTrust    = "trust"
 
+	// CmdHardware returns the hardware keys of this computer, see package hwkey and
+	// Response.Hardware. CmdSetHardware keeps the profile Name connected with one of
+	// them, or no profile if there is no name. CmdGenerateHardware makes a new key,
+	// for which Key may be the management key of a YubiKey. Allow replaces a key that
+	// is already there. CmdRegisterHardware adds the key to the connected profile
+	// and needs a new code. CmdConnect with the mode WithHardware logs in once.
+	CmdHardware         = "hardware"
+	CmdSetHardware      = "set_hardware"
+	CmdGenerateHardware = "generate_hardware"
+	CmdRegisterHardware = "register_hardware"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
 )
+
+// WithHardware is a Mode for CmdConnect.
+const WithHardware = "hardware"
 
 // Where a profile connects by itself.
 const (
@@ -124,6 +138,8 @@ type Request struct {
 	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, CmdReset; signed by a security key
 	After            int64  `json:"after,omitempty"`      // CmdLog
 	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
+
+	Hardware string `json:"hardware,omitempty"` // ID of a hardware key, empty for the first one
 
 	Password string `json:"password,omitempty"` // CmdExport, CmdImportArchive
 	Archive  []byte `json:"archive,omitempty"`  // CmdImportArchive
@@ -207,6 +223,35 @@ type Status struct {
 	Tx            uint64     `json:"tx"`
 }
 
+// Hardware is about keys that log in without a person.
+type Hardware struct {
+	Devices []HardwareDevice `json:"devices"`           // empty while a job runs
+	Profile string           `json:"profile,omitempty"` // stays connected
+	Key     string           `json:"key,omitempty"`     // for this profile, empty for the first one
+	Paused  bool             `json:"paused,omitempty"`  // the user has disconnected
+	// Keys are the IDs of the keys that the server knows for a profile, by its name.
+	Keys map[string][]string `json:"keys,omitempty"`
+	Job  *HardwareJob        `json:"job,omitempty"` // the last one
+}
+
+type HardwareDevice struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Serial  string `json:"serial,omitempty"`
+	Ready   bool   `json:"ready"`             // has a key
+	Error   string `json:"error,omitempty"`   // why it does not work
+	Warning string `json:"warning,omitempty"` // to confirm before CmdGenerateHardware
+}
+
+// HardwareJob makes a new key.
+type HardwareJob struct {
+	Hardware string `json:"hardware,omitempty"` // ID
+	Running  bool   `json:"running"`
+	Started  int64  `json:"started"` // seconds since 1970
+	Error    *Error `json:"error,omitempty"`
+}
+
 type Response struct {
 	Error       *Error   `json:"error,omitempty"`
 	Status      *Status  `json:"status"`
@@ -224,6 +269,8 @@ type Response struct {
 	Names   []string `json:"names,omitempty"`   // of CmdImportArchive
 	Skipped int      `json:"skipped,omitempty"` // of CmdImportArchive, they exist already
 	Archive []byte   `json:"archive,omitempty"` // of CmdExport
+
+	Hardware *Hardware `json:"hardware,omitempty"` // of CmdHardware
 }
 
 const (

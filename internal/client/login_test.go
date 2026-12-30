@@ -39,6 +39,7 @@ func TestCredentialReport(t *testing.T) {
 		{Credential{Biometric: &BiometricLogin{}}, "darwin", "login with Touch ID"},
 		{Credential{Biometric: &BiometricLogin{}}, "windows", "login with Windows Hello"},
 		{Credential{Biometric: &BiometricLogin{}, KeyID: []byte{1}}, "windows", "login with a security key"},
+		{Credential{Biometric: &BiometricLogin{}, Hardware: "YubiKey"}, "linux", "login with the hardware key YubiKey"},
 	} {
 		j := newJournal()
 		test.credential.report(steps{j, "work"}, test.system)

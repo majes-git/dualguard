@@ -78,6 +78,7 @@ const (
 	ErrNoBiometric   = "no_biometric"    // the server does not know the key of this computer
 	ErrNoSecurityKey = "no_security_key" // the user has none, or not this one
 	ErrNoTPM         = "no_tpm"          // the key of Windows Hello has no proof from the TPM
+	ErrNoYubiKey     = "no_yubikey"      // the hardware key has no proof from Yubico
 	ErrNoCode        = "no_code"         // the user can only use a passkey
 	ErrNoSession     = "no_session"
 	ErrBadRequest    = "bad_request"
@@ -97,8 +98,8 @@ type Request struct {
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`          // biometric, register_biometric, see package biometric
-	Attestation      []byte `json:"attestation,omitempty"`       // register_biometric, proof from the TPM
-	AttestationChain []byte `json:"attestation_chain,omitempty"` // register_biometric, certificates for that
+	Attestation      []byte `json:"attestation,omitempty"`       // register_biometric, proof from the TPM or certificate of a hardware key
+	AttestationChain []byte `json:"attestation_chain,omitempty"` // register_biometric, certificates for that; of a hardware key only the one from its maker
 	Challenge        []byte `json:"challenge,omitempty"`         // login with biometrics, instead of the code
 	Signature        []byte `json:"signature,omitempty"`         // login with biometrics, of BiometricMessage
 	Credential       []byte `json:"credential,omitempty"`        // register_biometric, login with a security key

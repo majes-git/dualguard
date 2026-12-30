@@ -80,6 +80,7 @@ Die Benutzer melden sich danach neu an, ihre Profile bleiben gleich. Nur [WireGu
 | `Routes`, `DNS`, `MTU` | | Erhält der Client bei der Anmeldung. Ist `DNS` gesetzt, beantwortet es alle Anfragen |
 | `WebURL`, `WebListen`, `WebTLS` | | Siehe „Passkeys“ |
 | `RequireTPM` | `yes` | Siehe „Touch ID und Windows Hello ohne Browser“ |
+| `RequireYubiKey` | `no` | Siehe [Hardware-Schlüssel ohne Benutzer](#hardware-schlüssel-ohne-benutzer) |
 | `Forbid2FA` | | Siehe „Zweite Faktoren verbieten“ |
 | `Fallback` | `no` | Siehe „VPN über TLS“ |
 | `ClientCommands` | `no` | `yes` erlaubt den Clients eigene Skripte, siehe [Skripte beim Verbinden](#skripte-beim-verbinden) |
@@ -88,7 +89,7 @@ Die Benutzer melden sich danach neu an, ihre Profile bleiben gleich. Nur [WireGu
 | `UIListen`, `UITLS` | | Siehe „Management-UI“ |
 | `PostUp`, `PostDown` | | Shell-Befehle, `%i` ist die Schnittstelle |
 
-`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI, `RequireTPM` und `Forbid2FA`. Andere Änderungen brauchen einen Neustart.
+`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI, `RequireTPM`, `RequireYubiKey` und `Forbid2FA`. Andere Änderungen brauchen einen Neustart.
 
 `config` zeigt die Konfiguration, mit der der laufende Server arbeitet, im Format der `server.conf`. Darin stehen auch die Einstellungen aus `local.conf` und alle Vorgaben. Änderungen, die noch einen Neustart brauchen, erscheinen noch nicht. Statt der Schlüssel, TOTP-Geheimnisse und Hashes steht dort `(hidden)`, `config --secrets` zeigt auch sie.
 
@@ -100,7 +101,7 @@ sudo rm /run/dualguard-server/sessions.json
 sudo systemctl start dualguard-server
 ```
 
-Für Session Smart Router gibt es ein [Plugin](ssr/README.md).
+Für Session Smart Router gibt es ein [Plugin](ssr/README.md), für OpenWrt [Pakete für Server und Client mit Seiten in LuCI](packaging/openwrt/README.md).
 
 ## Passkeys
 
@@ -116,6 +117,7 @@ WebURL = https://vpn.example.com
 | `WebURL` | | Öffentliche Adresse der Anmeldeseite. Ohne sie gibt es keine Passkeys |
 | `WebListen` | `:443` | Adresse und Port, auf denen der Server lauscht |
 | `WebTLS` | `auto` | `auto` holt ein Zertifikat von Let's Encrypt und stimmt deren Nutzungsbedingungen zu. Dafür muss TCP 443 der Domain zu diesem Server führen. `off` ist für einen Reverse Proxy auf demselben Rechner. Zwei Pfade stehen für Zertifikat und Schlüssel |
+| `WebPort` | wie `WebListen` | Öffentlicher Port, falls ein Router einen anderen Port auf `WebListen` umleitet. Er steht dann in der Adresse für das [VPN über TLS](#vpn-über-tls) |
 
 Hinter einem Reverse Proxy sieht das so aus: `WebListen = 127.0.0.1:8443` und `WebTLS = off`.
 
@@ -183,6 +185,25 @@ dualguard up max-laptop --security-key
 - **Hersteller:** Der Server prüft nicht, von welchem Hersteller der Schlüssel stammt. Dass er PIN oder Finger geprüft hat, steht in jeder Unterschrift.
 - **Linux:** Der angemeldete Benutzer am Bildschirm darf den Schlüssel in der Regel direkt verwenden. Sonst, etwa über SSH, braucht es `sudo`.
 
+## Hardware-Schlüssel ohne Benutzer
+
+Ein Router oder Server hat niemanden, der einen Code eingibt oder einen Knopf drückt. Ihn meldet ein Schlüssel an, der in einem YubiKey (PIV), einem [ESP32-C3](firmware/esp32c3/README.md) oder dem TPM 2.0 des Geräts steckt und ihn nicht verlassen kann. Der Client für Linux und [OpenWrt](packaging/openwrt/README.md#client-einrichten) unterstützt das. Eine Kopie des Profils reicht dann nicht für die Anmeldung.
+
+Weil dabei kein Mensch zustimmt, muss man es am Server für jeden Benutzer einzeln erlauben:
+
+```sh
+sudo dualguard-server user 2fa router --allow hardware_key
+```
+
+Auf dem Client folgt nach der Anmeldung mit einem Code:
+
+```sh
+dualguard hardware-key create   # erzeugt den Schlüssel in der Hardware
+dualguard hardware-key add      # trägt ihn am Server ein, mit einem neuen Code
+```
+
+Danach hält der Client das Profil verbunden, auch nach einem Neustart. `dualguard hardware-key auto off` schaltet das ab. `RequireYubiKey = yes` in `[Server]` nimmt nur Schlüssel an, die laut Zertifikat von Yubico in einem YubiKey entstanden sind. Ein ESP32-C3 oder TPM kann das nicht nachweisen. `dualguard-server user biometrics NAME` zeigt die Schlüssel eines Benutzers und löscht sie.
+
 ## Zweite Faktoren verbieten
 
 Jeder zweite Faktor außer TOTP lässt sich verbieten, für alle Benutzer oder für einzelne:
@@ -197,7 +218,7 @@ Allow2FA = passkey
 Forbid2FA = security_key
 ```
 
-Die Namen sind `passkey`, `touch_id`, `windows_hello` und `security_key`. Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
+Die Namen sind `passkey`, `touch_id`, `windows_hello` und `security_key`. `hardware_key` ist immer verboten und braucht `Allow2FA`, siehe [Hardware-Schlüssel ohne Benutzer](#hardware-schlüssel-ohne-benutzer). Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
 
 Nach einer Änderung in der Datei übernimmt `sudo dualguard-server reload` sie. Für einzelne Benutzer gibt es auch einen Befehl. Ohne Optionen zeigt er, was gilt. `none` entfernt eine Regel:
 

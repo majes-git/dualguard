@@ -1,0 +1,5 @@
+config KEY_UART
+    bool "Use UART0 instead of USB"
+    default n
+    help
+        Only for tests in QEMU.

@@ -40,10 +40,20 @@ func run(stdin string, args ...string) error {
 func cleanUp() {
 	exec.Command("ip", "link", "del", interfaceName).Run()
 	removeRules()
+	if openWrt {
+		removeOpenWrtDNS()
+	}
 }
 
 func removeRules() {
 	for _, family := range []string{"-4", "-6"} {
+		if openWrt {
+			for _, rule := range openWrtRules() {
+				for run("", append([]string{"ip", family, "rule", "del"}, rule...)...) == nil {
+				}
+			}
+			continue
+		}
 		for run("", "ip", family, "rule", "del", "not", "fwmark", fmt.Sprint(fwmark), "table", fmt.Sprint(fwmark)) == nil {
 		}
 		for run("", "ip", family, "rule", "del", "table", "main", "suppress_prefixlength", "0") == nil {
@@ -113,6 +123,9 @@ func (t *linuxTunnel) addRoutes(c *tunnelConfig, v4 bool) error {
 		family = "-4"
 	}
 	table := fmt.Sprint(fwmark)
+	if openWrt {
+		table = openWrtTable
+	}
 	needsTable := false
 	for _, r := range c.AllowedIPs() {
 		if r.Addr().Is4() != v4 {
@@ -140,11 +153,14 @@ func (t *linuxTunnel) addRoutes(c *tunnelConfig, v4 bool) error {
 	} else {
 		t.undo = append(t.undo, removeRules)
 	}
-	if err := run("", "ip", family, "rule", "add", "not", "fwmark", table, "table", table); err != nil {
-		return err
+	rules := [][]string{{"not", "fwmark", table, "table", table}, {"table", "main", "suppress_prefixlength", "0"}}
+	if openWrt {
+		rules = openWrtRules()
 	}
-	if err := run("", "ip", family, "rule", "add", "table", "main", "suppress_prefixlength", "0"); err != nil {
-		return err
+	for _, rule := range rules {
+		if err := run("", append([]string{"ip", family, "rule", "add"}, rule...)...); err != nil {
+			return err
+		}
 	}
 	if v4 {
 		return t.addFirewall(c)
@@ -185,6 +201,9 @@ func (t *linuxTunnel) addFirewall(c *tunnelConfig) error {
 }
 
 func (t *linuxTunnel) setDNS(c *tunnelConfig) error {
+	if openWrt {
+		return t.setOpenWrtDNS(c)
+	}
 	servers := texts(c.DNS)
 	if _, err := os.Stat("/run/systemd/resolve/resolv.conf"); err == nil {
 		if err := run("", append([]string{"resolvectl", "dns", interfaceName}, servers...)...); err != nil {

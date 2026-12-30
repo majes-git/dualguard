@@ -1,0 +1,5 @@
+# The storage is behind the program: the image starts at 0 and ends before the
+# storage, so an update keeps the key.
+# Name,   Type, SubType, Offset,   Size
+factory,  app,  factory, 0x10000,  0x100000
+nvs,      data, nvs,     0x110000, 0x6000

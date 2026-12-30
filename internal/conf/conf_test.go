@@ -270,11 +270,12 @@ func TestFallback(t *testing.T) {
 	k, _ := wgtypes.GeneratePrivateKey()
 	head := "[Server]\nPrivateKey = " + k.String() + "\nAddress = 10.9.0.1/29\nRoutes = 0.0.0.0/0\n"
 	for text, want := range map[string]string{
-		"Endpoint = vpn.example.com\n":                                                  "",
-		"Endpoint = vpn.example.com\nFallback = yes\n":                                  "https://vpn.example.com",
-		"Endpoint = 2001:db8::1\nFallback = yes\nWebListen = :8443\n":                   "https://[2001:db8::1]:8443",
-		"Endpoint = 203.0.113.1\nFallback = yes\nWebURL = https://vpn.example.com\n":    "https://vpn.example.com",
-		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8443\nWebTLS = off\n": "https://vpn.example.com",
+		"Endpoint = vpn.example.com\n":                                                   "",
+		"Endpoint = vpn.example.com\nFallback = yes\n":                                   "https://vpn.example.com",
+		"Endpoint = 2001:db8::1\nFallback = yes\nWebListen = :8443\n":                    "https://[2001:db8::1]:8443",
+		"Endpoint = 203.0.113.1\nFallback = yes\nWebURL = https://vpn.example.com\n":     "https://vpn.example.com",
+		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8443\nWebTLS = off\n":  "https://vpn.example.com",
+		"Endpoint = vpn.example.com\nFallback = yes\nWebListen = :8446\nWebPort = 443\n": "https://vpn.example.com",
 	} {
 		c, err := ParseServer([]byte(head + text))
 		if err != nil || c.FallbackURL() != want {
@@ -414,6 +415,15 @@ func TestForbiddenFactors(t *testing.T) {
 		}
 		if got != test.want {
 			t.Errorf("%+v: %q, %v", test, got, err)
+		}
+	}
+	for text, forbidden := range map[string]bool{"": true, "Allow2FA = hardware_key": false, "Allow2FA = passkey": true} {
+		c, err := ParseServer([]byte(server + user + text + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Users[0].Forbids(HardwareKey, c.Forbid); got != forbidden {
+			t.Errorf("%q: hardware keys are forbidden: %v", text, got)
 		}
 	}
 }

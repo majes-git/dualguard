@@ -1,0 +1,75 @@
+#!/bin/sh /etc/rc.common
+# Keeps the time for updates in the crontab, and installs the DualGuard packages again
+# after an upgrade of OpenWrt.
+
+START=99
+USE_PROCD=1
+PROG=/usr/libexec/dualguard-updates
+DIR=/etc/dualguard-updates
+CRONTAB=/etc/crontabs/root
+
+# sysupgrade saves this script and the list of packages. If the own package is not
+# installed, this is the first start with a new image. Otherwise the list is only left
+# from a backup.
+boot() {
+	if [ -e $DIR/packages ]; then
+		if [ -e /lib/apk/packages/dualguard-updates.list ]; then
+			rm $DIR/packages
+		else
+			mv $DIR/packages $DIR/pending
+		fi
+	fi
+	start "$@"
+}
+
+set_crontab() { # [LINE]
+	local new=/tmp/dualguard-updates.crontab
+	{
+		[ ! -f $CRONTAB ] || grep -vF "$PROG" $CRONTAB
+		[ -z "$1" ] || echo "$1"
+	} >$new
+	if cmp -s $new $CRONTAB 2>/dev/null || { [ ! -f $CRONTAB ] && [ ! -s $new ]; }; then
+		rm $new
+		return
+	fi
+	mkdir -p "${CRONTAB%/*}"
+	cat $new >$CRONTAB
+	chmod 600 $CRONTAB
+	rm $new
+	/etc/init.d/cron restart
+}
+
+start_service() {
+	local auto time hour minute
+	config_load dualguard-updates
+	config_get_bool auto updates auto 0
+	config_get time updates time 04:00
+	case "$time" in
+	[01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) ;;
+	*) time=04:00 ;;
+	esac
+	hour=${time%:*} minute=${time#*:}
+	if [ "$auto" = 1 ]; then
+		set_crontab "${minute#0} ${hour#0} * * * $PROG update"
+	else
+		set_crontab
+	fi
+
+	[ -s $DIR/pending ] || return 0
+	procd_open_instance
+	procd_set_param command $PROG restore
+	procd_close_instance
+}
+
+stop_service() {
+	# "restart" adds the line again
+	set_crontab
+}
+
+service_triggers() {
+	procd_add_reload_trigger dualguard-updates
+}
+
+reload_service() {
+	start
+}

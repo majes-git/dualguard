@@ -71,6 +71,10 @@ func (e *ServerError) Error() string {
 		return "the server does not know the biometrics of this computer for this profile"
 	case proto.ErrNoSecurityKey:
 		return "the server does not know this security key for this profile"
+	case errNoHardwareKey:
+		return "the server does not know this hardware key for this profile, set it up first"
+	case proto.ErrNoYubiKey:
+		return "the server accepts only hardware keys that prove to be in a YubiKey"
 	case proto.ErrNoTPM:
 		return "the server did not accept the proof from the TPM of this computer"
 	case proto.ErrNoCode:
@@ -319,11 +323,14 @@ type Credential struct {
 	Signature []byte // of Biometric
 	KeyID     []byte // of the security key that has signed, if it was one
 	AuthData  []byte // what this key has signed besides
+	Hardware  string // name of the hardware that has signed without a person, if it was one
 }
 
 // report logs the kind of the second factor.
 func (c Credential) report(s steps, system string) {
 	switch {
+	case c.Biometric != nil && c.Hardware != "":
+		s.info("login with the hardware key %s", c.Hardware)
 	case c.Biometric != nil && len(c.KeyID) > 0:
 		s.info("login with a security key")
 	case c.Biometric != nil && system == "darwin":
@@ -496,10 +503,22 @@ func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) err
 		if req.KeyKind == biometric.SecurityKey {
 			return errNoSecurityKeys
 		}
-		return errors.New("the server does not let this profile log in with the biometrics of this computer")
+		// The administrator may have allowed this one since the login.
+		if req.KeyKind != biometric.HardwareKey {
+			return errors.New("the server does not let this profile log in with the biometrics of this computer")
+		}
 	}
 	req.Type = proto.TypeRegisterBiometric
 	_, err := s.request(ctx, req)
+	var refused *ServerError
+	if req.KeyKind == biometric.HardwareKey && errors.As(err, &refused) {
+		switch {
+		case refused.Forbidden:
+			return errors.New("the server does not allow hardware keys for this user, its administrator has to turn them on: dualguard-server user 2fa NAME --allow hardware_key")
+		case refused.Code == proto.ErrBadRequest:
+			return errors.New("the server knows no hardware keys, it needs version 1.4.4 or newer")
+		}
+	}
 	return err
 }
 

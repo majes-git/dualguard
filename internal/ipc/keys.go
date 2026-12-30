@@ -17,6 +17,8 @@ func KeyNames(kinds []string) string {
 			kind = "Windows Hello"
 		case "security_key":
 			kind = lang.Tr("security keys", "Sicherheitsschlüssel")
+		case "hardware_key":
+			kind = lang.Tr("hardware keys", "Hardware-Schlüssel")
 		}
 		names = append(names, kind)
 	}

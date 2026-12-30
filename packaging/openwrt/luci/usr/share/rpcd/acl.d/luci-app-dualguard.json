@@ -1,0 +1,13 @@
+{
+	"luci-app-dualguard": {
+		"description": "Grant access to the DualGuard VPN server",
+		"read": {
+			"ubus": { "luci.dualguard": [ "status", "log" ] },
+			"uci": [ "dualguard" ]
+		},
+		"write": {
+			"ubus": { "luci.dualguard": [ "request" ] },
+			"uci": [ "dualguard" ]
+		}
+	}
+}

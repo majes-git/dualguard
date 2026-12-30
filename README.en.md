@@ -82,6 +82,7 @@ The users then log in again. Their profiles stay the same. Only [WireGuard devic
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
 | `RequireTPM` | `yes` | See [Touch ID and Windows Hello without a browser](#touch-id-and-windows-hello-without-a-browser) |
+| `RequireYubiKey` | `no` | See [Hardware keys without a user](#hardware-keys-without-a-user) |
 | `Forbid2FA` | | See [Forbidding second factors](#forbidding-second-factors) |
 | `Fallback` | `no` | See [VPN over TLS](#vpn-over-tls) |
 | `ClientCommands` | `no` | `yes` lets the clients run their own scripts, see [Scripts when connecting](#scripts-when-connecting) |
@@ -90,7 +91,7 @@ The users then log in again. Their profiles stay the same. Only [WireGuard devic
 | `UIListen`, `UITLS` | | See [Management UI](#management-ui) |
 | `PostUp`, `PostDown` | | Shell commands, `%i` is the interface |
 
-`reload` only applies users, API tokens, the access to the management UI, `RequireTPM` and `Forbid2FA`. Other changes need a restart.
+`reload` only applies users, API tokens, the access to the management UI, `RequireTPM`, `RequireYubiKey` and `Forbid2FA`. Other changes need a restart.
 
 `config` shows the configuration that the running server uses, in the format of `server.conf`. It includes the settings from `local.conf` and all default values. Changes that still need a restart do not appear yet. Keys, TOTP secrets and hashes are shown as `(hidden)`, `config --secrets` shows them too.
 
@@ -102,7 +103,7 @@ sudo rm /run/dualguard-server/sessions.json
 sudo systemctl start dualguard-server
 ```
 
-For Session Smart Routers there is a [plugin](ssr/README.en.md).
+For Session Smart Routers there is a [plugin](ssr/README.en.md), for OpenWrt there are [packages for server and client with pages in LuCI](packaging/openwrt/README.en.md).
 
 ## Passkeys
 
@@ -118,6 +119,7 @@ WebURL = https://vpn.example.com
 | `WebURL` | | Public address of the login page. Without it, there are no passkeys |
 | `WebListen` | `:443` | Address and port on which the server listens |
 | `WebTLS` | `auto` | `auto` gets a certificate from Let's Encrypt and accepts their terms of service. TCP 443 of the domain must lead to this server for that. `off` is for a reverse proxy on the same machine. Two paths stand for certificate and key |
+| `WebPort` | as in `WebListen` | Public port, if a router forwards another port to `WebListen`. It is then part of the address for the [VPN over TLS](#vpn-over-tls) |
 
 Behind a reverse proxy, use `WebListen = 127.0.0.1:8443` and `WebTLS = off`.
 
@@ -185,6 +187,25 @@ dualguard up max-laptop --security-key
 - **Manufacturer:** The server does not check who made the key. Every signature says that the key has checked the PIN or the finger.
 - **Linux:** The user logged in at the screen can usually use the key directly. Otherwise, for example over SSH, it takes `sudo`.
 
+## Hardware keys without a user
+
+A router or server has nobody who enters a code or touches a button. A key logs it in that is in a YubiKey (PIV), an [ESP32-C3](firmware/esp32c3/README.en.md) or the TPM 2.0 of the device and cannot leave it. The client for Linux and [OpenWrt](packaging/openwrt/README.en.md#setting-up-the-client) supports that. A copy of the profile is then not enough for a login.
+
+Because no person agrees to such a login, the server has to allow it for every single user:
+
+```sh
+sudo dualguard-server user 2fa router --allow hardware_key
+```
+
+On the client, after a login with a code:
+
+```sh
+dualguard hardware-key create   # makes the key in the hardware
+dualguard hardware-key add      # adds it on the server, with a new code
+```
+
+From then on, the client keeps the profile connected, also after a reboot. `dualguard hardware-key auto off` turns that off. `RequireYubiKey = yes` in `[Server]` only accepts keys that were made in a YubiKey according to the certificate of Yubico. An ESP32-C3 or TPM cannot prove that. `dualguard-server user biometrics NAME` shows the keys of a user and deletes them.
+
 ## Forbidding second factors
 
 Every second factor except TOTP can be forbidden, for all users or for single ones:
@@ -199,7 +220,7 @@ Allow2FA = passkey
 Forbid2FA = security_key
 ```
 
-The names are `passkey`, `touch_id`, `windows_hello` and `security_key`. The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
+The names are `passkey`, `touch_id`, `windows_hello` and `security_key`. `hardware_key` is always forbidden and needs `Allow2FA`, see [Hardware keys without a user](#hardware-keys-without-a-user). The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
 
 After a change in the file, `sudo dualguard-server reload` applies it. For a single user there is also a command, which without options shows what applies. `none` removes a rule:
 

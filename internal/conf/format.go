@@ -48,8 +48,14 @@ func (c *Server) Format(secrets bool) []byte {
 	line("WebURL", c.WebURL)
 	line("WebListen", c.WebListen)
 	line("WebTLS", c.WebTLS)
+	if c.WebPort != 0 {
+		line("WebPort", strconv.Itoa(int(c.WebPort)))
+	}
 	line("Fallback", formatYesNo(c.Fallback))
 	line("RequireTPM", formatYesNo(c.RequireTPM))
+	if c.RequireYubiKey {
+		line("RequireYubiKey", formatYesNo(true))
+	}
 	line("Forbid2FA", strings.Join(c.Forbid, ", "))
 	line("APIListen", c.APIListen)
 	line("APITLS", c.APITLS)

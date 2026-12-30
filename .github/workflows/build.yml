@@ -61,20 +61,41 @@ jobs:
           packaging/linux/build.sh $VERSION arm64
           packaging/windows/build.sh $VERSION
           packaging/ssr/build.sh $VERSION
+          packaging/openwrt/build.sh $VERSION
       - name: rpm packages on EL9 and EL7
         run: |
           DIST=/tmp/next packaging/linux/build.sh 99.0.0 amd64
           printf '%s\n' oraclelinux:9 almalinux:9 centos:7 | xargs -P3 -I{} sudo test/rpm.sh {} dist /tmp/next
       - name: Plugin for Session Smart Routers
         run: python3 test/ssr/plugin_test.py && sudo test/ssr.sh oraclelinux:9 dist/128T-dualguard-*.rpm
+      - name: Repository for OpenWrt, updates and an upgrade of OpenWrt
+        run: |
+          DIST=/tmp/next-openwrt packaging/openwrt/build.sh 99.0.0
+          sudo test/openwrt-updates.sh openwrt/rootfs:x86-64-25.12.6 dist /tmp/next-openwrt
       - uses: actions/upload-artifact@v4
         with:
           name: linux-and-windows
           path: |
             dist/*.deb
             dist/*.rpm
+            dist/*.apk
             dist/*.tar.gz
             dist/*.exe
+
+  # A whole OpenWrt with a TPM from swtpm, which logs in again without a person.
+  openwrt:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: sudo apt-get update && sudo apt-get install -y cpio libarchive-tools qemu-system-x86 swtpm
+      - uses: actions/download-artifact@v4
+        with: { name: linux-and-windows, path: dist }
+      - run: go build -o bin/ ./cmd/dualguard ./cmd/dualguard-server
+      - run: sudo env PATH="$PATH" TPM=tis test/openwrt-client.sh 25.12.7 bin dist
 
   macos:
     strategy:
@@ -156,14 +177,14 @@ jobs:
   # Makes a draft. Add the notes and publish it by hand, which also creates the tag.
   release:
     if: inputs.version
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, openwrt]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
-      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --draft --title "DualGuard $VERSION" $(find dist -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.exe' -o -name '*.pkg')
+      - run: gh release create "v$VERSION" --target "$GITHUB_SHA" --draft --title "DualGuard $VERSION" $(find dist -name '*.deb' -o -name '*.rpm' -o -name '*.apk' -o -name '*.tar.gz' -o -name '*.exe' -o -name '*.pkg')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
