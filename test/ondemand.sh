@@ -57,7 +57,7 @@ cd "$tmp"
 ip netns exec od-server "$bin/dualguard-server" run 2>"$tmp/server.log" & pids+=($!)
 ip netns exec od-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 within 10 grep -q ready "$tmp/client.log" || fail "no service"
-client import od-user.dualguard >/dev/null
+client import od-user.dgconf >/dev/null
 client import od-phone.conf >/dev/null
 
 step "nobody could ask for a second factor on Linux"

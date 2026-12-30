@@ -88,7 +88,7 @@ async function main() {
     assert.ok(await page.$eval("#qr-image", async (i) => { await i.decode(); return i.naturalWidth > 200; }));
     await shot("ui-user");
     const profile = await downloaded("#download");
-    assert.equal(profile.name, "max-laptop.dualguard");
+    assert.equal(profile.name, "max-laptop.dgconf");
     assert.match(profile.text, /geheim halten/);
     const privateKey = profile.text.match(/^PrivateKey = (\S+)/m)[1];
     assert.ok(fs.readFileSync(config, "utf8").includes(privateKey));
@@ -127,7 +127,7 @@ async function main() {
     assert.match(run(["user", "biometrics", "anna-laptop"]), /^ID.*\n\S+ +windows_hello \(no TPM\) +PC .*\n\S+ +security_key +Laptop .*\n$/);
     await page.click("#new-profile");
     const fresh = await Promise.all([page.waitForEvent("download"), page.click("#confirm-yes")]);
-    assert.equal(fresh[0].suggestedFilename(), "anna-laptop.dualguard");
+    assert.equal(fresh[0].suggestedFilename(), "anna-laptop.dgconf");
     await page.waitForSelector("#download:not([hidden]):enabled");
     assert.equal(await page.isVisible("#biometrics"), false); // they belong to the old profile
     await page.click("#show-qr");

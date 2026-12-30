@@ -21,7 +21,7 @@
 		<dict>
 			<key>CFBundleTypeName</key><string>DualGuard Profile</string>
 			<key>CFBundleTypeRole</key><string>Viewer</string>
-			<key>CFBundleTypeExtensions</key><array><string>dualguard</string></array>
+			<key>CFBundleTypeExtensions</key><array><string>dgconf</string></array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key><string>WireGuard Configuration</string>

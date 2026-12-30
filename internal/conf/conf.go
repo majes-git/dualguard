@@ -32,7 +32,7 @@ const (
 	DefaultMTU       = 1420
 	DefaultLifetime  = 12 * time.Hour
 	DefaultRenewal   = 10 * time.Minute
-	DefaultInterface = "dualguard0"
+	DefaultInterface = "dg0"
 )
 
 type section struct {

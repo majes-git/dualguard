@@ -99,7 +99,7 @@ Unter `advanced`:
 
 Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer kurzen Unterbrechung weiter. Neu anmelden müssen sich alle nur, wenn sich `port` oder `tunnel-subnet` ändert, und nach einem Neustart eines Routers mit nur einem Node.
 
-Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
+Das erzeugte Interface und sein Network-Namespace heißen `dg`, die Services `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
 
 ## Service-Adressen
 
@@ -127,7 +127,7 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ## Zustand
 
-- PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dualguard` zeigt den Zustand.
+- PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dg` zeigt den Zustand.
 - Router: `dualguard-server status` und `journalctl -u dualguard-server`. In der Zeile mit `ready` steht, ob WireGuard im Kernel oder das eingebaute wireguard-go läuft. `dualguard-server version` zeigt die installierte Version.
 - Router, auf jedem Node: `dualguard-server check` zeigt Zustand und Probleme, `dualguard-server user log NAME` die letzten Anmeldungen eines Benutzers.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`

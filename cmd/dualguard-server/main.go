@@ -531,7 +531,7 @@ func profileFile(name string, device bool) string {
 	if device {
 		return conf.DeviceFile(name)
 	}
-	return name + ".dualguard"
+	return name + ".dgconf"
 }
 
 func passkeys(name string, remove bool) error {

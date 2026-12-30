@@ -28,7 +28,7 @@ serve() { "$server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pid=$!; sleep 2;
 serve
 web() { curl --noproxy '*' -sS --max-time 3 "http://${1:-10.99.0.1}/" | grep hello; }
 
-"$client" import "$tmp/smoke.dualguard"
+"$client" import "$tmp/smoke.dgconf"
 cp "$commands" "$tmp/commands.conf"
 if [[ -n ${MSYSTEM:-} ]]; then
 	out=$(cygpath -w "$tmp/ran")
@@ -52,7 +52,7 @@ else
 fi
 ran() { [[ $(tr -d '\r' <"$tmp/ran" | tr '\n' ' ') == "$1 " ]] || { echo "FAILED: commands: $(cat "$tmp/ran")"; exit 1; }; }
 metric() { # Windows
-	[[ -z ${MSYSTEM:-} ]] || powershell -c 'Get-NetIPInterface -InterfaceAlias dualguard | % { "$($_.AddressFamily) $($_.InterfaceMetric)" }; exit (Get-NetIPInterface -InterfaceAlias dualguard | ? InterfaceMetric -ne 100).Count'
+	[[ -z ${MSYSTEM:-} ]] || powershell -c 'Get-NetIPInterface -InterfaceAlias dg0 | % { "$($_.AddressFamily) $($_.InterfaceMetric)" }; exit (Get-NetIPInterface -InterfaceAlias dg0 | ? InterfaceMetric -ne 100).Count'
 }
 case $(uname) in
 Darwin) log=/var/log/dualguard.log ;;
@@ -124,12 +124,12 @@ sleep 2; metric; web
 echo "over TLS, because nobody answers over UDP"
 sed 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\
 WebListen = :8443/' "$DUALGUARD_CONFIG" >"$tmp/tls.conf"
-sed "s|^Endpoint.*|Endpoint = $address:9|; s|^#Routes.*|Routes = 0.0.0.0/0|" "$tmp/smoke.dualguard" >"$tmp/tls.dualguard"
-printf '\nFallback = https://%s:8443\n' "$address" >>"$tmp/tls.dualguard"
+sed "s|^Endpoint.*|Endpoint = $address:9|; s|^#Routes.*|Routes = 0.0.0.0/0|" "$tmp/smoke.dgconf" >"$tmp/tls.dgconf"
+printf '\nFallback = https://%s:8443\n' "$address" >>"$tmp/tls.dgconf"
 kill $pid; wait $pid || true
 "$server" -config "$tmp/tls.conf" 2>>"$tmp/log" & pid=$!
 sleep 2
-"$client" import "$tmp/tls.dualguard" smoke-tls
+"$client" import "$tmp/tls.dgconf" smoke-tls
 "$client" up smoke-tls --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "Server: *$address:8443 (TLS)"
 web
 sleep 12 # one renewal of the key

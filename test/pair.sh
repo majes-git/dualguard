@@ -18,7 +18,7 @@ cleanup() {
 	kill $(jobs -p) 2>/dev/null || true
 	wait || true
 	for ns in pair-client pair-1 pair-2; do ip netns del $ns 2>/dev/null || true; done
-	rm -rf "$tmp" /etc/dualguard/profiles/pair.dualguard
+	rm -rf "$tmp" /etc/dualguard/profiles/pair.dgconf
 	exit $status
 }
 trap cleanup EXIT
@@ -42,7 +42,7 @@ start() { on $1 ip netns exec pair-$1 "$bin/dualguard-server" run 2>>"$tmp/$1.lo
 stop() { kill -$2 ${server[$1]}; wait ${server[$1]} || true; }
 # A failed node. Without the process alone, WireGuard in the kernel goes on, and
 # its handshakes keep the client from starting one with the other server.
-crash() { stop $1 KILL; ip -n pair-$1 link del dualguard0 2>/dev/null || true; }
+crash() { stop $1 KILL; ip -n pair-$1 link del dg0 2>/dev/null || true; }
 has() { grep -q "$2" "$tmp/$1.log"; }
 reach() { client ping -c 1 -W 1 10.77.0.1; }
 use() { client ip route replace 203.0.113.1 dev c$1 src 203.0.113.9; }
@@ -124,7 +124,7 @@ api https://198.51.100.2:8444/v1/users/api | grep -q '"name":"api"' || fail "the
 step "login"
 ip netns exec pair-client "$bin/dualguard" service 2>"$tmp/client.log" &
 wait_for 5 "client" grep -q ready "$tmp/client.log"
-"$bin/dualguard" import "$tmp/pair.dualguard" >/dev/null
+"$bin/dualguard" import "$tmp/pair.dgconf" >/dev/null
 used=$(code)
 "$bin/dualguard" up pair --code "$used" >/dev/null
 reach >/dev/null || fail "not reachable"
@@ -167,7 +167,7 @@ wait_for 90 "no way back" reach
 step "the answer to a renewal gets lost, and the server fails"
 keys() { grep -o '"PresharedKey":[^]]*' "$tmp/1/run/sessions.json"; }
 # The answers are the only data from the server inside the tunnel.
-ip netns exec pair-1 iptables -I OUTPUT -o dualguard0 -p tcp --tcp-flags PSH PSH -j DROP
+ip netns exec pair-1 iptables -I OUTPUT -o dg0 -p tcp --tcp-flags PSH PSH -j DROP
 before=$(keys)
 renewed() { [[ $(keys) != "$before" ]]; }
 wait_for 30 "no renewal" renewed
@@ -175,7 +175,7 @@ sleep 1 # until the other server knows
 crash 1
 use 2
 wait_for 90 "no connection with the previous key" reach
-ip netns exec pair-1 iptables -D OUTPUT -o dualguard0 -p tcp --tcp-flags PSH PSH -j DROP
+ip netns exec pair-1 iptables -D OUTPUT -o dg0 -p tcp --tcp-flags PSH PSH -j DROP
 : >"$tmp/1.log"
 start 1
 wait_for 10 "it does not start again" has 1 ready
@@ -229,7 +229,7 @@ step "a reset on one server makes everything invalid on both"
 "$bin/biometric" "$tmp/biometric" up pair
 reach >/dev/null || fail "not reachable"
 wait_for 5 "the session is missing" connected 1 pair
-manage 1 user reset pair --out reset.dualguard >/dev/null
+manage 1 user reset pair --out reset.dgconf >/dev/null
 for n in 1 2; do
 	disconnected $n pair || fail "the session continues on server $n"
 	! grep -q public_key "$tmp/$n/state/biometrics.json" || fail "server $n still has the biometric key"
@@ -242,8 +242,8 @@ for n in 1 2; do
 	if "$bin/dualguard" up pair --code "$(code)" >/dev/null 2>&1; then fail "the old profile works on server $n"; fi
 done
 "$bin/dualguard" remove pair
-mv "$tmp/reset.dualguard" "$tmp/pair.dualguard"
-"$bin/dualguard" import "$tmp/pair.dualguard" >/dev/null
+mv "$tmp/reset.dgconf" "$tmp/pair.dgconf"
+"$bin/dualguard" import "$tmp/pair.dgconf" >/dev/null
 if "$bin/biometric" "$tmp/biometric" up pair 2>/dev/null; then fail "the old biometric key works with the new profile"; fi
 "$bin/dualguard" up pair --code "$(code)" >/dev/null
 reach >/dev/null || fail "not reachable with the new profile"

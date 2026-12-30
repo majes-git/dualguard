@@ -52,7 +52,7 @@ connect() { # PROFILE
 
 "$cli" init --endpoint "$uplink" --routes 0.0.0.0/0 --dns 10.99.0.1
 (cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add lan >/dev/null)
-"$client" import "$tmp/lan.dualguard"
+"$client" import "$tmp/lan.dgconf"
 echo "== not connected"; check yes yes yes
 echo "== full tunnel"; connect lan; check no no no
 echo "== local network allowed"; "$lan" allow lan; sleep 2; check yes no no
@@ -62,8 +62,8 @@ echo "== allowed before the login"; "$lan" allow lan; connect lan; sleep 1; chec
 echo "== with a metric that is worse than the one of the network"
 sed -i 's/^#ClientMetric.*/ClientMetric = 5000/' "$DUALGUARD_CONFIG"
 connect lan; sleep 2; check yes no no
-expect "metric" yes powershell -c 'exit (Get-NetIPInterface -InterfaceAlias dualguard -AddressFamily IPv4).InterfaceMetric -ne 5000'
-expect "Internet into the tunnel" yes powershell -c 'exit (Find-NetRoute -RemoteIPAddress 8.8.8.8)[0].InterfaceAlias -ne "dualguard"'
+expect "metric" yes powershell -c 'exit (Get-NetIPInterface -InterfaceAlias dg0 -AddressFamily IPv4).InterfaceMetric -ne 5000'
+expect "Internet into the tunnel" yes powershell -c 'exit (Find-NetRoute -RemoteIPAddress 8.8.8.8)[0].InterfaceAlias -ne "dg0"'
 expect "through the tunnel" yes "$lan" dial 10.99.0.1:80
 echo "== disconnected"; "$client" down; sleep 1; check yes yes yes
 
@@ -74,7 +74,7 @@ export DUALGUARD_CONFIG=$tmp/tls.conf
 "$cli" init --endpoint "$uplink" --routes 0.0.0.0/0 --dns 10.99.0.1
 sed -i 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\nWebListen = 127.0.0.1:8443\nKeyRenewal = 10s/' "$DUALGUARD_CONFIG"
 (cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add tls >/dev/null)
-"$client" import "$tmp/tls.dualguard"
+"$client" import "$tmp/tls.dgconf"
 "$lan" forward "$uplink" 127.0.0.1 "$tmp" & forwarder=$!
 uses() { "$client" status | grep -qF "$1"; }
 wait_for() { # SECONDS COMMAND...
@@ -103,7 +103,7 @@ check no no no
 echo "== login over TLS, UDP is blocked"
 cp "$tmp/own.conf" "$tmp/tls.conf"
 "$client" remove tls # it has learned the address of the web server
-"$client" import "$tmp/tls.dualguard"
+"$client" import "$tmp/tls.dgconf"
 connect tls
 uses "$uplink:8443 (TLS)"
 check no no no

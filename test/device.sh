@@ -75,7 +75,7 @@ cd "$tmp"
 start_server
 ip netns exec dev-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 for i in {1..50}; do grep -q ready "$tmp/client.log" && break; sleep 0.1; done
-"$bin/dualguard" import dev-user.dualguard
+"$bin/dualguard" import dev-user.dgconf
 "$bin/dualguard" up dev-user --code "$(code)" >/dev/null
 reach dev-client || fail "the user is not connected"
 

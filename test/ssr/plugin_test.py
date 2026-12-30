@@ -101,7 +101,7 @@ class PluginTest(unittest.TestCase):
     def test_generate(self):
         operations = plugin.generate_config(config())
         self.assertEqual([o["path"] for o in operations], [
-            "config/authority/router/r1/node/node0/device-interface/dualguard",
+            "config/authority/router/r1/node/node0/device-interface/dg",
             "config/authority/service/dualguard-r1",
             "config/authority/router/r1/service-route/dualguard-r1",
         ])
@@ -127,7 +127,7 @@ class PluginTest(unittest.TestCase):
     def test_two_nodes(self):
         operations = plugin.generate_config(config(("node1", "node0")))
         self.assertEqual([o["path"].rsplit("/r1/")[-1] for o in operations], [
-            "node/node0/device-interface/dualguard", "node/node1/device-interface/dualguard",
+            "node/node0/device-interface/dg", "node/node1/device-interface/dg",
             "config/authority/service/dualguard-r1",
             "service-route/dualguard-r1-node0", "service-route/dualguard-r1-node1",
         ])

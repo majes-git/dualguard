@@ -43,7 +43,7 @@ async function main() {
   fs.writeFileSync(config, text);
   const server = start("server", ["-config", config], /http\S+\/register\/\S+/);
   const link = await server.match;
-  run("dualguard", "import", "passkey.dualguard");
+  run("dualguard", "import", "passkey.dgconf");
   const browser = await playwright.chromium.launch({ executablePath: process.env.CHROME, args: ["--no-sandbox", "--no-proxy-server"] });
   try {
     const page = await (await browser.newContext({ locale: "de-DE" })).newPage();

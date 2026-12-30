@@ -29,7 +29,7 @@ const (
 	// Time for the first handshake, and for a new one after sleep.
 	handshakeGrace = 20 * time.Second
 
-	profileExt = ".dualguard"
+	profileExt = ".dgconf"
 )
 
 // tunnel is the data tunnel on this operating system. While it exists, it

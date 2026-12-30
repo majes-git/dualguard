@@ -34,12 +34,12 @@ sudo apt install ./dualguard-server_*_amd64.deb
 sudo dualguard-server init --endpoint vpn.example.com --routes "0.0.0.0/0, ::/0" --dns 10.99.0.1
 sudo nano /etc/dualguard/server.conf        # PostUp and PostDown, see below
 sudo systemctl restart dualguard-server
-sudo dualguard-server user add max          # writes max.dualguard and shows the QR code
+sudo dualguard-server user add max          # writes max.dgconf and shows the QR code
 ```
 
 On RHEL, AlmaLinux and Rocky Linux, the first step is `sudo dnf install ./dualguard-server-*.x86_64.rpm`. The rpm packages do not start the service on their own, so run `sudo systemctl enable --now dualguard-server` after `init`. The same applies to the client with `dualguard`. The server package requires the `wireguard` kernel module. The standard kernel of EL9 includes it. On Session Smart Routers, the package `kmod-wireguard` provides it.
 
-The firewall must allow UDP 51820 and 51821, and TCP 51821 on the interface `dualguard0`. Passkeys and the [VPN over TLS](#vpn-over-tls) also need TCP 443.
+The firewall must allow UDP 51820 and 51821, and TCP 51821 on the interface `dg0`. Passkeys and the [VPN over TLS](#vpn-over-tls) also need TCP 443.
 
 If clients should reach other networks, the server needs two things:
 
@@ -388,7 +388,7 @@ All users have to log in once more afterwards, except for WireGuard devices. Up 
 
 ```sh
 sudo apt install ./dualguard_*_amd64.deb
-sudo dualguard import max.dualguard
+sudo dualguard import max.dgconf
 sudo dualguard up          # asks for the code
 sudo dualguard up --passkey  # shows a link for the browser on this computer
 sudo dualguard passkey       # sets up a passkey while connected
@@ -398,6 +398,8 @@ sudo dualguard status
 sudo dualguard down
 sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
 ```
+
+The interface of the client is named `dg1`, that of a server on the same computer `dg0`.
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.
 
@@ -411,7 +413,7 @@ Touch ID and Windows Hello belong to the device and are not part of the export, 
 
 ## Client on Windows and macOS
 
-Install the package and import the profile (`.dualguard` or `.conf`) through the icon. When connecting, the app asks for the code or opens the browser for the passkey. Without a browser, [Touch ID, Windows Hello](#touch-id-and-windows-hello-without-a-browser) or a [security key](#security-keys-without-a-browser) works, too.
+Install the package and import the profile (`.dgconf` or `.conf`) through the icon. When connecting, the app asks for the code or opens the browser for the passkey. Without a browser, [Touch ID, Windows Hello](#touch-id-and-windows-hello-without-a-browser) or a [security key](#security-keys-without-a-browser) works, too.
 
 **macOS**
 

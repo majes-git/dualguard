@@ -27,10 +27,10 @@ fail() { echo "FAILED: $*"; exit 1; }
 in_client() { ip netns exec wg-client "$@"; }
 in_server() { ip netns exec wg-server "$@"; }
 # The server also answers outside of the tunnel, so the route counts, too.
-reach() { in_client ip route get "$1" | grep -q "dev dualguard" && in_client ping -c 2 -i 0.2 -W 1 "$1" >/dev/null; }
+reach() { in_client ip route get "$1" | grep -q "dev dg1" && in_client ping -c 2 -i 0.2 -W 1 "$1" >/dev/null; }
 status() { "$bin/dualguard" status; }
 keepalive() { # only the kernel tells
-	[[ -n ${DUALGUARD_USERSPACE:-} ]] || in_client wg show dualguard persistent-keepalive | grep -qP "\t$1$" || fail "the keepalive is not $1"
+	[[ -n ${DUALGUARD_USERSPACE:-} ]] || in_client wg show dg1 persistent-keepalive | grep -qP "\t$1$" || fail "the keepalive is not $1"
 }
 is() { status | grep -q "State: *$1" || fail "not $1: $(status)"; }
 
@@ -86,7 +86,7 @@ reach 10.8.0.1 || fail "the server is not reachable"
 in_client ip route get 192.0.2.1 | grep -q "dev c0" || fail "other traffic goes through the tunnel"
 keepalive 7
 "$bin/dualguard" down
-in_client ip link show dualguard &>/dev/null && fail "the interface stays after disconnecting"
+in_client ip link show dg1 &>/dev/null && fail "the interface stays after disconnecting"
 [[ ! -e $tmp/owned ]] || fail "a command from the file was run"
 
 step "commands of the administrator, a failure disconnects"
@@ -94,7 +94,7 @@ cp /etc/dualguard/commands.conf "$tmp/commands.conf"
 printf '[wg-a]\nPostUp = touch %s/up\nPostUp = false\nPostDown = touch %s/down\n' "$tmp" "$tmp" >/etc/dualguard/commands.conf
 if out=$("$bin/dualguard" up wg-a 2>&1); then fail "connected although a command failed"; fi
 [[ $out == *"PostUp: command 2 failed"* && -e $tmp/up && -e $tmp/down ]] || fail "unexpected: $out"
-in_client ip link show dualguard &>/dev/null && fail "the interface stays"
+in_client ip link show dg1 &>/dev/null && fail "the interface stays"
 is disconnected
 chmod 666 /etc/dualguard/commands.conf
 if out=$("$bin/dualguard" up wg-a 2>&1); then fail "commands from an unprotected file were accepted"; fi
@@ -135,7 +135,7 @@ reach 192.0.2.1 || fail "nothing is reachable with the changed profile"
 "$bin/dualguard" import "$tmp/wrong.conf"
 if out=$("$bin/dualguard" up wrong 2>&1); then fail "connected with a wrong key"; fi
 [[ $out == *"does not respond"* ]] || fail "unexpected error: $out"
-in_client ip link show dualguard &>/dev/null && fail "the interface stays"
+in_client ip link show dg1 &>/dev/null && fail "the interface stays"
 in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
 is disconnected
 
@@ -148,7 +148,7 @@ if [[ -z ${QUICK:-} ]]; then
 	in_server ip link set s0 down
 	in_client ping -i 1 -w 40 10.9.0.1 >/dev/null || true
 	is interrupted
-	in_client ip route get 192.0.2.1 | grep -q "dev dualguard" || fail "traffic leaks"
+	in_client ip route get 192.0.2.1 | grep -q "dev dg1" || fail "traffic leaks"
 	in_server ip link set s0 up
 	in_client ping -i 1 -w 12 10.9.0.1 >/dev/null || true
 	is connected

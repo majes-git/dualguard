@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	interfaceName = "dualguard"
+	interfaceName = "dg1" // a server on the same computer has dg0
 	plannedDevice = interfaceName
 	fwmark        = 0x77673266 // also the number of the routing table
 )

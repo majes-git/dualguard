@@ -19,7 +19,7 @@ cleanup() {
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
 	wait || true
 	for ns in e2e-client e2e-server e2e-lan; do ip netns del $ns 2>/dev/null || true; done
-	rm -rf "$tmp" /etc/netns/e2e-client /etc/dualguard/profiles/e2e.dualguard
+	rm -rf "$tmp" /etc/netns/e2e-client /etc/dualguard/profiles/e2e.dgconf
 	if [[ -f $tmp/commands.conf ]]; then cat "$tmp/commands.conf" >/etc/dualguard/commands.conf; fi
 	exit $status
 }
@@ -93,7 +93,7 @@ start_server
 step "client"
 ip netns exec e2e-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 for i in {1..50}; do grep -q ready "$tmp/client.log" && break; sleep 0.1; done
-"$bin/dualguard" import "$tmp/e2e.dualguard"
+"$bin/dualguard" import "$tmp/e2e.dgconf"
 reach && fail "lan is reachable without the VPN"
 
 step "profiles can be changed"
@@ -115,7 +115,7 @@ ran() { [[ $(tr '\n' ' ' <"$tmp/commands") == "$1 " ]] || fail "commands: $(cat 
 
 step "wrong code is refused"
 refused 000000 "code is wrong"
-in_client ip link show dualguard &>/dev/null && fail "interface exists after a refused login"
+in_client ip link show dg1 &>/dev/null && fail "interface exists after a refused login"
 [[ ! -e $tmp/commands ]] || fail "commands ran without a login"
 
 step "right code connects"
@@ -125,7 +125,7 @@ used=$(code)
 "$bin/dualguard" up e2e --code "$used"
 reach || fail "lan is not reachable"
 reach6 || fail "lan is not reachable with IPv6"
-ran "PreUp PostUp dualguard"
+ran "PreUp PostUp dg1"
 in_server "$bin/dualguard-server" status
 
 step "the running configuration"
@@ -145,8 +145,8 @@ grep -q "# Diese Zeilen ersetzen" "$tmp/german" || fail "the comments are not Ge
 "$bin/dualguard" status | grep "State: *connected" || fail "the status is not English"
 
 step "everything goes through the tunnel, except for the tunnel itself"
-in_client ip route get 8.8.8.8 | grep -q "dev dualguard" || fail "default route"
-in_client ip route get 2606:4700::1 | grep -q "dev dualguard" || fail "default route for IPv6"
+in_client ip route get 8.8.8.8 | grep -q "dev dg1" || fail "default route"
+in_client ip route get 2606:4700::1 | grep -q "dev dg1" || fail "default route for IPv6"
 in_client ip route get 203.0.113.1 mark 0x77673266 | grep -q "dev c0" || fail "endpoint route"
 
 step "only standard WireGuard messages on the wire"
@@ -173,7 +173,7 @@ PY
 step "a code works only once"
 "$bin/dualguard" down
 reach && fail "lan is reachable after disconnecting"
-ran "PreUp PostUp dualguard PreDown PostDown"
+ran "PreUp PostUp dg1 PreDown PostDown"
 cat "$tmp/commands.conf" >/etc/dualguard/commands.conf
 in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
 sleep 1
@@ -233,9 +233,9 @@ expect 400 "$(api "$token" POST users '{"name": "x", "addresses": ["8.8.8.8"]}')
 created=$(api "$token" POST users '{"name": "e2e"}')
 expect 201 "$created"
 expect 409 "$(api "$token" POST users '{"name": "e2e"}')"
-head -1 <<<"$created" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/api.dualguard"
+head -1 <<<"$created" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/api.dgconf"
 "$bin/dualguard" remove e2e
-"$bin/dualguard" import "$tmp/api.dualguard"
+"$bin/dualguard" import "$tmp/api.dgconf"
 "$bin/dualguard" up e2e --code "$(code)" >/dev/null
 reach || fail "lan is not reachable as a user of the API"
 [[ $(api "$token" GET users/e2e) == *'"connected":true'* ]] || fail "the API does not show the connection"
@@ -253,18 +253,18 @@ reset=$(api "$token" POST users/e2e/reset)
 expect 200 "$reset"
 reach && fail "lan is reachable after the reset"
 refused "$(code)" "does not respond" # the old profile with the new secret
-head -1 <<<"$reset" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/reset.dualguard"
+head -1 <<<"$reset" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/reset.dgconf"
 "$bin/dualguard" remove e2e
-"$bin/dualguard" import "$tmp/reset.dualguard"
+"$bin/dualguard" import "$tmp/reset.dgconf"
 "$bin/dualguard" up e2e --code "$(code)" >/dev/null
 reach || fail "lan is not reachable with the new profile"
 before=$(cat "$DUALGUARD_CONFIG")
 (cd "$tmp" && "$bin/dualguard-server" user reset e2e >/dev/null 2>&1) && fail "an existing profile was replaced"
 [[ $(cat "$DUALGUARD_CONFIG") == "$before" ]] || fail "a refused reset has changed something"
-"$bin/dualguard-server" user reset e2e --out "$tmp/cli.dualguard" | grep -q otpauth: || fail "no new secret"
+"$bin/dualguard-server" user reset e2e --out "$tmp/cli.dgconf" | grep -q otpauth: || fail "no new secret"
 reach && fail "lan is reachable after the reset on the command line"
 "$bin/dualguard" remove e2e
-"$bin/dualguard" import "$tmp/cli.dualguard"
+"$bin/dualguard" import "$tmp/cli.dgconf"
 
 step "a standby server takes over"
 mkdir "$tmp/standby"

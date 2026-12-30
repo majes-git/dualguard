@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$1
 # With anything else, the page of the plugins in the conductor fails.
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The version needs three numbers, like 1.2.0: $version" >&2; exit 1; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The version needs three numbers, like 1.4.0: $version" >&2; exit 1; }
 dist=${DIST:-dist}
 mkdir -p "$dist"
 root=$(mktemp -d) top=$(mktemp -d)

@@ -336,7 +336,7 @@ func (a *app) refresh() {
 	} else if st.Notice != nil {
 		notice = errorText(st.Notice)
 	} else if len(st.Profiles) == 0 {
-		notice = tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip).")
+		notice = tr("Import a profile (.dgconf, .conf or .zip).", "Importiere ein Profil (.dgconf, .conf oder .zip).")
 	}
 	a.notice.SetText(notice)
 	a.showDetails(a.details(a.selected()))
@@ -609,7 +609,7 @@ func (a *app) askCode(question, action, problem string, others ...string) (code,
 func (a *app) importProfile() {
 	dialog := walk.FileDialog{
 		Title:  tr("Import profile", "Profil importieren"),
-		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf, *.zip)|*.dualguard;*.conf;*.zip",
+		Filter: tr("Profiles", "Profile") + " (*.dgconf, *.conf, *.zip)|*.dgconf;*.conf;*.zip",
 	}
 	if ok, err := dialog.ShowOpen(a.window); err != nil || !ok {
 		a.report(err)

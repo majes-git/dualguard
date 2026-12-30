@@ -37,7 +37,7 @@ up() { "$client" up key --security-key <<<"${1:-123456}"; }
 "$bin/server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pids+=($!)
 "$client" service 2>>"$tmp/log" & pids+=($!)
 sleep 2
-"$client" import "$tmp/key.dualguard"
+"$client" import "$tmp/key.dgconf"
 
 refused "does not know this security key" up
 "$client" up key --code "$(code)" >/dev/null

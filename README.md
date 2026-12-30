@@ -32,12 +32,12 @@ sudo apt install ./dualguard-server_*_amd64.deb
 sudo dualguard-server init --endpoint vpn.example.com --routes "0.0.0.0/0, ::/0" --dns 10.99.0.1
 sudo nano /etc/dualguard/server.conf        # PostUp und PostDown, siehe unten
 sudo systemctl restart dualguard-server
-sudo dualguard-server user add max          # schreibt max.dualguard und zeigt den QR-Code
+sudo dualguard-server user add max          # schreibt max.dgconf und zeigt den QR-Code
 ```
 
 Unter RHEL, AlmaLinux und Rocky Linux heißt der erste Schritt `sudo dnf install ./dualguard-server-*.x86_64.rpm`. rpm-Pakete starten den Dienst nicht von selbst, nach `init` folgt deshalb `sudo systemctl enable --now dualguard-server`. Für den Client gilt dasselbe mit `dualguard`. Das Server-Paket setzt das Kernelmodul `wireguard` voraus. Der Standard-Kernel von EL9 bringt es mit, auf Session Smart Routern liefert es das Paket `kmod-wireguard`.
 
-Die Firewall muss UDP 51820 und 51821 durchlassen, dazu TCP 51821 auf der Schnittstelle `dualguard0`. Für Passkeys und das [VPN über TLS](#vpn-über-tls) kommt TCP 443 dazu.
+Die Firewall muss UDP 51820 und 51821 durchlassen, dazu TCP 51821 auf der Schnittstelle `dg0`. Für Passkeys und das [VPN über TLS](#vpn-über-tls) kommt TCP 443 dazu.
 
 Sollen Clients andere Netze erreichen, braucht der Server zwei Dinge:
 
@@ -386,7 +386,7 @@ Alle Benutzer melden sich danach einmal neu an, nur WireGuard-Geräte nicht. Bis
 
 ```sh
 sudo apt install ./dualguard_*_amd64.deb
-sudo dualguard import max.dualguard
+sudo dualguard import max.dgconf
 sudo dualguard up          # fragt nach dem Code
 sudo dualguard up --passkey  # zeigt einen Link für den Browser auf diesem Rechner
 sudo dualguard passkey       # richtet einen Passkey ein, wenn man verbunden ist
@@ -396,6 +396,8 @@ sudo dualguard status
 sudo dualguard down
 sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
 ```
+
+Die Schnittstelle des Clients heißt `dg1`, die eines Servers auf demselben Rechner `dg0`.
 
 Mitglieder der Gruppe `dualguard` können den Client ohne `sudo` bedienen, wenn es die Gruppe beim Start des Dienstes gibt.
 
@@ -409,7 +411,7 @@ Einrichtungen von Touch ID und Windows Hello gehören zum Gerät und sind nicht 
 
 ## Client unter Windows und macOS
 
-Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) über das Symbol. Beim Verbinden fragt die App nach dem Code oder öffnet den Browser für den Passkey. Ohne Browser geht es auch mit [Touch ID, Windows Hello](#touch-id-und-windows-hello-ohne-browser) oder einem [Sicherheitsschlüssel](#sicherheitsschlüssel-ohne-browser).
+Installiere das Paket und importiere das Profil (`.dgconf` oder `.conf`) über das Symbol. Beim Verbinden fragt die App nach dem Code oder öffnet den Browser für den Passkey. Ohne Browser geht es auch mit [Touch ID, Windows Hello](#touch-id-und-windows-hello-ohne-browser) oder einem [Sicherheitsschlüssel](#sicherheitsschlüssel-ohne-browser).
 
 **macOS**
 

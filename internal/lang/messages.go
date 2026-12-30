@@ -187,7 +187,7 @@ var messages = []struct{ english, german string }{
 	{"the ZIP file is too large", "die ZIP-Datei ist zu groß"},
 	{"the ZIP file has no profiles", "die ZIP-Datei enthält keine Profile"},
 	{"*.conf: *", "$1.conf: $2"},
-	{"*.dualguard: *", "$1.dualguard: $2"},
+	{"*.dgconf: *", "$1.dgconf: $2"},
 	{"the encryption of * is not supported, only AES is", "die Verschlüsselung von $1 wird nicht unterstützt, nur AES"},
 	{"the compression of * is not supported", "die Komprimierung von $1 wird nicht unterstützt"},
 

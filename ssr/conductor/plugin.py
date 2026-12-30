@@ -28,7 +28,8 @@ import tempfile
 import textwrap
 import xml.etree.ElementTree as ElementTree
 
-NAME = "dualguard"  # also the interface and its network namespace
+NAME = "dualguard"
+INTERFACE = "dg"  # also its network namespace. The server has dg0 in there.
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
 # The addresses that DNS had for each endpoint, for commits while it does not answer.
 ADDRESS_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-addresses.json")
@@ -215,13 +216,13 @@ def generate_config(config):
         servers = []
         for number, node in enumerate(s.nodes):
             address, gateway, prefix = s.loopback(number)
-            interface = NAME if number == 0 else "%s-%d" % (NAME, number + 1)
+            interface = INTERFACE if number == 0 else "%s-%d" % (INTERFACE, number + 1)
             servers.append((node["name"], interface, gateway))
-            add("%s/node/%s/device-interface/%s" % (path, node["name"], NAME), {
-                "name": NAME,
+            add("%s/node/%s/device-interface/%s" % (path, node["name"], INTERFACE), {
+                "name": INTERFACE,
                 "description": description,
                 "type": "host",
-                "network-namespace": NAME,
+                "network-namespace": INTERFACE,
                 "network-interface": [{
                     "name": interface,
                     "type": "external",

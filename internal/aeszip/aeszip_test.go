@@ -14,7 +14,7 @@ import (
 func all(string) bool { return true }
 
 func TestRoundTrip(t *testing.T) {
-	files := []File{{"a.dualguard", []byte("secret text\n")}, {"b.conf", bytes.Repeat([]byte("0123456789"), 999)}, {"empty", nil}}
+	files := []File{{"a.dgconf", []byte("secret text\n")}, {"b.conf", bytes.Repeat([]byte("0123456789"), 999)}, {"empty", nil}}
 	var b bytes.Buffer
 	if err := Write(&b, "päss wörd", files); err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestRoundTrip(t *testing.T) {
 		t.Errorf("too large: %v", err)
 	}
 	changed := bytes.Clone(b.Bytes())
-	changed[30+len("a.dualguard")+11+16+2+1] ^= 1 // header, name, extra, salt, check
+	changed[30+len("a.dgconf")+11+16+2+1] ^= 1 // header, name, extra, salt, check
 	if _, err := Read(changed, "päss wörd", 1<<16, all); !errors.Is(err, ErrDamaged) {
 		t.Errorf("changed: %v", err)
 	}

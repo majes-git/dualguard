@@ -9,7 +9,7 @@
 {% set tls = config.get("tls") %}
 {% set pair = config.get("pair") %} {#- this node and the other one #}
 
-{% set interface = "dualguard" %} {#- of the SSR, also the name of the namespace #}
+{% set interface = "dg" %} {#- of the SSR, also the name of the namespace #}
 {% set source = "salt://" ~ sls | replace(".", "/") %}
 {% set binary = "/usr/local/sbin/dualguard-server" %}
 {% set config_dir = "/etc/128technology/dualguard" %}
@@ -220,9 +220,9 @@ dualguard server.conf:
     - makedirs: True
     - contents: |
         #!/bin/sh
-        # A restart of the server removes dualguard0 for a moment, so look again.
+        # A restart of the server removes dg0 for a moment, so look again.
         for delay in 1 1 0; do
-            if ip netns exec {{ interface }} ip link show dev dualguard0 >/dev/null 2>&1; then
+            if ip netns exec {{ interface }} ip link show dev dg0 >/dev/null 2>&1; then
                 echo up
                 exit
             fi

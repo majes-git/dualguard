@@ -61,7 +61,7 @@ interface() { # to $other
 dns() {
 	case $system in
 	Darwin) scutil --dns ;;
-	Windows) powershell -c '(Get-DnsClientServerAddress -InterfaceAlias dualguard).ServerAddresses' ;;
+	Windows) powershell -c '(Get-DnsClientServerAddress -InterfaceAlias dg0).ServerAddresses' ;;
 	Linux) echo $inner ;; # depends on the distribution
 	esac
 }
@@ -74,7 +74,7 @@ sed -i.bak 's/^SessionLifetime = .*/&\
 KeyRenewal = 10s/' "$DUALGUARD_CONFIG"
 (cd "$tmp" && "$cli" user add ipv6 >/dev/null)
 serve "$DUALGUARD_CONFIG"
-"$client" import "$tmp/ipv6.dualguard"
+"$client" import "$tmp/ipv6.dgconf"
 
 echo "== IPv4 does not answer, so IPv6"
 "$client" up ipv6 --code "$(code)" | tee "$tmp/out"
@@ -85,7 +85,7 @@ interface | tee "$tmp/route"
 if [[ $system == Darwin ]]; then
 	grep -q "interface: utun" "$tmp/route" || fail "IPv6 leaves around the tunnel"
 else
-	grep -q dualguard "$tmp/route" || fail "IPv6 leaves around the tunnel"
+	grep -qE "dg[01]" "$tmp/route" || fail "IPv6 leaves around the tunnel"
 fi
 dns | grep -F $inner || fail "the DNS server with IPv6 is not in use"
 sleep 12 # one renewal of the key
@@ -97,10 +97,10 @@ if web "[$inner]" 2>/dev/null; then fail "still connected"; fi
 echo "== TLS over IPv6"
 sed 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\
 WebListen = :8443/' "$DUALGUARD_CONFIG" >"$tmp/tls.conf"
-sed "s|^Endpoint.*|Endpoint = $name:9|" "$tmp/ipv6.dualguard" >"$tmp/tls.dualguard"
-printf '\nFallback = https://%s:8443\n' $name >>"$tmp/tls.dualguard"
+sed "s|^Endpoint.*|Endpoint = $name:9|" "$tmp/ipv6.dgconf" >"$tmp/tls.dgconf"
+printf '\nFallback = https://%s:8443\n' $name >>"$tmp/tls.dgconf"
 serve "$tmp/tls.conf"
-"$client" import "$tmp/tls.dualguard" ipv6-tls
+"$client" import "$tmp/tls.dgconf" ipv6-tls
 "$client" up ipv6-tls --code "$(code)" | tee "$tmp/out"
 grep -qF "[$outer]:8443 (TLS)" "$tmp/out" || fail "not connected with TLS over IPv6"
 both "over TLS"

@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	tunnelName        = "dualguard"
+	tunnelName        = "dg0"
 	plannedDevice     = tunnelName
 	tunnelServiceName = "WireGuardTunnel$" + tunnelName // expected by package tunnel
 	serviceTimeout    = 40 * time.Second

@@ -120,7 +120,7 @@ func TestFormatDefaults(t *testing.T) {
 	}
 	want := `[Server]
 PrivateKey = (hidden)
-Interface = dualguard0
+Interface = dg0
 Issuer = VPN
 Port = 51820
 LoginPort = 51821

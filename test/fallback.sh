@@ -18,7 +18,7 @@ cleanup() {
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
 	wait || true
 	for ns in fb-client fb-server; do ip netns del $ns 2>/dev/null || true; done
-	rm -rf "$tmp" /etc/dualguard/profiles/fallback.dualguard
+	rm -rf "$tmp" /etc/dualguard/profiles/fallback.dgconf
 	exit $status
 }
 trap cleanup EXIT
@@ -64,8 +64,8 @@ client sysctl -qw net.ipv4.conf.all.rp_filter=1 net.ipv4.conf.c0.rp_filter=1
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
 sed -i 's/^#Fallback/Fallback/; s/^SessionLifetime = .*/&\nKeyRenewal = 10s/' "$DUALGUARD_CONFIG"
 (cd "$tmp" && "$bin/dualguard-server" user add fallback >/dev/null)
-grep -qx "Fallback = https://203.0.113.1" "$tmp/fallback.dualguard" || fail "the profile has no address for TLS"
-sed -i '/^Fallback/d' "$tmp/fallback.dualguard" # like an older profile
+grep -qx "Fallback = https://203.0.113.1" "$tmp/fallback.dgconf" || fail "the profile has no address for TLS"
+sed -i '/^Fallback/d' "$tmp/fallback.dgconf" # like an older profile
 start_server() {
 	ip netns exec fb-server "$bin/dualguard-server" run 2>>"$tmp/server.log" & server=$!
 	pids+=($server)
@@ -74,7 +74,7 @@ start_server() {
 start_server
 ip netns exec fb-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 for i in {1..50}; do grep -q ready "$tmp/client.log" && break; sleep 0.1; done
-"$bin/dualguard" import "$tmp/fallback.dualguard"
+"$bin/dualguard" import "$tmp/fallback.dgconf"
 client ping -c 1 -W 1 192.168.51.1 >/dev/null || fail "network" # directly
 server iptables -I INPUT -i s0 -d 192.168.51.1 -j DROP # from now on only through the VPN
 
@@ -82,7 +82,7 @@ step "UDP comes first"
 "$bin/dualguard" up fallback --code "$(code)" >/dev/null
 reach || fail "not reachable over UDP"
 uses "203.0.113.1:51820" || fail "UDP is not in use"
-grep -q "^Fallback = https://203.0.113.1$" /etc/dualguard/profiles/fallback.dualguard || fail "the profile did not get the address for TLS"
+grep -q "^Fallback = https://203.0.113.1$" /etc/dualguard/profiles/fallback.dgconf || fail "the profile did not get the address for TLS"
 
 step "UDP is blocked during the session"
 block_udp

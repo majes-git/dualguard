@@ -111,7 +111,7 @@ struct ProfilesView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip)."))
+                Text(tr("Import a profile (.dgconf, .conf or .zip).", "Importiere ein Profil (.dgconf, .conf oder .zip)."))
                 Button(tr("Import profile…", "Profil importieren…")) { model.importProfile() }
             }
         }

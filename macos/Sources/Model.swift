@@ -515,8 +515,8 @@ final class Model: ObservableObject {
 
     func importProfile() {
         let panel = NSOpenPanel()
-        panel.message = tr("Choose a DualGuard profile (.dualguard), a WireGuard configuration (.conf) or an export (.zip).",
-                           "Wähle ein DualGuard-Profil (.dualguard), eine WireGuard-Konfiguration (.conf) oder einen Export (.zip).")
+        panel.message = tr("Choose a DualGuard profile (.dgconf), a WireGuard configuration (.conf) or an export (.zip).",
+                           "Wähle ein DualGuard-Profil (.dgconf), eine WireGuard-Konfiguration (.conf) oder einen Export (.zip).")
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { importProfile(url) }
     }
