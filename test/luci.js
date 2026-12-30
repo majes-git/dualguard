@@ -34,7 +34,7 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt",
 
     console.log("== settings");
     await shot("einstellungen");
-    for (const [tab, text] of [["Zweite Faktoren", "Windows Hello nur mit TPM"], ["TLS", "VPN über TLS"], ["Erweitert", "Port für die Anmeldung"]]) {
+    for (const [tab, text] of [["Zweite Faktoren", "Hardware-Schlüssel nur im YubiKey"], ["TLS", "VPN über TLS"], ["Erweitert", "Port für die Anmeldung"]]) {
       await page.locator(".cbi-tabmenu a", { hasText: tab }).click();
       await page.getByText(text, { exact: true }).waitFor();
     }
@@ -83,10 +83,11 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt",
     await row.getByRole("button").click();
     await modal.getByText("Regeln für zweite Faktoren").click();
     await modal.locator("select[data-factor=windows_hello]").selectOption("forbid");
+    await modal.locator("select[data-factor=hardware_key]").selectOption("allow");
     await shot("details");
     await press("Regeln speichern");
     await page.waitForTimeout(1500);
-    assert.match(router("dualguard-server user 2fa max-laptop"), /windows_hello\s+forbidden \(rule/);
+    assert.match(router("dualguard-server user 2fa max-laptop"), /windows_hello\s+forbidden \(rule[^]*hardware_key\s+allowed \(rule/);
     await press("Sperren…");
     await press("Sperren");
     await modal.getByRole("button", { name: "Entsperren", exact: true }).waitFor();

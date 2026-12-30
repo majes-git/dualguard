@@ -75,6 +75,8 @@ pack_german() { # APP PO SOURCES
 	pack "$name" noarch "luci-app-$1" "German translation of luci-app-$1"
 }
 
+# OpenWrt restarts a service only for changes to settings that it has seen before.
+notice_settings='[ -n "$root" ] || /sbin/reload_config'
 reload_firewall="/etc/init.d/firewall reload >/dev/null 2>&1"
 remove_firewall() { # SECTIONS
 	echo "for s in $*; do uci -q delete firewall.\$s; done; uci commit firewall; $reload_firewall"
@@ -85,7 +87,7 @@ mkdir "$tmp/$name"
 cp -r "$source/server/." "$tmp/$name/"
 build $name "-X main.defaultState=/etc/dualguard/state -X main.defaultRun=/var/run"
 pack $name x86_64 "libc kmod-wireguard ca-bundle firewall4" "WireGuard VPN server with TOTP login and ML-KEM keys" \
-	"/etc/init.d/firewall enabled && $reload_firewall" "$(remove_firewall dualguard dualguard_lan dualguard_wan)"
+	"/etc/init.d/firewall enabled && $reload_firewall; $notice_settings" "$(remove_firewall dualguard dualguard_lan dualguard_wan)"
 
 name=luci-app-dualguard
 mkdir "$tmp/$name"
@@ -98,7 +100,7 @@ mkdir "$tmp/$name"
 cp -r "$source/client/." "$tmp/$name/"
 build $name
 pack $name x86_64 "libc kmod-wireguard kmod-usb-acm ca-bundle firewall4" "WireGuard VPN client with TOTP or hardware keys and ML-KEM keys" \
-	"/etc/init.d/firewall enabled && $reload_firewall" "$(remove_firewall dgclient dgclient_lan)"
+	"/etc/init.d/firewall enabled && $reload_firewall; $notice_settings" "$(remove_firewall dgclient dgclient_lan)"
 
 name=luci-app-dualguard-client
 mkdir "$tmp/$name"

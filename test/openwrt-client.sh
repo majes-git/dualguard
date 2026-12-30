@@ -1,0 +1,276 @@
+#!/bin/bash
+# Tests the client for OpenWrt in QEMU, with a YubiKey from test/virtualcard at the USB:
+# host -- (lan) OpenWrt (wan) -- server. Run as root on Linux, needs docker, go, cpio,
+# bsdtar, ssh and qemu-system-x86:
+# test/openwrt-client.sh IMAGE BINDIR DIST KERNEL [MODULES]
+# IMAGE is for example openwrt/rootfs:x86-64-25.12.6 and DIST has the packages.
+# The kernel module of WireGuard for OpenWrt is not in these images, so there are two ways:
+# - KERNEL of OpenWrt, from openwrt/imagebuilder, without MODULES. Tests only the USB.
+# - KERNEL and MODULES (lib/modules/VERSION) of Alpine Linux, from linux-lts. Tests all.
+# KEEP=1 leaves everything running, for test/luci-client.js.
+set -euo pipefail
+export LC_ALL=C
+image=$1 bin=$(realpath "$2") dist=$(realpath "$3") kernel=$(realpath "$4") modules=${5:+$(realpath "$5")}
+cd "$(dirname "$0")/.."
+tmp=${TMP_DIR:-/tmp/dualguard-openwrt-client}
+lan=172.31.4 wan=172.31.5
+spaces=(owc-vm owc-lan owc-server)
+
+remove() {
+	for ns in "${spaces[@]}"; do
+		ip netns pids $ns 2>/dev/null | xargs -r kill || true
+		ip netns del $ns 2>/dev/null || true
+	done
+	rm -rf "$tmp"
+}
+cleanup() {
+	status=$?
+	if ((status)); then
+		router logread 2>/dev/null | tail -n 50 || tail -n 40 "$tmp/console.log" || true
+		for log in card server; do echo "--- $log"; tail -n 20 "$tmp/$log.log" || true; done
+	fi
+	[[ -n ${KEEP:-} ]] || remove
+	exit $status
+}
+trap cleanup EXIT
+step() { echo "== $* ($SECONDS s)"; }
+fail() { echo "FAILED: $*"; exit 1; }
+wait_for() { # SECONDS COMMAND...
+	local end=$((SECONDS + $1))
+	shift
+	until "$@" >/dev/null 2>&1; do ((SECONDS < end)) || fail "timeout: $*"; sleep 0.5; done
+}
+router() {
+	ip netns exec owc-lan ssh -q -i "$tmp/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+		-o ControlMaster=auto -o ControlPath="$tmp/ssh" -o ControlPersist=60 root@$lan.2 "$@"
+}
+rpc() { router "ubus call luci.dualguard-client '$1' '${2:-{\}}'"; } # what the pages of LuCI use
+request() { rpc request "{\"request\": $1}"; }
+field() { python3 -I -c 'import json, sys; v = json.load(sys.stdin); print(eval(sys.argv[1], {"v": v}))' "$1"; }
+status() { [[ $(rpc status | field "$1") == "${2:-True}" ]]; }
+manage() { DUALGUARD_CONFIG="$tmp/server/server.conf" DUALGUARD_SOCKET="$tmp/server/sock" DUALGUARD_STATE="$tmp/server/state" DUALGUARD_RUNTIME="$tmp/server/run" "$bin/dualguard-server" "$@"; }
+monitor() { printf '{"execute":"qmp_capabilities"}\n%s\n' "$1" | python3 -I -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+for line in sys.stdin: s.sendall(line.encode()); time.sleep(0.3)
+print(s.recv(65536).decode())' "$tmp/monitor"; }
+lan() { ip netns exec owc-lan "$@"; }
+code() { # new ones, because each works once
+	python3 -I - "$(cat "$tmp/totp")" "$tmp/used" <<-'PY'
+	import base64, hashlib, hmac, os, struct, sys, time
+	secret = sys.argv[1]
+	step = int(open(sys.argv[2]).read()) + 1 if os.path.exists(sys.argv[2]) else 0
+	step = max(step, int(time.time()) // 30)
+	while step > time.time() // 30 + 1: time.sleep(0.5)
+	open(sys.argv[2], "w").write(str(step))
+	mac = hmac.new(base64.b32decode(secret + "=" * (-len(secret) % 8)), struct.pack(">Q", step), hashlib.sha1).digest()
+	pos = mac[-1] & 15
+	print("%06d" % ((struct.unpack(">I", mac[pos:pos + 4])[0] & 0x7fffffff) % 10**6))
+	PY
+}
+
+step "OpenWrt from $image"
+remove
+mkdir -p "$tmp"/{root,server}
+ssh-keygen -q -t ed25519 -N '' -f "$tmp/key"
+container=$(docker create "$image")
+# straight into the format of the kernel, which takes several archives in a row
+docker export "$container" | bsdtar -cf "$tmp/base" --format newc --exclude 'dev/*' --exclude .dockerenv \
+	${modules:+--exclude 'lib/modules/*' --exclude 'etc/modules*.d/*'} @-
+docker rm "$container" >/dev/null
+root=$tmp/root
+mkdir -p "$root"/{etc/dropbear,etc/uci-defaults,etc/modules.d,etc/modules-boot.d,lib/modules,dev}
+cp "$tmp/key.pub" "$root/etc/dropbear/authorized_keys"
+chmod 600 "$root/etc/dropbear/authorized_keys"
+mkdir -p "$root/root/dist"
+cp "$dist"/{dualguard,luci-app-dualguard-client,luci-i18n-dualguard-client-de}-[0-9]*.apk "$root/root/dist/"
+for name in kmod-wireguard kmod-usb-acm; do
+	mkdir -p "$tmp/empty"
+	docker run --rm -v "$tmp:$tmp" alpine:3.23 apk mkpkg --files "$tmp/empty" --output "$tmp/$name.apk" --info name:$name --info version:1-r1 --info arch:noarch
+	mv "$tmp/$name.apk" "$root/root/dist/"
+done
+cat >"$root/etc/uci-defaults/99-test" <<-UCI
+	uci set network.lan.ipaddr=$lan.2/24
+	uci set network.wan.proto=static
+	uci set network.wan.ipaddr=$wan.2/24
+	uci set network.wan.gateway=$wan.1
+	uci -q delete network.wan6
+	uci set dhcp.lan.ignore=1
+	uci commit
+UCI
+if [[ -n $modules ]]; then
+	version=$(basename "$modules")
+	mkdir "$root/lib/modules/$version"
+	python3 -I -c '
+import gzip, os, sys
+source, root, version = sys.argv[1:]
+wanted = ("virtio_pci virtio_net bridge xhci_hcd xhci_pci wireguard nf_tables nft_chain_nat nft_ct nft_fib_inet nft_flow_offload "
+    "nft_limit nft_log nft_masq nft_nat nft_redir nft_reject_inet nft_numgen nft_quota nft_hash nf_flow_table_inet nf_log_syslog af_packet ipv6").split()
+files = {}
+for line in open(f"{source}/modules.dep"):
+    path, needs = line.split(":")
+    files[os.path.basename(path)[:-6].replace("-", "_")] = (path, needs.split())
+order = []
+for name in wanted:
+    if name in files: # and not built in
+        path, needs = files[name]
+        order += [p for p in [*reversed(needs), path] if p not in order]
+for path in order:
+    with open(f"{root}/lib/modules/{version}/{os.path.basename(path)[:-3]}", "wb") as f:
+        f.write(gzip.open(f"{source}/{path}").read())
+for directory in "modules.d", "modules-boot.d":
+    open(f"{root}/etc/{directory}/01-test", "w").write("".join(os.path.basename(p)[:-6] + "\n" for p in order))
+' "$modules" "$root" "$version"
+fi
+mknod "$root/dev/console" c 5 1
+# as in the images of OpenWrt that run from RAM, for the jails of its services
+cat >"$root/init" <<-'INIT'
+	#!/bin/sh
+	mkdir /new
+	mount -t tmpfs tmpfs /new
+	for d in /*; do [ "$d" = /new ] || cp -a "$d" /new/; done
+	exec switch_root /new /sbin/init
+INIT
+chmod 755 "$root/init"
+chmod 700 "$root/etc/dropbear"
+(cat "$tmp/base"; cd "$root"; find . | cpio -o -H newc -R 0:0 --quiet) | gzip -1 >"$tmp/initrd"
+
+step "networks"
+for ns in "${spaces[@]}"; do ip netns add $ns; ip -n $ns link set lo up; done
+ip netns exec owc-vm sysctl -qw net.ipv4.ip_forward=0
+n=0
+for net in lan wan; do
+	ns=owc-$net; [[ $net == lan ]] || ns=owc-server
+	ip -n owc-vm link add br-$net type bridge
+	ip -n owc-vm tuntap add tap-$net mode tap
+	ip -n owc-vm link add v-$net type veth peer name eth0 netns $ns
+	for i in tap-$net v-$net; do ip -n owc-vm link set $i master br-$net up; done
+	ip -n owc-vm link set br-$net up
+	ip -n $ns link set eth0 up
+	ip -n $ns addr add ${!net}.3/24 dev eth0
+done
+ip -n owc-lan route add default via $lan.2
+ip -n owc-server addr add 10.50.0.1/32 dev lo # the office
+
+usb='"driver":"usb-ccid","id":"reader","bus":"xhci.0"' card='"driver":"ccid-card-passthru","id":"card","bus":"reader.0","chardev":"card"'
+ip netns exec owc-vm qemu-system-x86_64 -m 1024 -smp 2 -nodefaults -no-reboot -display none -kernel "$kernel" -initrd "$tmp/initrd" -append "console=ttyS0" \
+	-serial file:"$tmp/console.log" -qmp unix:"$tmp/monitor",server=on,wait=off -device virtio-rng-pci \
+	-netdev tap,id=n0,ifname=tap-lan,script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=52:54:00:00:00:01 \
+	-netdev tap,id=n1,ifname=tap-wan,script=no,downscript=no -device virtio-net-pci,netdev=n1,mac=52:54:00:00:00:02 \
+	-device qemu-xhci,id=xhci -chardev socket,id=card,host=127.0.0.1,port=5600,server=on,wait=off \
+	-device "{$usb}" -device "{$card}" >"$tmp/qemu.log" 2>&1 &
+go build -o "$tmp/virtualcard" ./test/virtualcard
+ip netns exec owc-vm "$tmp/virtualcard" 127.0.0.1:5600 2>"$tmp/card.log" &
+wait_for 240 router true
+router uname -a
+
+step "installation"
+router 'apk add --force-non-repository --no-network --allow-untrusted --repositories-file /dev/null /root/dist/*.apk'
+router sed -i '"s/JOURNAL_STREAM=1/JOURNAL_STREAM=1 DUALGUARD_CCID=08e6/"' /etc/init.d/dualguard # the reader of QEMU
+router "/etc/init.d/dualguard restart; uci show dualguard-client; uci show firewall | grep dgclient"
+wait_for 30 status 'v["running"]'
+status 'v["status"]["state"]' disconnected || fail "wrong state"
+
+step "a key in the YubiKey"
+wait_for 20 status 'len(v["hardware"]["devices"] or [])' 1
+rpc status | field 'v["hardware"]'
+key=$(rpc status | field 'v["hardware"]["devices"][0]["id"]')
+request "{\"command\": \"generate_hardware\", \"hardware\": \"$key\"}" | field 'v.get("error")' | grep -qx None || fail "no key"
+wait_for 30 status 'v["hardware"]["devices"][0].get("ready")'
+rpc status | field 'v["hardware"]'
+router dualguard hardware-key
+request "{\"command\": \"generate_hardware\", \"hardware\": \"$key\"}" >/dev/null # not without a confirmation
+wait_for 10 status 'bool(v["hardware"].get("job", {}).get("error"))'
+
+if [[ -z $modules ]]; then echo "OK, without a VPN"; exit; fi
+
+step "server"
+manage init --endpoint $wan.3 --address 10.77.0.1/24 --routes 10.77.0.0/24,10.50.0.0/24 --dns 10.50.0.1 >/dev/null
+manage user add router --out "$tmp/router.dgconf" >/dev/null
+sed -n 's/^TOTP = //p' "$tmp/server/server.conf" >"$tmp/totp"
+serve() { DUALGUARD_USERSPACE=1 DUALGUARD_CONFIG="$tmp/server/server.conf" DUALGUARD_SOCKET="$tmp/server/sock" DUALGUARD_STATE="$tmp/server/state" DUALGUARD_RUNTIME="$tmp/server/run" \
+	ip netns exec owc-server "$bin/dualguard-server" run 2>>"$tmp/server.log" & }
+serve
+ip netns exec owc-server python3 -I -c '
+import http.server, socket, threading
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(self.client_address[0].encode())
+    def log_message(self, *a): pass
+def names():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("10.50.0.1", 53))
+    while True:
+        q, a = s.recvfrom(512)
+        end = q.index(b"\0", 12) + 5
+        ok = q[12:end].startswith(b"\3srv\4corp\7example\0\0\1")
+        s.sendto(q[:2] + (b"\x85\x80\0\1\0\1\0\0\0\0" if ok else b"\x85\x80\0\1\0\0\0\0\0\0") + q[12:end] + (b"\xc0\x0c\0\1\0\1\0\0\0\5\0\4\x0a\x32\0\1" if ok else b""), a)
+threading.Thread(target=names, daemon=True).start()
+http.server.ThreadingHTTPServer(("10.50.0.1", 80), H).serve_forever()' &
+wait_for 10 manage status
+
+step "login with a code"
+profile=$(python3 -I -c 'import json, sys; print(json.dumps(open(sys.argv[1]).read()))' "$tmp/router.dgconf")
+[[ $(request "{\"command\": \"import\", \"file\": \"router.dgconf\", \"profile\": $profile}" | field 'v["name"]') == router ]] || fail "no import"
+office() { [[ $(lan curl -s -m 4 http://10.50.0.1/) == 10.77.0.* ]]; }
+if office; then fail "the office is reachable without the VPN"; fi
+answer=$(request '{"command": "connect", "name": "router", "code": "000000"}')
+grep -qi code <<<"$answer" || fail "no error for a wrong code: $answer"
+answer=$(request "{\"command\": \"connect\", \"name\": \"router\", \"code\": \"$(code)\"}")
+[[ $(field 'v.get("error")' <<<"$answer") == None ]] || fail "$answer"
+wait_for 10 status 'v["status"]["state"]' connected
+wait_for 20 office
+router 'ip rule; wg show 2>/dev/null; ls /sys/class/net'
+
+step "the office cannot reach the router and its network"
+address=$(rpc status | field 'v["status"]["addresses"][0].split("/")[0]')
+if ip netns exec owc-server curl -s -m 3 -o /dev/null "http://$address/"; then fail "the VPN reaches LuCI"; fi
+
+step "the key needs the permission of the server"
+status '"hardware_key" in (v["status"].get("biometrics") or [])' False || fail "allowed without a rule"
+[[ $(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \"code\": \"$(code)\"}" | field 'v.get("error")') != None ]] || fail "registered without a rule"
+manage user 2fa router --allow hardware_key
+request '{"command": "disconnect"}' >/dev/null
+request "{\"command\": \"connect\", \"name\": \"router\", \"code\": \"$(code)\"}"
+status '"hardware_key" in v["status"]["biometrics"]' || fail "still not allowed"
+answer=$(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \"code\": \"$(code)\"}")
+[[ $(field 'v.get("error")' <<<"$answer") == None ]] || fail "$answer"
+manage user biometrics router
+status 'v["hardware"]["profile"]' router || fail "does not stay connected"
+
+step "names in the VPN"
+router "uci add_list dualguard-client.client.domain=corp.example; uci commit dualguard-client; reload_config"
+wait_for 10 router 'logread | grep "service stops"'
+wait_for 40 status 'v["status"].get("state")' connected # by itself, without a code
+wait_for 20 office
+router 'cat /tmp/dnsmasq*.d/dualguard-client.conf'
+wait_for 15 router 'nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1'
+
+step "without the YubiKey"
+monitor '{"execute":"device_del","arguments":{"id":"reader"}}' >/dev/null
+wait_for 15 status 'len(v["hardware"]["devices"] or [])' 0
+office || fail "the session ends without the key"
+router /etc/init.d/dualguard restart
+sleep 8
+status 'v["status"]["state"]' connected && fail "connected without the key"
+rpc status | field 'v["status"]'
+if office; then fail "the office is reachable without the VPN"; fi
+
+step "the YubiKey is back"
+monitor "{\"execute\":\"device_add\",\"arguments\":{$usb}}" >/dev/null
+monitor "{\"execute\":\"device_add\",\"arguments\":{$card}}" >/dev/null
+ip netns exec owc-vm "$tmp/virtualcard" 127.0.0.1:5600 2>>"$tmp/card.log" &
+wait_for 80 status 'v["status"]["state"]' connected # it tries once per minute
+wait_for 20 office
+
+step "disconnect"
+request '{"command": "disconnect"}' >/dev/null
+sleep 8
+status 'v["hardware"]["paused"], v["status"]["state"]' "(True, 'disconnected')" || fail "connects again although the user does not want that"
+router 'test ! -e /tmp/dnsmasq*.d/dualguard-client.conf && ! ip rule | grep -q 3210 && test ! -e /sys/class/net/dg1' || fail "the VPN leaves something"
+
+if [[ -n ${KEEP:-} ]]; then echo "still running"; trap - EXIT; exit; fi
+
+step "removal"
+router 'apk del --no-network --repositories-file /dev/null luci-i18n-dualguard-client-de luci-app-dualguard-client dualguard'
+router '! uci show firewall | grep dgclient && ! ls /etc/rc.d | grep dualguard && test ! -e /usr/bin/dualguard && test -s /etc/dualguard/profiles/router.dgconf' || fail "wrong files after the removal"
+echo OK

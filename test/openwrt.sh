@@ -88,37 +88,21 @@ step "installation"
 # /tmp is a file system of its own, which docker cp does not see
 docker cp -q "$dist" $box:/root/dist
 docker cp -q "$next" $box:/root/next
-if router test -x /usr/bin/apk; then
-	# The packages of OpenWrt are not reachable from every computer, and its
-	# kernel module does not fit the kernel here.
-	mkdir "$tmp/kmod"
-	docker run --rm -v "$tmp:$tmp" alpine:3.23 apk mkpkg --files "$tmp/kmod" --output "$tmp/kmod.apk" --info name:kmod-wireguard --info version:1-r1 --info arch:noarch
-	docker cp -q "$tmp/kmod.apk" $box:/root/kmod.apk
-	install() { router sh -c 'apk add --no-network --allow-untrusted --repositories-file /dev/null '"$*"; }
-	remove_package() { router apk del --no-network --repositories-file /dev/null "$@"; }
-	install /root/kmod.apk '/root/dist/*.apk'
-	upgrade() { install '/root/next/*.apk'; }
-else
-	mkdir -p "$tmp/kmod/control"
-	printf 'Package: kmod-wireguard\nVersion: 1\nArchitecture: all\n' >"$tmp/kmod/control/control"
-	echo 2.0 >"$tmp/kmod/debian-binary"
-	tar -C "$tmp/kmod/control" -czf "$tmp/kmod/control.tar.gz" ./control
-	tar -czf "$tmp/kmod/data.tar.gz" -T /dev/null
-	tar -C "$tmp/kmod" -czf "$tmp/kmod.ipk" ./debian-binary ./data.tar.gz ./control.tar.gz
-	docker cp -q "$tmp/kmod.ipk" $box:/root/kmod.ipk
-	router sh -c 'mkdir -p /var/lock; opkg install /root/kmod.ipk'
-	install() { router sh -c "opkg install $1/dualguard-server*.ipk $1/luci-app*.ipk $1/luci-i18n*.ipk"; }
-	install /root/dist
-	upgrade() { install /root/next; }
-	remove_package() { router opkg remove "$@"; }
-fi
+# The packages of OpenWrt are not reachable from every computer, and its
+# kernel module does not fit the kernel here.
+mkdir "$tmp/kmod"
+docker run --rm -v "$tmp:$tmp" alpine:3.23 apk mkpkg --files "$tmp/kmod" --output "$tmp/kmod.apk" --info name:kmod-wireguard --info version:1-r1 --info arch:noarch
+docker cp -q "$tmp/kmod.apk" $box:/root/kmod.apk
+install() { router sh -c 'apk add --no-network --allow-untrusted --repositories-file /dev/null '"$*"; }
+remove_package() { router apk del --no-network --repositories-file /dev/null "$@"; }
+install /root/kmod.apk '/root/dist/dualguard-server-*.apk /root/dist/luci-app-dualguard-[0-9]*.apk /root/dist/luci-i18n-dualguard-de-*.apk'
+upgrade() { install '/root/next/dualguard-server-*.apk /root/next/luci-app-dualguard-[0-9]*.apk /root/next/luci-i18n-dualguard-de-*.apk'; }
 router sh -c 'uci show dualguard; uci show firewall | grep dualguard'
 router test -e /etc/rc.d/S95dualguard-server || fail "the service does not start at boot"
 wait_for rpc status
 [[ $(rpc status | field 'v["running"]') == False ]] || fail "the server runs without settings"
 
 step "settings"
-router reload_config # the first call only notes the state
 router sh -c "uci set dualguard.server.endpoint=$wan.2; uci set dualguard.server.enabled=1; uci set dualguard.server.fallback=1; uci commit dualguard; reload_config"
 wait_for router dualguard-server status
 router cat /etc/dualguard/local.conf
