@@ -35,7 +35,6 @@ config
         router  vpn-router
             dualguard
                 endpoint         vpn.example.com
-                service-address  203.0.113.10/32
                 tunnel-subnet    10.0.0.0/24
                 tunnel-tenant    vpn.corp
                 passkey          true
@@ -62,21 +61,26 @@ The tenants must exist. In the GUI, the settings are on the page of the router b
 dualguard-server token add management
 ```
 
-Everything else is then done through the [REST API](../README.en.md#rest-api) on TCP port 8444 of the `service-address`. The conductor does not know the users and does not change them.
+Everything else is then done through the [REST API](../README.en.md#rest-api) on TCP port 8444 of the public address. The conductor does not know the users and does not change them.
 
 ## Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | `false` removes the server from the router. Keys and users stay |
-| `endpoint` | required | Public name or address of the server, for the profiles |
-| `service-address` | required | Public addresses with prefix. They become the address of the service |
+| `endpoint` | required | Public name or address of the server, for the profiles and the [service addresses](#service-addresses) |
 | `port`, `login-port` | `51820`, `51821` | UDP ports |
 | `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN |
 | `tunnel-tenant` | required | Tenant of the users |
 | `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server. The second node uses the next network of the same size |
 | `passkey` | `false` | Allow [passkeys](../README.en.md#passkeys). Opens TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router. If they are missing and passkeys are off, the [certificate from the conductor](#certificate-of-the-rest-api) is used |
+
+In the GUI behind "Advanced Settings", in the PCLI directly below `dualguard`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `service-address` | | Additional [service addresses](#service-addresses) with prefix, like `203.0.113.10/32` |
 
 Below `advanced`:
 
@@ -97,9 +101,18 @@ A change restarts the server. Existing sessions continue after a short interrupt
 
 The generated elements are named `dualguard`, `dualguard-ROUTER` and `dualguard-ROUTER-api`. The first service is public. To change a generated element, set `override-generated true` on it.
 
+## Service addresses
+
+On every commit, the conductor determines the IPv4 addresses of `endpoint`, with DNS if it is a name. Together with the entries in `service-address`, they become the address of the generated services.
+
+- **The address changes in DNS:** It applies from the next commit with a change. Without a commit, the service keeps the old one.
+- **DNS does not answer:** The conductor uses the addresses from the last commit and writes a warning to its log. If it does not know any yet and `service-address` is missing, it rejects the commit with a message.
+- **The conductor sees other addresses in DNS than the clients**, for example internal ones: Enter the public ones in `service-address`.
+- **IPv6:** The plugin does not use AAAA records, because the network between the SSR and the server only supports IPv4.
+
 ## Certificate of the REST API
 
-If passkeys are off and neither `tls-cert` nor `tls-key` is set, the conductor makes a certificate for each router on a commit and hands it out to all of its nodes. It is valid for `endpoint` and all addresses in `service-address`. If there already are files in the default place on the router, it keeps using those. Passkeys always need a certificate of your own, because browsers do not trust the one from the conductor.
+If passkeys are off and neither `tls-cert` nor `tls-key` is set, the conductor makes a certificate for each router on a commit and hands it out to all of its nodes. It is valid for `endpoint` and all [service addresses](#service-addresses). If there already are files in the default place on the router, it keeps using those. Passkeys always need a certificate of your own, because browsers do not trust the one from the conductor.
 
 **Trusting the certificate:** Copy `/etc/128technology/dualguard-certificates/ROUTER.pem` from the conductor to the management tool and add the file there as a trusted certificate (CA). It is not secret. With `curl`, this looks like this:
 

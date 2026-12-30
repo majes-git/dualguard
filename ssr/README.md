@@ -35,7 +35,6 @@ config
         router  vpn-router
             dualguard
                 endpoint         vpn.example.com
-                service-address  203.0.113.10/32
                 tunnel-subnet    10.0.0.0/24
                 tunnel-tenant    vpn.corp
                 passkey          true
@@ -62,21 +61,26 @@ Die Tenants müssen vorhanden sein. In der GUI stehen die Einstellungen auf der 
 dualguard-server token add management
 ```
 
-Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 8444 der `service-address`. Der Conductor kennt die Benutzer nicht und ändert sie nicht.
+Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 8444 der öffentlichen Adresse. Der Conductor kennt die Benutzer nicht und ändert sie nicht.
 
 ## Einstellungen
 
 | Einstellung | Standard | Bedeutung |
 | --- | --- | --- |
 | `enabled` | `true` | `false` entfernt den Server vom Router. Schlüssel und Benutzer bleiben |
-| `endpoint` | erforderlich | Öffentlicher Name oder Adresse des Servers, für die Profile |
-| `service-address` | erforderlich | Öffentliche Adressen mit Präfix. Sie werden zur Adresse des Service |
+| `endpoint` | erforderlich | Öffentlicher Name oder Adresse des Servers, für die Profile und die [Service-Adressen](#service-adressen) |
 | `port`, `login-port` | `51820`, `51821` | UDP-Ports |
 | `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN |
 | `tunnel-tenant` | erforderlich | Tenant der Benutzer |
 | `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server. Der zweite Node benutzt das nächste Netz gleicher Größe |
 | `passkey` | `false` | [Passkeys](../README.md#passkeys) erlauben. Öffnet TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router. Fehlen sie, gilt ohne Passkeys das [Zertifikat vom Conductor](#zertifikat-der-rest-api) |
+
+In der GUI hinter „Advanced Settings“, in der PCLI direkt unter `dualguard`:
+
+| Einstellung | Standard | Bedeutung |
+| --- | --- | --- |
+| `service-address` | | Zusätzliche [Service-Adressen](#service-adressen) mit Präfix, etwa `203.0.113.10/32` |
 
 Unter `advanced`:
 
@@ -97,9 +101,18 @@ Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer ku
 
 Die erzeugten Elemente heißen `dualguard`, `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
 
+## Service-Adressen
+
+Der Conductor ermittelt bei jedem Commit die IPv4-Adressen von `endpoint`, bei einem Namen per DNS. Zusammen mit den Einträgen in `service-address` werden sie zur Adresse der erzeugten Services.
+
+- **Die Adresse ändert sich im DNS:** Sie gilt ab dem nächsten Commit mit einer Änderung. Ohne Commit bleibt der Service bei der alten.
+- **DNS antwortet nicht:** Der Conductor nimmt die Adressen vom letzten Commit und schreibt eine Warnung in sein Log. Kennt er noch keine und fehlt `service-address`, lehnt er den Commit mit einer Meldung ab.
+- **Der Conductor sieht im DNS andere Adressen als die Clients**, zum Beispiel interne: Trage die öffentlichen in `service-address` ein.
+- **IPv6:** AAAA-Einträge benutzt das Plugin nicht, weil das Netz zwischen SSR und Server nur IPv4 kann.
+
 ## Zertifikat der REST-API
 
-Sind Passkeys aus und weder `tls-cert` noch `tls-key` gesetzt, erzeugt der Conductor beim Commit für jeden Router ein eigenes Zertifikat und verteilt es an alle Nodes. Es gilt für `endpoint` und alle Adressen in `service-address`. Liegen auf dem Router schon Dateien am Standardort, benutzt er weiter diese. Passkeys brauchen immer ein eigenes Zertifikat, weil die Browser dem vom Conductor nicht vertrauen.
+Sind Passkeys aus und weder `tls-cert` noch `tls-key` gesetzt, erzeugt der Conductor beim Commit für jeden Router ein eigenes Zertifikat und verteilt es an alle Nodes. Es gilt für `endpoint` und alle [Service-Adressen](#service-adressen). Liegen auf dem Router schon Dateien am Standardort, benutzt er weiter diese. Passkeys brauchen immer ein eigenes Zertifikat, weil die Browser dem vom Conductor nicht vertrauen.
 
 **Dem Zertifikat vertrauen:** Kopiere `/etc/128technology/dualguard-certificates/ROUTER.pem` vom Conductor zum Verwaltungsprogramm und trage die Datei dort als vertrauenswürdiges Zertifikat (CA) ein. Sie ist nicht geheim. Mit `curl` sieht das so aus:
 

@@ -12,6 +12,8 @@ FILE is the configuration, in JSON or, for generate_pillar, in XML.
 
 import argparse
 import base64
+import concurrent.futures
+import functools
 import hashlib
 import ipaddress
 import json
@@ -19,6 +21,7 @@ import logging
 import os
 import pathlib
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +30,8 @@ import xml.etree.ElementTree as ElementTree
 
 NAME = "dualguard"  # also the interface and its network namespace
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
+# The addresses that DNS had for each endpoint, for commits while it does not answer.
+ADDRESS_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-addresses.json")
 # Certificates and keys that the conductor made for the REST API, by router.
 CERTIFICATE_DIR = pathlib.Path("/etc/128technology/dualguard-certificates")
 CERTIFICATE_DAYS = 3650
@@ -80,6 +85,15 @@ class Settings:
         return ipaddress.ip_network(self["tunnel-subnet"], strict=False)
 
     @property
+    def service_addresses(self):
+        """The addresses of the services: those in the configuration and those
+        of the endpoint."""
+        given = self["service-address"]
+        networks = [ipaddress.ip_network(a, strict=False) for a in given]
+        return given + [a + "/32" for a in endpoint_addresses(self["endpoint"])
+                        if not any(ipaddress.ip_address(a) in n for n in networks)]
+
+    @property
     def own_certificate(self):
         """Whether the administrator puts a certificate on the router. Browsers
         only accept passkeys with one that they trust."""
@@ -90,6 +104,53 @@ class Settings:
         network = ipaddress.ip_network(self["loopback-address"], strict=False)
         first = int(network[0]) + number * network.num_addresses + (0 if network.prefixlen == 31 else 1)
         return str(ipaddress.ip_address(first)), str(ipaddress.ip_address(first + 1)), network.prefixlen
+
+
+def lookup(name):
+    """Returns the IPv4 addresses of a name in DNS. The network between the SSR
+    and the server has no IPv6, so the services cannot use others."""
+    try:
+        found = {i[4][0] for i in socket.getaddrinfo(name, None, socket.AF_INET, socket.SOCK_DGRAM)}
+    except (OSError, UnicodeError) as err:
+        log.warning("%s: %s", name, err)
+        return []
+    # /etc/hosts can have the name with an address that is only valid on the conductor.
+    addresses = [a for a in map(ipaddress.ip_address, found)
+                 if not (a.is_loopback or a.is_unspecified or a.is_link_local or a.is_multicast)]
+    return [str(a) for a in sorted(addresses)]
+
+
+@functools.lru_cache(maxsize=None)  # the same answer for the whole run
+def endpoint_addresses(endpoint):
+    """Returns the IPv4 addresses of an endpoint, from the last commit when DNS
+    does not answer."""
+    if is_address(endpoint):
+        return [endpoint] if ipaddress.ip_address(endpoint).version == 4 else []
+    return lookup(endpoint) or saved_addresses().get(endpoint, [])
+
+
+def saved_addresses():
+    try:
+        return json.loads(ADDRESS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def resolve(config):
+    """Looks up all endpoints at the same time and saves the result."""
+    names = sorted({s["endpoint"] for _, s in enabled_routers(config)})
+    if not names:
+        return
+    with concurrent.futures.ThreadPoolExecutor(min(len(names), 32)) as pool:
+        found = dict(zip(names, pool.map(endpoint_addresses, names)))
+    found = {name: addresses for name, addresses in found.items() if addresses and not is_address(name)}
+    saved = saved_addresses()
+    found = dict(saved, **found)
+    if found != saved:
+        try:
+            write(ADDRESS_FILE, (json.dumps(found, indent=2) + "\n").encode(), 0o644)
+        except OSError as err:
+            log.warning("cannot save the addresses: %s", err)
 
 
 def enabled_routers(config):
@@ -143,6 +204,7 @@ def control_address(node):
 def generate_config(config):
     """Returns the operations that add the generated elements."""
     operations = []
+    resolve(config)
     description = "Auto generated for " + NAME
 
     def add(path, value):
@@ -168,13 +230,17 @@ def generate_config(config):
                 }],
             })
 
+        addresses = s.service_addresses
+        if not addresses:
+            continue  # the validator explains it
+
         def service(suffix, scope, transports, tenants=()):
             name = "-".join([NAME, router["name"]] + suffix)
             add("config/authority/service/" + name, {
                 "name": name,
                 "description": description,
                 "scope": scope,
-                "address": s["service-address"],
+                "address": addresses,
                 "transport": [
                     {"protocol": protocol, "port-range": [{"start-port": p, "end-port": p} for p in sorted(ports)]}
                     for protocol, ports in transports
@@ -228,12 +294,13 @@ def write(path, text, mode):
 def certificate(name, s):
     """Returns the files with the certificate and the key for the REST API of a
     router. The key always stays the same, because the nodes recognize each
-    other by it. A new endpoint or service-address needs a new certificate."""
+    other by it. Another endpoint or address needs a new certificate."""
     CERTIFICATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     cert, key, names_file = (CERTIFICATE_DIR / (name + suffix) for suffix in (".pem", ".key", ".names"))
     addresses = [str(ipaddress.ip_interface(a).ip) for a in s["service-address"]]
     if is_address(s["endpoint"]):
         addresses.insert(0, str(ipaddress.ip_address(s["endpoint"])))
+    addresses += endpoint_addresses(s["endpoint"])
     names = ["IP:" + a for a in dict.fromkeys(addresses)]
     if not is_address(s["endpoint"]):
         names.insert(0, "DNS:" + s["endpoint"])
@@ -325,6 +392,7 @@ def encrypted_certificate(name, s, asset, old):
 def generate_pillar(config):
     """Writes the settings of all nodes and returns the asset IDs with changes."""
     changed = []
+    resolve(config)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     settings = {router["name"]: s for router, s in enabled_routers(config)}
     for router in config["config"]["authority"].get("router", []):
@@ -375,6 +443,7 @@ def from_xml(element):
 def validate(config):
     """Returns the problems that the data model does not catch."""
     errors = []
+    resolve(config)
     for router, s in enabled_routers(config):
         path = "config/authority/router/%s/%s" % (router["name"], NAME)
 
@@ -385,6 +454,9 @@ def validate(config):
 
         if len(s.nodes) > 2:
             error("a router with more than two nodes is not supported", "enabled")
+        if not s.service_addresses:
+            error("the conductor finds no IPv4 address for %s in DNS. Correct the name or DNS, or set service-address"
+                  % s["endpoint"], "endpoint")
         if int(s["port"]) == int(s["login-port"]):
             error("port and login-port must differ", "login-port")
         if s.subnet.num_addresses < 4:
@@ -446,4 +518,5 @@ def main():
 
 if __name__ == "__main__":
     os.umask(0o022)
+    os.environ.setdefault("RES_OPTIONS", "timeout:2 attempts:2")  # a commit waits for DNS
     sys.exit(main())

@@ -49,23 +49,6 @@
       ]
     },
     {
-      "id": "dualguard.service-address",
-      "title": null,
-      "type": "list-table",
-      "fields": [
-        {
-          "id": "authority.router.dualguard.service-address",
-          "label": "Service Addresses",
-          "columnLabels": [
-            {
-              "id": "service-address",
-              "label": "Address"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "dualguard.more",
       "title": "Advanced",
       "type": "container-list-section",

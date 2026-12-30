@@ -33,6 +33,23 @@
       ]
     },
     {
+      "id": "dualguard.service-address",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.service-address",
+          "label": "Additional Service Addresses",
+          "columnLabels": [
+            {
+              "id": "service-address",
+              "label": "Address"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "dualguard.additional-route",
       "title": null,
       "type": "list-table",

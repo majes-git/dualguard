@@ -87,16 +87,16 @@ module dualguard {
                 mandatory true;
                 description
                   "Public host name or address of the server, for the profiles
-                  of the users.";
+                  of the users and the generated services.";
             }
 
             leaf-list service-address {
                 type inet:ip-prefix;
-                min-elements 1;
                 description
-                  "Public addresses of the server on this router, like
-                  203.0.113.10/32. They become the addresses of the generated
-                  services.";
+                  "Additional public addresses of the server on this router, like
+                  203.0.113.10/32. The generated services have them and the IPv4
+                  addresses of endpoint, which the conductor looks up in DNS on
+                  every commit.";
             }
 
             leaf port {
