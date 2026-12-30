@@ -28,8 +28,8 @@ func TestServer(t *testing.T) {
 	if len(c.Users) != 2 || c.Users[1].Name != "bob" || c.Port != DefaultPort || c.Lifetime != DefaultLifetime {
 		t.Errorf("unexpected config: %+v", c)
 	}
-	if a, err := c.FreeAddress(); err != nil || a.String() != "10.9.0.4" {
-		t.Errorf("FreeAddress = %v, %v", a, err)
+	if a, err := c.FreeAddresses(); err != nil || join(a) != "10.9.0.4/32" {
+		t.Errorf("FreeAddresses = %v, %v", a, err)
 	}
 
 	changed, err := SetUserKey([]byte(text), "alice", "TOTP", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
@@ -347,6 +347,46 @@ Endpoint = [2001:db8::1]:51820
 	}
 	if got := DeviceFile("max@phone-of-the-office"); got != "max-phone-of-th.conf" {
 		t.Errorf("DeviceFile = %q", got)
+	}
+}
+
+func TestFreeAddresses(t *testing.T) {
+	for _, test := range []struct{ networks, users, want string }{
+		{"10.9.0.1/29, fd00::1/64", "", "10.9.0.2/32, fd00::2/128"},
+		{"fd00::1/64, 10.9.0.1/29", "10.9.0.2, fd00::2", "10.9.0.3/32, fd00::3/128"},
+		{"10.9.0.1/29, fd00::1/64", "10.9.0.2", "10.9.0.3/32, fd00::2/128"}, // from before IPv6
+		{"fd00::1/64", "", "fd00::2/128"},
+		{"10.9.0.1/30, 10.9.1.1/30", "10.9.0.2", "10.9.1.2/32"},
+		{"10.9.0.1/30, fd00::1/64", "10.9.0.2", ""},
+	} {
+		c := &Server{}
+		if err := list(&c.Addresses, address)(test.networks); err != nil {
+			t.Fatal(err)
+		}
+		u := &User{}
+		if err := list(&u.Addresses, address)(test.users); err != nil {
+			t.Fatal(err)
+		}
+		c.Users = []*User{u}
+		if got, err := c.FreeAddresses(); join(got) != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("%s with %q: got %v, %v", test.networks, test.users, got, err)
+		}
+	}
+}
+
+func TestCheckService(t *testing.T) {
+	c := &Server{}
+	list(&c.Addresses, address)("10.9.0.1/29, fd00::1/64")
+	for addresses, good := range map[string]bool{"10.9.0.2": true, "fd00::2, 10.9.0.2": true, "fd00::2": false} {
+		u := &User{}
+		list(&u.Addresses, address)(addresses)
+		if err := c.CheckService(u); (err == nil) != good {
+			t.Errorf("%s: %v", addresses, err)
+		}
+		u.WireGuard = true
+		if err := c.CheckService(u); err != nil {
+			t.Errorf("device with %s: %v", addresses, err)
+		}
 	}
 }
 

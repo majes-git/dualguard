@@ -116,9 +116,11 @@ func wireGuardConfig(ctx context.Context, p *conf.Profile) (c *tunnelConfig, qui
 			AllowedIPs: from.AllowedIPs, Keepalive: from.Keepalive,
 		}
 		if from.Endpoint != "" {
-			if peer.Endpoint, err = resolve(ctx, from.Endpoint); err != nil {
+			servers, err := resolve(ctx, from.Endpoint)
+			if err != nil {
 				return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 			}
+			peer.Endpoint = servers[0]
 			if peer.Keepalive == 0 {
 				peer.Keepalive = keepalive
 				quiet = append(quiet, peer.PublicKey)

@@ -56,7 +56,10 @@ func serve() error {
 	defer dev.Close()
 	for _, a := range c.Addresses {
 		if err := sh("ip", "address", "add", a.String(), "dev", c.Interface); err != nil {
-			return err
+			if a.Addr().Is4() || a == c.Addresses[0] {
+				return err
+			}
+			log.Printf("IPv6 is not available: %v", err)
 		}
 	}
 	if err := sh("ip", "link", "set", c.Interface, "up"); err != nil {

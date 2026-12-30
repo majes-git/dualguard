@@ -106,7 +106,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *b
 	if err := dev.Configure(key, c.Port, 0); err != nil {
 		return nil, err
 	}
-	login, err := wg.NewNetstack(proto.LoginServerAddr, proto.LoginMTU, c.PrivateKey, c.LoginPort)
+	login, err := wg.NewNetstack([]netip.Addr{proto.LoginServerAddr}, proto.LoginMTU, c.PrivateKey, c.LoginPort)
 	if err != nil {
 		return nil, fmt.Errorf("login port: %w", err)
 	}
@@ -719,8 +719,8 @@ func (s *Server) encapsulate(encapsulationKey []byte, clientKey wgtypes.Key, tok
 // UserStatus describes a user for the administrator.
 type UserStatus struct {
 	Name          string
-	Address       string
-	WireGuard     bool // a device without a login
+	Address       string // all of them, separated by commas
+	WireGuard     bool   // a device without a login
 	Disabled      bool
 	TOTP          bool
 	Passkeys      int
@@ -745,7 +745,7 @@ func (s *Server) Status() ([]UserStatus, error) {
 	}
 	var list []UserStatus
 	for _, u := range s.users {
-		st := UserStatus{Name: u.Name, Address: u.Addresses[0].Addr().String(), TOTP: u.TOTP != nil, WireGuard: u.WireGuard}
+		st := UserStatus{Name: u.Name, Address: addressText(u.Addresses), TOTP: u.TOTP != nil, WireGuard: u.WireGuard}
 		if s.passkeys != nil && !u.WireGuard {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
 		}
@@ -775,7 +775,7 @@ func (s *Server) Status() ([]UserStatus, error) {
 		list = append(list, st)
 	}
 	for _, u := range s.disabled {
-		st := UserStatus{Name: u.Name, Address: u.Addresses[0].Addr().String(), TOTP: u.TOTP != nil, WireGuard: u.WireGuard, Disabled: true}
+		st := UserStatus{Name: u.Name, Address: addressText(u.Addresses), TOTP: u.TOTP != nil, WireGuard: u.WireGuard, Disabled: true}
 		if s.passkeys != nil && !u.WireGuard {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
 		}
@@ -859,4 +859,12 @@ func (s *Server) Kick(name string) error {
 		return fmt.Errorf("user %q: %w", name, ErrNotConnected)
 	}
 	return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+}
+
+func addressText(addresses []netip.Prefix) string {
+	var all []string
+	for _, a := range addresses {
+		all = append(all, a.Addr().String())
+	}
+	return strings.Join(all, ", ")
 }

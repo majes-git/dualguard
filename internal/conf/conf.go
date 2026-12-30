@@ -687,27 +687,54 @@ func (c *Server) contains(a netip.Addr) bool {
 	return false
 }
 
-// FreeAddress returns the first unused IPv4 address in the network of the
-// server.
-func (c *Server) FreeAddress() (netip.Addr, error) {
+// FreeAddresses returns an unused address for each IP version in the networks
+// of the server.
+func (c *Server) FreeAddresses() ([]netip.Prefix, error) {
 	used := map[netip.Addr]bool{}
+	for _, n := range c.Addresses {
+		used[n.Addr()] = true
+	}
 	for _, u := range c.Users {
 		for _, a := range u.Addresses {
 			used[a.Addr()] = true
 		}
 	}
-	for _, network := range c.Addresses {
-		if !network.Addr().Is4() {
-			continue
-		}
-		used[network.Addr()] = true
-		for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
-			if !used[a] {
-				return a, nil
+	var free []netip.Prefix
+	for _, v4 := range []bool{true, false} {
+		found, full := false, false
+		for _, network := range c.Addresses {
+			if network.Addr().Is4() != v4 || found {
+				continue
 			}
+			// The first and the last address of a network have a special meaning.
+			for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
+				if !used[a] {
+					free, found = append(free, netip.PrefixFrom(a, a.BitLen())), true
+					break
+				}
+			}
+			full = !found
+		}
+		if full {
+			return nil, errors.New("no free address, specify one")
 		}
 	}
-	return netip.Addr{}, errors.New("no free address, specify one")
+	return free, nil
+}
+
+// CheckService makes sure that a client reaches the server through the tunnel,
+// to renew its key. The server listens on its first address.
+func (c *Server) CheckService(u *User) error {
+	service := c.Addresses[0].Addr()
+	for _, a := range u.Addresses {
+		if a.Addr().Is4() == service.Is4() {
+			return nil
+		}
+	}
+	if u.WireGuard { // has nothing to renew
+		return nil
+	}
+	return fmt.Errorf("the user needs an address in the network of %s", service)
 }
 
 func texts[T fmt.Stringer](items []T) []string {

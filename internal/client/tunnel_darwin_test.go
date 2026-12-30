@@ -98,3 +98,47 @@ func TestFullTunnel(t *testing.T) {
 		}
 	}
 }
+
+// TestFullTunnelRoute6 checks the route to a server on the Internet with IPv6,
+// also without IPv6 here.
+func TestFullTunnelRoute6(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	run := func(args ...string) string {
+		out, _ := exec.Command("route", args...).CombinedOutput()
+		return string(out)
+	}
+	table := func() []tableRoute {
+		out, err := exec.Command("netstat", "-nr", "-f", "inet6").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parseRoutes(string(out))
+	}
+	if defaultRoute(table()) == nil {
+		device := ""
+		for _, line := range strings.Split(run("-n", "get", "default"), "\n") {
+			if name, found := strings.CutPrefix(strings.TrimSpace(line), "interface: "); found {
+				device = name
+			}
+		}
+		t.Log(run("-n", "add", "-inet6", "default", "fe80::1%"+device))
+		defer run("-n", "delete", "-inet6", "default")
+	}
+	server := netip.MustParseAddr("2001:db8:1111:2222:3333:4444:5555:6666") // as long as possible
+	defer run("-n", "delete", "-inet6", server.String())
+	via := defaultRoute(table())
+	if via == nil {
+		t.Fatal("there is no default route")
+	}
+	if err := updateServerRoute(server); err != nil {
+		t.Fatal(err)
+	}
+	if !hasHostRoute(table(), server.String(), via[1]) { // it would be added again and again
+		t.Errorf("no route over %s:\n%+v", via[1], table())
+	}
+	if out := run("-n", "get", "-inet6", server.String()); strings.Contains(out, "utun") {
+		t.Errorf("wrong route: %s", out)
+	}
+}

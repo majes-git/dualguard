@@ -183,8 +183,8 @@ type Netstack struct {
 	bind conn.Bind
 }
 
-func NewNetstack(addr netip.Addr, mtu int, privateKey wgtypes.Key, listenPort uint16) (*Netstack, error) {
-	t, n, err := netstack.CreateNetTUN([]netip.Addr{addr}, nil, mtu)
+func NewNetstack(addrs []netip.Addr, mtu int, privateKey wgtypes.Key, listenPort uint16) (*Netstack, error) {
+	t, n, err := netstack.CreateNetTUN(addrs, nil, mtu)
 	if err != nil {
 		return nil, err
 	}

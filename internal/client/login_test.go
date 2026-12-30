@@ -3,6 +3,7 @@ package client
 import (
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,31 @@ func TestCredentialReport(t *testing.T) {
 		test.credential.report(steps{j, "work"}, test.system)
 		if got := j.after(0, true, "en"); len(got) != 1 || got[0].Text != test.want {
 			t.Errorf("got %+v, want %q", got, test.want)
+		}
+	}
+}
+
+func TestCandidates(t *testing.T) {
+	a4, b4, a6, b6 := "192.0.2.1", "192.0.2.2", "2001:db8::1", "2001:db8::2"
+	for _, test := range []struct {
+		name  string
+		addrs []string
+		dead  string // has no route
+		want  string
+	}{
+		{"one of each, IPv4 first", []string{a6, b6, a4, b4}, "", "192.0.2.1:9 [2001:db8::1]:9"},
+		{"mapped", []string{"::ffff:192.0.2.1"}, "", "192.0.2.1:9"},
+		{"only IPv6 here", []string{a4, a6}, a4, "[2001:db8::1]:9"},
+		{"only IPv4 here", []string{a4, a6}, a6, "192.0.2.1:9"},
+		{"nothing else to try", []string{a4}, a4, "192.0.2.1:9"},
+	} {
+		var addrs []netip.Addr
+		for _, a := range test.addrs {
+			addrs = append(addrs, netip.MustParseAddr(a))
+		}
+		got := candidates(addrs, 9, func(a netip.AddrPort) bool { return a.Addr().String() != test.dead })
+		if text := strings.Join(texts(got), " "); text != test.want {
+			t.Errorf("%s: got %s, want %s", test.name, text, test.want)
 		}
 	}
 }

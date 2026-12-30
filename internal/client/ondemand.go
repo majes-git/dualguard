@@ -513,17 +513,21 @@ func reachable(ctx context.Context, p *conf.Profile) bool {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout+fallbackTimeout)
 	defer cancel()
 	w := &path{LoginKey: p.PrivateKey, LoginPSK: p.PresharedKey, ServerKey: p.ServerKey, FallbackURL: p.Fallback}
-	var err error
-	if w.LoginEndpoint, err = resolve(ctx, p.Endpoint); err != nil {
+	servers, err := resolve(ctx, p.Endpoint)
+	if err != nil {
 		return false
 	}
-	if w.probe(ctx) {
-		return true
+	for _, w.LoginEndpoint = range servers {
+		if w.probe(ctx) {
+			return true
+		}
 	}
-	if w.FallbackURL == "" || w.resolveFallback(ctx) != nil {
+	if w.FallbackURL == "" {
 		return false
 	}
-	r, err := relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, outsideTunnel(w.FallbackAddress.Addr()))
+	r, err := w.dialFallback(ctx, func(ctx context.Context) (*relay.Client, error) {
+		return relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, outsideTunnel(w.FallbackAddress.Addr()))
+	})
 	if err != nil {
 		return false
 	}

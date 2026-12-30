@@ -34,6 +34,7 @@ refused() { # CODE MESSAGE
 	if out=$("$bin/dualguard" up e2e --code "$1" 2>&1); then fail "login with $1 succeeded"; fi
 	[[ $out == *"$2"* ]] || fail "expected \"$2\", got: $out"
 }
+reach6() { in_client ping -6 -c 2 -i 0.2 -W 1 fd50::2 >/dev/null; }
 reach() { in_client ping -c 2 -i 0.2 -W 1 192.168.50.2 >/dev/null; }
 code() {
 	python3 -I - "$(sed -n 's/^TOTP = //p' "$DUALGUARD_CONFIG")" "${1:-0}" <<-'PY'
@@ -61,9 +62,13 @@ ip -n e2e-server addr add 192.168.50.1/24 dev s1
 ip -n e2e-server link set s1 up
 ip -n e2e-lan addr add 192.168.50.2/24 dev l0
 ip -n e2e-lan link set l0 up
+ip -n e2e-server addr add fd50::1/64 dev s1 nodad
+ip -n e2e-lan addr add fd50::2/64 dev l0 nodad # no route to the VPN, so this needs NAT
 ip -n e2e-lan route add 10.99.0.0/24 via 192.168.50.1 # no route to 203.0.113.0/24
 in_server sysctl -qw net.ipv4.ip_forward=1
+in_server sysctl -qw net.ipv6.conf.all.forwarding=1
 in_server iptables -P FORWARD DROP # like Docker
+in_server ip6tables -P FORWARD DROP
 
 step "server"
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
@@ -119,6 +124,7 @@ sleep 1
 used=$(code)
 "$bin/dualguard" up e2e --code "$used"
 reach || fail "lan is not reachable"
+reach6 || fail "lan is not reachable with IPv6"
 ran "PreUp PostUp dualguard"
 in_server "$bin/dualguard-server" status
 
@@ -140,6 +146,7 @@ grep -q "# Diese Zeilen ersetzen" "$tmp/german" || fail "the comments are not Ge
 
 step "everything goes through the tunnel, except for the tunnel itself"
 in_client ip route get 8.8.8.8 | grep -q "dev dualguard" || fail "default route"
+in_client ip route get 2606:4700::1 | grep -q "dev dualguard" || fail "default route for IPv6"
 in_client ip route get 203.0.113.1 mark 0x77673266 | grep -q "dev c0" || fail "endpoint route"
 
 step "only standard WireGuard messages on the wire"
@@ -192,7 +199,7 @@ for signal in TERM KILL; do
 	kill -$signal $server; wait $server || true
 	rm -f "$DUALGUARD_SOCKET"
 	# rules of a killed server stay
-	[[ $signal == KILL ]] && in_server iptables -F FORWARD
+	[[ $signal == KILL ]] && { in_server iptables -F FORWARD; in_server ip6tables -F FORWARD; }
 	start_server
 	wait $ping || true
 	received=$(sed -n 's/.* \([0-9]*\) received.*/\1/p' "$tmp/ping.log")
@@ -275,6 +282,7 @@ standby sync | grep "Copied 1 users"
 cmp "$DUALGUARD_CONFIG" "$tmp/standby/server.conf"
 kill $server; wait $server || true
 [[ $(in_server iptables -S FORWARD) == "-P FORWARD DROP" ]] || fail "PostDown left rules behind"
+[[ $(in_server ip6tables -S FORWARD) == "-P FORWARD DROP" ]] || fail "PostDown left rules for IPv6 behind"
 standby run 2>"$tmp/standby.log" & pids+=($!)
 for i in {1..50}; do [[ -S $tmp/standby/socket ]] && break; sleep 0.1; done
 "$bin/dualguard" up e2e --code "$(code)" >/dev/null

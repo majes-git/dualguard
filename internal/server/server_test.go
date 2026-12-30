@@ -69,7 +69,7 @@ func start(t *testing.T, port uint16) *env {
 		Endpoint: fmt.Sprintf("127.0.0.1:%d", port+1),
 	}
 	var err error
-	if e.data, err = wg.NewNetstack(addr.Addr(), 1420, key(t), 0); err != nil {
+	if e.data, err = wg.NewNetstack([]netip.Addr{addr.Addr()}, 1420, key(t), 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { e.data.Close() })
@@ -100,7 +100,7 @@ func (e *env) login() *client.Session {
 // tunnel brings up the data tunnel of a session with the given key.
 func (e *env) tunnel(s *client.Session, psk wgtypes.Key) *wg.Netstack {
 	e.Helper()
-	n, err := wg.NewNetstack(s.Addresses[0].Addr(), s.MTU, s.PrivateKey, 0)
+	n, err := wg.NewNetstack([]netip.Addr{s.Addresses[0].Addr()}, s.MTU, s.PrivateKey, 0)
 	if err != nil {
 		e.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestLoginTunnelIsOnlyForLogin(t *testing.T) {
 	t.Parallel()
 	e := start(t, 42010)
 	s := e.login()
-	n, err := wg.NewNetstack(proto.LoginAddr(e.profile.PrivateKey.PublicKey()), proto.LoginMTU, e.profile.PrivateKey, 0)
+	n, err := wg.NewNetstack([]netip.Addr{proto.LoginAddr(e.profile.PrivateKey.PublicKey())}, proto.LoginMTU, e.profile.PrivateKey, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestSessionsSurviveRestart(t *testing.T) {
 		t.Helper()
 		e.data.Close()
 		var err error
-		if e.data, err = wg.NewNetstack(c.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
+		if e.data, err = wg.NewNetstack([]netip.Addr{c.Addresses[0].Addr()}, 1420, key(t), 0); err != nil {
 			t.Fatal(err)
 		}
 		if e.server, err = server.New(&c, e.data.Device(), nil, e.biometrics, file); err != nil {
@@ -285,7 +285,7 @@ func TestLostRenewal(t *testing.T) {
 		e.server.Close()
 		e.data.Close()
 		var err error
-		if e.data, err = wg.NewNetstack(e.conf.Addresses[0].Addr(), 1420, key(t), 0); err != nil {
+		if e.data, err = wg.NewNetstack([]netip.Addr{e.conf.Addresses[0].Addr()}, 1420, key(t), 0); err != nil {
 			t.Fatal(err)
 		}
 		if e.server, err = server.New(e.conf, e.data.Device(), nil, e.biometrics, file); err != nil {
@@ -866,7 +866,7 @@ func TestWireGuardDevice(t *testing.T) {
 	e.data.Close()
 	file := filepath.Join(t.TempDir(), "sessions.json")
 	var err error
-	if e.data, err = wg.NewNetstack(netip.MustParseAddr("10.99.0.1"), 1420, key(t), 0); err != nil {
+	if e.data, err = wg.NewNetstack([]netip.Addr{netip.MustParseAddr("10.99.0.1")}, 1420, key(t), 0); err != nil {
 		t.Fatal(err)
 	}
 	if e.server, err = server.New(e.conf, e.data.Device(), nil, e.biometrics, file); err != nil {
@@ -909,7 +909,7 @@ func TestWireGuardDevice(t *testing.T) {
 	}
 
 	tunnel := func(address string) *wg.Netstack {
-		n, err := wg.NewNetstack(netip.MustParseAddr(address), 1420, private, 0)
+		n, err := wg.NewNetstack([]netip.Addr{netip.MustParseAddr(address)}, 1420, private, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
