@@ -55,7 +55,7 @@ DEFAULTS = {
 LISTS = {
     "router", "node", "device-interface", "network-interface", "address",
     "service-address", "additional-route", "dns-server", "api-access",
-    "forbid-2fa",
+    "forbidden-factor",
 }
 API_PORT = 8444
 log = logging.getLogger(NAME)
@@ -175,7 +175,7 @@ def server_settings(s):
         "MTU": s["mtu"],
         "ClientCommands": "yes" if s["client-scripts"] else None,
         "ClientMetric": s["client-metric"],
-        "Forbid2FA": ", ".join(f.replace("-", "_") for f in s["forbid-2fa"]),
+        "Forbid2FA": ", ".join(f.replace("-", "_") for f in s["forbidden-factor"]),
         "SessionLifetime": "%sh" % s["session-lifetime"],
         "WebURL": web_url if s["passkey"] else None,
         "WebTLS": "%s %s" % (s["tls-cert"], s["tls-key"]),

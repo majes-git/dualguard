@@ -150,7 +150,7 @@ class PluginTest(unittest.TestCase):
         self.assertNotIn("ClientCommands", server)
         self.assertNotIn("ClientMetric", server)
         self.assertNotIn("Forbid2FA", server)
-        server = settings(advanced={"forbid-2fa": ["touch-id", "passkey"]})
+        server = settings(advanced={"forbidden-factor": ["touch-id", "passkey"]})
         self.assertEqual(server["Forbid2FA"], "touch_id, passkey")
         server = settings(advanced={"client-scripts": "true", "client-metric": "100"})
         self.assertEqual((server["ClientCommands"], server["ClientMetric"]), ("yes", "100"))

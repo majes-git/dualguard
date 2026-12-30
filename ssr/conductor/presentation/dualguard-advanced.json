@@ -84,16 +84,16 @@
       ]
     },
     {
-      "id": "dualguard.forbid-2fa",
+      "id": "dualguard.forbidden-factor",
       "title": null,
       "type": "list-table",
       "fields": [
         {
-          "id": "authority.router.dualguard.advanced.forbid-2fa",
+          "id": "authority.router.dualguard.advanced.forbidden-factor",
           "label": "Forbidden Second Factors",
           "columnLabels": [
             {
-              "id": "forbid-2fa",
+              "id": "name",
               "label": "Second Factor"
             }
           ]
