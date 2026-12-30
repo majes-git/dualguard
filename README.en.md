@@ -129,7 +129,8 @@ The next time, the computer asks for the finger right away, and Windows also for
 
 - **Key:** The private key stays in the security chip, which is the Secure Enclave of the Mac or the TPM of the PC. In `biometrics.json`, the server only stores the public one, with the name of the computer and the date. For every login, the computer signs a new random number.
 - **New fingerprint:** If a finger is added or removed on the Mac, the key stops working. Then connect with the code and set up Touch ID again. On Windows the key stays valid, because the PIN is always enough there.
-- **Removing:** `sudo dualguard-server user biometrics max` lists the computers of a user, `--remove ID` deletes one and `--remove all` all of them. This also works in the management UI and through the REST API. It does not end a running session, use `kick` for that.
+- **Reset:** Users remove their keys themselves with “Reset 2FA…” in the app. The button appears while connected, as soon as Touch ID, Windows Hello or a security key is set up. It removes all of them, also those of other computers, and needs a confirmation with Touch ID, Windows Hello, the security key or a new TOTP code. Passkeys, TOTP and the running session stay. Users without TOTP do not see the button, because they could not set up anything new afterwards.
+- **Removing by the administrator:** `sudo dualguard-server user biometrics max` lists the computers of a user, `--remove ID` deletes one and `--remove all` all of them. This also works in the management UI and through the REST API. It does not end a running session, use `kick` for that.
 - **Without TOTP:** Setting it up takes a TOTP code. Users who only have passkeys therefore cannot set up Touch ID and Windows Hello.
 
 **TPM required for Windows Hello:** Without a TPM, Windows keeps the key in software. So the server asks for a proof during the setup: the TPM confirms that the key was made inside it and cannot leave it, and a certificate from Microsoft confirms the TPM. The first time, Windows fetches this certificate from the Internet. Without the proof, for example on a PC without a TPM or in some virtual machines, only the setup fails. The code and the passkey still work.
@@ -161,7 +162,7 @@ dualguard up max-laptop --security-key
 - **Key:** The private key never leaves the security key. In `biometrics.json`, the server stores the public one, the ID, the name of the computer used for the setup and the date. DualGuard takes none of the limited places for passkeys on the key.
 - **PIN:** The clients do not create a PIN. Use the Windows settings or the program of the manufacturer for that, for YubiKeys the Yubico Authenticator. A key locks itself after eight wrong attempts. Then only a reset helps, which deletes everything it gives access to.
 - **Several:** A user can set up several keys, for example one as a spare.
-- **Removing:** As for Touch ID and Windows Hello, with `user biometrics`, in the management UI or through the REST API.
+- **Removing:** As for Touch ID and Windows Hello, with “Reset 2FA…” in the app, or `dualguard reset-2fa` on Linux. The administrator removes keys with `user biometrics`, in the management UI or through the REST API.
 - **Passkeys:** A passkey that was created on the security key in the browser is not valid here. The key has to be set up in the app once.
 - **Manufacturer:** The server does not check who made the key. Every signature says that the key has checked the PIN or the finger.
 - **Linux:** The user logged in at the screen can usually use the key directly. Otherwise, for example over SSH, it takes `sudo`.
@@ -190,7 +191,7 @@ sudo dualguard-server user 2fa max-laptop --forbid security_key --allow passkey
 
 The [REST API](#rest-api) changes both as well. The management UI only shows what is forbidden for a user.
 
-- **Effect:** The server refuses the login and the setup, whatever the version of the app. The app then asks for the code. Links for passkeys that are still open end.
+- **Effect:** The server refuses the login and the setup, whatever the version of the app. It cannot confirm “Reset 2FA…” anymore either, but a code still can. The app then asks for the code. Links for passkeys that are still open end.
 - **Nothing is deleted:** Passkeys and keys that are already set up work again as soon as the rule is gone.
 - **Running sessions** continue until they expire. `kick NAME` ends one early.
 - **TOTP** cannot be forbidden, because setting up the others takes a code. Users without TOTP need passkeys. The command and the API therefore refuse to forbid passkeys for them. After a change in the file, the log names these users.
@@ -374,6 +375,7 @@ sudo dualguard up          # asks for the code
 sudo dualguard up --passkey  # shows a link for the browser on this computer
 sudo dualguard passkey       # sets up a passkey while connected
 sudo dualguard security-key  # sets up a security key while connected
+sudo dualguard reset-2fa     # removes Touch ID, Windows Hello and security keys of the connected profile
 sudo dualguard status
 sudo dualguard down
 sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
@@ -407,7 +409,7 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 
 ![Prompt for the code on Windows](docs/en/windows-code.png)
 
-**Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
+**Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them. “Reset 2FA…” [removes these keys again](#touch-id-and-windows-hello-without-a-browser), but no passkeys.
 
 **On demand:** A profile can connect without a click as soon as the computer is in another network, either everywhere but in trusted networks or only in selected ones. The setting is off at first, and only one profile can have it.
 

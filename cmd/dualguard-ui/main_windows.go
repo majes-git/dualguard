@@ -38,6 +38,7 @@ type app struct {
 	passkey     *walk.Action
 	hello       *walk.Action
 	securityKey *walk.Action
+	reset       *walk.PushButton
 	remove      *walk.PushButton
 	export      *walk.PushButton
 	local       *walk.CheckBox
@@ -122,7 +123,7 @@ func (a *app) create() error {
 	}
 	err := MainWindow{
 		AssignTo: &a.window, Title: title, Icon: a.icons["app"], Visible: false,
-		MinSize: Size{Width: 700, Height: 480}, Size: Size{Width: 740, Height: 540},
+		MinSize: Size{Width: 780, Height: 480}, Size: Size{Width: 800, Height: 540},
 		Font:   Font{Family: "Segoe UI", PointSize: 9},
 		Layout: VBox{},
 		Children: []Widget{
@@ -230,6 +231,10 @@ func (a *app) detailPane() Widget {
 						Action{AssignTo: &a.hello, Text: "Windows Hello…", OnTriggered: a.addHello},
 						Action{AssignTo: &a.securityKey, Text: tr("Security key…", "Sicherheitsschlüssel…"), OnTriggered: a.addSecurityKey},
 					},
+				},
+				PushButton{
+					AssignTo: &a.reset, Text: tr("Reset 2FA…", "2FA zurücksetzen…"), Visible: false,
+					MinSize: Size{Width: 125, Height: 30}, OnClicked: a.resetTwoFactor,
 				},
 				HSpacer{},
 				PushButton{AssignTo: &a.connect, OnClicked: a.toggle, MinSize: Size{Width: 130, Height: 30}},
@@ -361,6 +366,8 @@ func (a *app) refresh() {
 	a.securityKey.SetVisible(securityKey)
 	a.twoFactor.SetVisible(passkey || hello || securityKey)
 	a.twoFactor.SetEnabled(!a.busy)
+	a.reset.SetVisible(active && len(a.status.Keys) > 0)
+	a.reset.SetEnabled(!a.busy)
 	a.export.SetEnabled(!a.busy && a.status != nil && len(a.status.Profiles) > 0)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
@@ -472,7 +479,7 @@ func (a *app) disconnect() { a.do(&ipc.Request{Command: ipc.CmdDisconnect}, a.re
 
 // askAndLogIn asks for the code until it is right or the user gives up.
 func (a *app) askAndLogIn(name, problem string) {
-	code, other, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, true)
+	code, other, ok := a.askCode(tr("Code from the authenticator app for ", "Code aus der Authenticator-App für ")+name+":", tr("Connect", "Verbinden"), problem, usePasskey, useSecurityKey)
 	if !ok {
 		return
 	}
@@ -501,7 +508,7 @@ func (a *app) askAndLogIn(name, problem string) {
 
 // addPasskey asks for a new code until it is right or the user gives up.
 func (a *app) addPasskey(problem string) {
-	code, _, ok := a.askCode(tr("New code from the authenticator app:", "Neuer Code aus der Authenticator-App:"), tr("Continue", "Weiter"), problem, false)
+	code, _, ok := a.askCode(tr("New code from the authenticator app:", "Neuer Code aus der Authenticator-App:"), tr("Continue", "Weiter"), problem)
 	if !ok {
 		return
 	}
@@ -538,8 +545,9 @@ const (
 	useSecurityKey = "security-key"
 )
 
-// askCode returns the code or, if that is offered, the other way to log in.
-func (a *app) askCode(question, action, problem string, offerOthers bool) (code, other string, ok bool) {
+// askCode returns the code or the other way, if some are offered and the user
+// chooses one.
+func (a *app) askCode(question, action, problem string, others ...string) (code, other string, ok bool) {
 	var dialog *walk.Dialog
 	var connect, cancel *walk.PushButton
 	input := &codeField{}
@@ -557,12 +565,15 @@ func (a *app) askCode(question, action, problem string, offerOthers bool) (code,
 			dialog.Accept()
 		}
 	}
-	if offerOthers {
-		children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-			PushButton{Text: tr("Use passkey", "Passkey verwenden"), MinSize: Size{Width: 130}, OnClicked: choose(usePasskey)},
-			PushButton{Text: tr("Use security key", "Sicherheitsschlüssel verwenden"), MinSize: Size{Width: 190}, OnClicked: choose(useSecurityKey)},
-			HSpacer{},
-		}})
+	var ways []Widget
+	if slices.Contains(others, usePasskey) {
+		ways = append(ways, PushButton{Text: tr("Use passkey", "Passkey verwenden"), MinSize: Size{Width: 130}, OnClicked: choose(usePasskey)})
+	}
+	if slices.Contains(others, useSecurityKey) {
+		ways = append(ways, PushButton{Text: tr("Use security key", "Sicherheitsschlüssel verwenden"), MinSize: Size{Width: 190}, OnClicked: choose(useSecurityKey)})
+	}
+	if len(ways) > 0 {
+		children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: append(ways, HSpacer{})})
 	}
 	children = append(children, Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 		HSpacer{},

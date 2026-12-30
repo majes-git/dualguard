@@ -39,6 +39,10 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   passkey [--code N]     add a passkey for the connected profile
   security-key [--code N]
                          add a security key for the connected profile
+  reset-2fa [--code N]   remove Touch ID, Windows Hello and all security keys of the
+                         connected profile from the server, passkeys stay
+  reset-2fa --security-key
+                         the same, confirmed with a security key instead of a code
   down                   disconnect
   on-demand NAME|off     connect by itself in networks that are not trusted
   on-demand NAME --selected
@@ -65,6 +69,10 @@ var usage = lang.Tr(`Usage: dualguard COMMAND
   passkey [--code N]     richtet einen Passkey für das verbundene Profil ein
   security-key [--code N]
                          richtet einen Sicherheitsschlüssel für das verbundene Profil ein
+  reset-2fa [--code N]   entfernt Touch ID, Windows Hello und alle Sicherheitsschlüssel
+                         des verbundenen Profils vom Server, Passkeys bleiben
+  reset-2fa --security-key
+                         dasselbe, bestätigt mit einem Sicherheitsschlüssel statt Code
   down                   trennt die Verbindung
   on-demand NAME|off     verbindet sich in nicht vertrauten Netzen von selbst
   on-demand NAME --selected
@@ -175,6 +183,8 @@ func command(name string, args []string) error {
 		return addPasskey(args)
 	case "security-key":
 		return addSecurityKey(args)
+	case "reset-2fa":
+		return resetTwoFactor(args)
 	case "on-demand", "trust", "select", "forget":
 		return onDemand(name, args)
 	case "down":
