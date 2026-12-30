@@ -8,16 +8,22 @@ struct Request: Encodable {
     var code: String?
     var profile: String?
     var file: String?
+    var allow: Bool?
+    var network: String?
+    var mode: String?
     var key: Data?
     var keyKind: String?
     var device: String?
     var signature: Data?
     var credential: Data?
     var authData: Data?
+    var after: Int64?
+    var password: String?
+    var archive: Data?
     var lang = language
 
     enum CodingKeys: String, CodingKey {
-        case command, name, code, profile, file, key, device, signature, credential, lang
+        case command, name, code, profile, file, allow, network, mode, key, device, signature, credential, after, password, archive, lang
         case authData = "auth_data"
         case keyKind = "key_kind"
     }
@@ -27,20 +33,66 @@ struct ServiceError: Decodable, Error, Equatable {
     var code: String
     var message: String
     var retryAfter: Int?
+    /// The administrator does not allow this second factor.
+    var forbidden: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case code, message
+        case code, message, forbidden
         case retryAfter = "retry_after"
     }
 
     static let notRunning = ServiceError(code: "not_running", message: "", retryAfter: nil)
 }
 
+struct LogEntry: Decodable, Equatable {
+    var id: Int64
+    var time: Int64
+    var profile: String
+    var level: String?
+    var text: String
+}
+
+struct Details: Decodable, Equatable {
+    var name: String
+    var endpoint: String?
+    var publicKey: String
+    var serverKeys: [String]
+    var connected: Int64?
+    var disconnected: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case name, endpoint, connected, disconnected
+        case publicKey = "public_key"
+        case serverKeys = "server_keys"
+    }
+}
+
+struct Network: Decodable, Equatable {
+    var id: String
+    var name: String
+}
+
+enum OnDemandChoice: Hashable { case off, foreign, selected }
+
+/// The profile that connects by itself, see ipc.OnDemand.
+struct OnDemand: Decodable, Equatable {
+    var profile: String?
+    var network: Network?
+    var known: Bool?
+    var mode: String?
+    var selected: Bool?
+    var trusted: Bool?
+    var due: Int64?
+}
+
 struct Status: Decodable, Equatable {
+    var onDemand: OnDemand?
     var state: String
     var active: String?
     var profiles: [String]
     var wireguard: [String]?
+    var details: [Details]?
+    var lastLog: Int64?
     var notice: ServiceError?
     var loginURL: String?
     var server: String?
@@ -56,9 +108,11 @@ struct Status: Decodable, Equatable {
     var tx: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case state, active, profiles, wireguard, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
+        case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
         case keyExchange = "key_exchange"
+        case onDemand = "on_demand"
         case loginURL = "login_url"
+        case lastLog = "last_log"
         case lastHandshake = "last_handshake"
     }
 }
@@ -71,6 +125,10 @@ struct Response: Decodable {
     var ignored: [String]?
     var message: Data?
     var credentials: [Data]?
+    var log: [LogEntry]?
+    var names: [String]?
+    var skipped: Int?
+    var archive: Data?
 }
 
 enum Service {

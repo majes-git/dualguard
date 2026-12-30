@@ -86,7 +86,7 @@ func (w *path) update(ctx context.Context, p *conf.Profile, address string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := w.resolveFallback(ctx); err != nil {
-		log.Printf("the VPN over TLS is not available: %v", err)
+		stepsOf(ctx).warn("the VPN over TLS is not available: %v", err)
 		w.FallbackURL = ""
 	}
 }

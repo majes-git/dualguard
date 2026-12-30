@@ -3,6 +3,7 @@
 //
 //	biometric KEYFILE register CODE   adds the key for the connected profile
 //	biometric KEYFILE up NAME         connects
+//	biometric - log 0                 prints the steps of the connections
 package main
 
 import (
@@ -22,7 +23,13 @@ import (
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 4 {
-		log.Fatal("usage: biometric KEYFILE register CODE | up NAME")
+		log.Fatal("usage: biometric KEYFILE register CODE | up NAME | log 0")
+	}
+	if os.Args[2] == "log" {
+		for _, e := range call(&ipc.Request{Command: ipc.CmdLog}).Log {
+			fmt.Printf("%s:%s: %s\n", e.Profile, e.Level, e.Text)
+		}
+		return
 	}
 	key := load(os.Args[1])
 	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)

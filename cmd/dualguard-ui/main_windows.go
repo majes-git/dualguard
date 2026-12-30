@@ -22,19 +22,30 @@ const title = "DualGuard"
 type app struct {
 	window      *walk.MainWindow
 	tray        *walk.NotifyIcon
-	list        *walk.ListBox
+	list        *walk.TableView
 	state       *walk.Label
-	details     *walk.Composite
-	fields      []*walk.Label
+	lamp        *walk.ImageView
+	fields      []detail
+	log         *walk.TextEdit
+	showLog     *walk.PushButton
+	copyLog     *walk.PushButton
+	clearLog    *walk.PushButton
+	logLines    []string
 	notice      *walk.Label
 	connect     *walk.PushButton
 	edit        *walk.PushButton
-	passkey     *walk.PushButton
-	hello       *walk.PushButton
-	securityKey *walk.PushButton
+	twoFactor   *walk.SplitButton
+	passkey     *walk.Action
+	hello       *walk.Action
+	securityKey *walk.Action
 	remove      *walk.PushButton
+	export      *walk.PushButton
 	local       *walk.CheckBox
+	onDemand    *walk.ComboBox
+	trust       *walk.CheckBox
 	icons       map[string]*walk.Icon
+	leds        map[string]*walk.Icon
+	profiles    *profileList
 	about       *walk.Dialog // nil unless it is open
 
 	status      *ipc.Status // nil if the service does not respond
@@ -42,6 +53,7 @@ type app struct {
 	canAddHello bool   // see canAddHello
 	menu        string // what the tray menu shows
 	lastSeen    string // last state that the tray reported
+	asked       int64  // the last login that was due, see ipc.OnDemand
 }
 
 func main() {
@@ -52,7 +64,7 @@ func main() {
 		windows.SetEvent(event)
 		return
 	}
-	a := &app{icons: map[string]*walk.Icon{}}
+	a := &app{icons: map[string]*walk.Icon{}, leds: map[string]*walk.Icon{}, profiles: &profileList{}}
 	if err := a.create(); err != nil {
 		walk.MsgBox(nil, title, err.Error(), walk.MsgBoxIconError)
 		os.Exit(1)
@@ -67,11 +79,20 @@ func main() {
 		}
 	}()
 	go func() {
+		var seen int64
 		for {
 			st, _ := ipc.Call(&ipc.Request{Command: ipc.CmdStatus})
 			add := canAddHello(st)
+			var entries []ipc.LogEntry
+			if st != nil && st.LastLog > seen {
+				if resp, err := ipc.Exchange(&ipc.Request{Command: ipc.CmdLog, After: seen}); err == nil && len(resp.Log) > 0 {
+					entries = resp.Log
+					seen = entries[len(entries)-1].ID
+				}
+			}
 			a.window.Synchronize(func() {
 				a.canAddHello = add
+				a.addLog(entries)
 				a.update(st)
 			})
 			time.Sleep(time.Second)
@@ -96,61 +117,28 @@ func (a *app) create() error {
 	a.icons[ipc.Interrupted] = a.icons[ipc.LoginRequired]
 	a.icons[""] = a.icons[ipc.Disconnected]
 
-	var rows []Widget
-	a.fields = make([]*walk.Label, 7)
-	for i, name := range []string{
-		tr("Profile:", "Profil:"), "Server:", tr("Address:", "Adresse:"), tr("Routes:", "Netze:"),
-		tr("Key exchange:", "Schlüsseltausch:"), tr("Transfer:", "Übertragen:"), tr("Session ends:", "Sitzung endet:"),
-	} {
-		rows = append(rows, Label{Text: name, TextColor: walk.RGB(90, 90, 90), MinSize: Size{Width: 110}}, Label{AssignTo: &a.fields[i], EllipsisMode: EllipsisEnd, MinSize: Size{Width: 230}})
+	if err := a.createLEDs(); err != nil {
+		return err
 	}
 	err := MainWindow{
 		AssignTo: &a.window, Title: title, Icon: a.icons["app"], Visible: false,
-		MinSize: Size{Width: 620, Height: 360}, Size: Size{Width: 660, Height: 400},
+		MinSize: Size{Width: 700, Height: 480}, Size: Size{Width: 740, Height: 540},
 		Font:   Font{Family: "Segoe UI", PointSize: 9},
-		Layout: HBox{},
+		Layout: VBox{},
 		Children: []Widget{
-			Composite{
-				MaxSize: Size{Width: 210}, Layout: VBox{MarginsZero: true},
-				Children: []Widget{
-					ListBox{AssignTo: &a.list, OnCurrentIndexChanged: a.refresh, OnItemActivated: a.toggle},
-					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-						PushButton{Text: tr("Import…", "Importieren…"), OnClicked: a.importProfile},
-						PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
-					}},
+			Composite{Layout: HBox{MarginsZero: true, Spacing: 20}, StretchFactor: 3, Children: []Widget{a.profileWidgets(), a.detailPane()}},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				PushButton{AssignTo: &a.showLog, MinSize: Size{Width: 150}, OnClicked: a.toggleLog},
+				HSpacer{},
+				PushButton{
+					AssignTo: &a.clearLog, Visible: false, Text: tr("Clear", "Leeren"), OnClicked: a.emptyLog,
+					ToolTipText: tr("Empties this window. The log file stays.", "Leert nur diese Anzeige. Die Logdatei bleibt."),
 				},
-			},
-			Composite{
-				Layout: VBox{MarginsZero: true},
-				Children: []Widget{
-					Label{AssignTo: &a.state, Font: Font{Family: "Segoe UI", PointSize: 14}},
-					Label{AssignTo: &a.notice, TextColor: walk.RGB(170, 70, 0), EllipsisMode: EllipsisEnd},
-					Composite{AssignTo: &a.details, Visible: false, Layout: Grid{Columns: 2, MarginsZero: true, Spacing: 8}, Children: rows},
-					VSpacer{},
-					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-						CheckBox{
-							AssignTo: &a.local, Text: tr("Allow the local network", "Lokales Netz erlauben"), OnClicked: a.allowLocalNetwork,
-							ToolTipText: tr("Devices with private addresses stay reachable, even if all traffic goes through the tunnel.",
-								"Geräte mit privaten Adressen bleiben erreichbar, auch wenn der gesamte Verkehr durch den Tunnel geht."),
-						},
-						HSpacer{},
-					}},
-					// In their own row, because all buttons do not fit into one.
-					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-						PushButton{AssignTo: &a.passkey, Text: tr("Add passkey…", "Passkey einrichten…"), OnClicked: func() { a.addPasskey("") }, Visible: false, MinSize: Size{Width: 130, Height: 30}},
-						PushButton{AssignTo: &a.hello, Text: tr("Set up Windows Hello…", "Windows Hello einrichten…"), OnClicked: a.addHello, Visible: false, MinSize: Size{Width: 170, Height: 30}},
-						HSpacer{},
-					}},
-					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-						PushButton{AssignTo: &a.securityKey, Text: tr("Set up security key…", "Sicherheitsschlüssel einrichten…"), OnClicked: a.addSecurityKey, Visible: false, MinSize: Size{Width: 200, Height: 30}},
-						HSpacer{},
-					}},
-					Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-						PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
-						HSpacer{},
-						PushButton{AssignTo: &a.connect, OnClicked: a.toggle, MinSize: Size{Width: 130, Height: 30}},
-					}},
-				},
+				PushButton{AssignTo: &a.copyLog, Visible: false, Text: tr("Copy", "Kopieren"), OnClicked: func() { walk.Clipboard().SetText(strings.Join(a.logLines, "")) }},
+			}},
+			TextEdit{
+				AssignTo: &a.log, Visible: false, ReadOnly: true, VScroll: true, MaxLength: 1 << 22, StretchFactor: 1,
+				MinSize: Size{Height: 110}, Font: Font{Family: "Consolas", PointSize: 9},
 			},
 		},
 	}.Create()
@@ -158,6 +146,9 @@ func (a *app) create() error {
 		return err
 	}
 	a.window.StatusBar().SetVisible(false)
+	a.flatten()
+	a.setLogVisible(logWanted())
+	a.center()
 	// Closing hides the window, the icon in the taskbar stays.
 	a.window.Closing().Attach(func(canceled *bool, _ walk.CloseReason) {
 		*canceled = true
@@ -178,6 +169,75 @@ func (a *app) create() error {
 	return a.tray.SetVisible(true)
 }
 
+func (a *app) profileWidgets() Widget {
+	return Composite{
+		MaxSize: Size{Width: 210}, Layout: VBox{MarginsZero: true},
+		Children: []Widget{
+			TableView{
+				AssignTo: &a.list, Model: a.profiles, StyleCell: a.styleProfile,
+				HeaderHidden: true, LastColumnStretched: true, Columns: []TableViewColumn{{Title: tr("Profile", "Profil"), Width: 180}},
+				OnCurrentIndexChanged: a.refresh, OnItemActivated: a.toggle,
+			},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				PushButton{Text: tr("Import…", "Importieren…"), OnClicked: a.importProfile},
+				PushButton{AssignTo: &a.export, Text: tr("Export…", "Exportieren…"), OnClicked: a.exportProfiles},
+			}},
+			PushButton{AssignTo: &a.remove, Text: tr("Remove", "Entfernen"), OnClicked: a.removeProfile},
+		},
+	}
+}
+
+func (a *app) detailPane() Widget {
+	return Composite{
+		Layout: VBox{MarginsZero: true},
+		Children: []Widget{
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				ImageView{AssignTo: &a.lamp, Mode: ImageViewModeIdeal, Image: a.leds["grey"]},
+				Label{AssignTo: &a.state, Font: Font{Family: "Segoe UI", PointSize: 14}},
+				HSpacer{},
+			}},
+			Label{AssignTo: &a.notice, TextColor: walk.RGB(170, 70, 0), EllipsisMode: EllipsisEnd},
+			Composite{Layout: Grid{Columns: 2, MarginsZero: true, Spacing: 2}, Children: a.detailWidgets()},
+			VSpacer{},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				CheckBox{
+					AssignTo: &a.local, Text: tr("Allow the local network", "Lokales Netz erlauben"), OnClicked: a.allowLocalNetwork,
+					ToolTipText: tr("Devices with private addresses stay reachable, even if all traffic goes through the tunnel.",
+						"Geräte mit privaten Adressen bleiben erreichbar, auch wenn der gesamte Verkehr durch den Tunnel geht."),
+				},
+				HSpacer{},
+			}},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				Label{Text: tr("Connect by itself:", "Selbst verbinden (On-Demand):")},
+				ComboBox{
+					AssignTo: &a.onDemand, MinSize: Size{Width: 200}, OnCurrentIndexChanged: a.changeOnDemand,
+					Model: []string{tr("Off", "Aus"), tr("In other networks", "In fremden Netzen"), tr("Only in selected networks", "Nur in ausgewählten Netzen")},
+					ToolTipText: tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+						"Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."),
+				},
+				HSpacer{},
+			}},
+			CheckBox{
+				AssignTo: &a.trust, Alignment: AlignHNearVCenter, Visible: false, OnClicked: a.toggleTrust,
+			},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				PushButton{AssignTo: &a.edit, Text: tr("Edit…", "Bearbeiten…"), OnClicked: a.editProfile, MinSize: Size{Width: 100, Height: 30}},
+				SplitButton{
+					AssignTo: &a.twoFactor, Text: tr("Set up two-factor login", "2FA einrichten"), Visible: false,
+					MinSize: Size{Width: 150, Height: 30}, OnClicked: func() { openMenu(a.twoFactor) },
+					MenuItems: []MenuItem{
+						Action{AssignTo: &a.passkey, Text: "Passkey…", OnTriggered: func() { a.addPasskey("") }},
+						Action{AssignTo: &a.hello, Text: "Windows Hello…", OnTriggered: a.addHello},
+						Action{AssignTo: &a.securityKey, Text: tr("Security key…", "Sicherheitsschlüssel…"), OnTriggered: a.addSecurityKey},
+					},
+				},
+				HSpacer{},
+				PushButton{AssignTo: &a.connect, OnClicked: a.toggle, MinSize: Size{Width: 130, Height: 30}},
+			}},
+		},
+	}
+}
+
 func (a *app) show() {
 	a.window.Show()
 	win.ShowWindow(a.window.Handle(), win.SW_RESTORE)
@@ -189,6 +249,18 @@ func (a *app) stateName() string {
 		return ""
 	}
 	return a.status.State
+}
+
+func (a *app) activityText(profile string) string {
+	switch {
+	case a.status == nil:
+		return stateText("")
+	case !a.up() || a.status.Active != profile:
+		return tr("Inactive", "Inaktiv")
+	case a.status.State == ipc.Connected:
+		return tr("Active", "Aktiv")
+	}
+	return stateText(a.status.State)
 }
 
 // up reports whether there is a tunnel, usable or not.
@@ -213,7 +285,8 @@ func (a *app) update(st *ipc.Status) {
 		profiles = st.Profiles
 	}
 	if !slices.Equal(old, profiles) {
-		a.list.SetModel(profiles)
+		a.profiles.names = profiles
+		a.profiles.PublishRowsReset()
 		i := slices.Index(profiles, selected)
 		if i < 0 && len(profiles) > 0 {
 			i = 0
@@ -223,6 +296,9 @@ func (a *app) update(st *ipc.Status) {
 	a.refresh()
 
 	state := a.stateName()
+	if state != a.lastSeen && len(profiles) > 0 {
+		a.profiles.PublishRowsChanged(0, len(profiles)-1) // for their lamps
+	}
 	a.tray.SetIcon(a.icons[state])
 	tip := title + ": " + stateText(state)
 	if a.up() {
@@ -238,40 +314,27 @@ func (a *app) update(st *ipc.Status) {
 	}
 	a.lastSeen = state
 	a.updateMenu(tip)
+	a.logInOnDemand()
 }
 
 func (a *app) refresh() {
 	if a.connect == nil {
 		return
 	}
-	a.state.SetText(stateText(a.stateName()))
-	values := make([]string, len(a.fields))
+	a.state.SetText(a.activityText(a.selected()))
+	if lamp := walk.Image(a.led(a.selected())); a.lamp.Image() != lamp {
+		a.lamp.SetImage(lamp)
+	}
 	notice := ""
-	if a.status == nil {
+	if st := a.status; st == nil {
 		notice = tr("Reinstall DualGuard or start the service “dualguard”.", "Installiere DualGuard neu oder starte den Dienst „dualguard“.")
-	} else {
-		st := a.status
-		if st.Notice != nil {
-			notice = errorText(st.Notice)
-		} else if len(st.Profiles) == 0 {
-			notice = tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf).")
-		}
-		if st.Server != "" {
-			values = []string{
-				st.Active, st.Server, strings.Join(st.Addresses, ", "), strings.Join(st.Routes, ", "), st.KeyExchange,
-				"↓ " + bytesText(st.Rx) + "   ↑ " + bytesText(st.Tx),
-				tr("never", "nie"),
-			}
-			if st.Expires > 0 {
-				values[len(values)-1] = time.Unix(st.Expires, 0).Format(tr("Jan 2, 15:04", "02.01., 15:04"))
-			}
-		}
+	} else if st.Notice != nil {
+		notice = errorText(st.Notice)
+	} else if len(st.Profiles) == 0 {
+		notice = tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip).")
 	}
-	for i, v := range values {
-		a.fields[i].SetText(v)
-	}
-	a.details.SetVisible(a.status != nil && a.status.Server != "")
 	a.notice.SetText(notice)
+	a.showDetails(a.details(a.selected()))
 
 	text := tr("Connect…", "Verbinden…")
 	if a.needsNoLogin(a.selected()) {
@@ -289,13 +352,16 @@ func (a *app) refresh() {
 	a.connect.SetEnabled(!a.busy && a.selected() != "" && a.stateName() != ipc.Connecting)
 	a.local.SetChecked(a.status != nil && slices.Contains(a.status.LocalNetwork, a.selected()))
 	a.local.SetEnabled(!a.busy && a.selected() != "")
+	a.refreshOnDemand()
 	a.edit.SetEnabled(!a.busy && a.selected() != "")
-	a.passkey.SetVisible(a.status != nil && a.status.Register && a.selected() == a.status.Active)
-	a.passkey.SetEnabled(!a.busy)
-	a.hello.SetVisible(a.canAddHello && a.status != nil && len(a.status.Biometrics) > 0 && a.selected() == a.status.Active)
-	a.hello.SetEnabled(!a.busy)
-	a.securityKey.SetVisible(a.canAddSecurityKey() && a.selected() == a.status.Active)
-	a.securityKey.SetEnabled(!a.busy)
+	active := a.status != nil && a.up() && a.selected() == a.status.Active
+	passkey, hello, securityKey := active && a.status.Register, active && a.canAddHello && len(a.status.Biometrics) > 0, active && a.canAddSecurityKey()
+	a.passkey.SetVisible(passkey)
+	a.hello.SetVisible(hello)
+	a.securityKey.SetVisible(securityKey)
+	a.twoFactor.SetVisible(passkey || hello || securityKey)
+	a.twoFactor.SetEnabled(!a.busy)
+	a.export.SetEnabled(!a.busy && a.status != nil && len(a.status.Profiles) > 0)
 	a.remove.SetEnabled(!a.busy && a.selected() != "")
 }
 
@@ -532,7 +598,7 @@ func (a *app) askCode(question, action, problem string, offerOthers bool) (code,
 func (a *app) importProfile() {
 	dialog := walk.FileDialog{
 		Title:  tr("Import profile", "Profil importieren"),
-		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf)|*.dualguard;*.conf",
+		Filter: tr("Profiles", "Profile") + " (*.dualguard, *.conf, *.zip)|*.dualguard;*.conf;*.zip",
 	}
 	if ok, err := dialog.ShowOpen(a.window); err != nil || !ok {
 		a.report(err)
@@ -541,6 +607,10 @@ func (a *app) importProfile() {
 	data, err := os.ReadFile(dialog.FilePath)
 	if err != nil {
 		a.report(err)
+		return
+	}
+	if strings.EqualFold(filepath.Ext(dialog.FilePath), ".zip") {
+		a.importArchive(data, "")
 		return
 	}
 	a.busy = true

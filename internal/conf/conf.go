@@ -189,6 +189,58 @@ type User struct {
 	TOTP         []byte // nil allows only passkeys
 	WireGuard    bool   // a device with a common WireGuard app and no second factor
 	Disabled     bool   // keeps everything but gets no access
+	// Second factors, see Factors. These go before Forbid of the server.
+	Forbid, Allow []string
+}
+
+// Second factors besides TOTP. The last three are the kinds of package biometric.
+const (
+	Passkey      = "passkey"
+	TouchID      = "touch_id"
+	WindowsHello = "windows_hello"
+	SecurityKey  = "security_key"
+)
+
+// Factors are the second factors that can be forbidden. TOTP cannot, because
+// setting up the others takes a code.
+var Factors = []string{Passkey, TouchID, WindowsHello, SecurityKey}
+
+// ParseFactor checks the name of a second factor.
+func ParseFactor(s string) (string, error) {
+	if s = strings.ToLower(s); s == "totp" {
+		return "", errors.New("totp cannot be forbidden, because setting up the others takes a code")
+	} else if !slices.Contains(Factors, s) {
+		return "", fmt.Errorf("unknown second factor %q, use %s", s, strings.Join(Factors, ", "))
+	}
+	return s, nil
+}
+
+// Forbids reports whether the user may not use a second factor. The list
+// is Forbid of the server.
+func (u *User) Forbids(factor string, server []string) bool {
+	return slices.Contains(u.Forbid, factor) || slices.Contains(server, factor) && !slices.Contains(u.Allow, factor)
+}
+
+// Forbidden returns everything that Forbids is true for.
+func (u *User) Forbidden(server []string) []string {
+	list := []string{}
+	for _, f := range Factors {
+		if u.Forbids(f, server) {
+			list = append(list, f)
+		}
+	}
+	return list
+}
+
+// LockedOut returns the names of the users without TOTP who may not use passkeys
+// either.
+func (c *Server) LockedOut() (names []string) {
+	for _, u := range c.Users {
+		if u.TOTP == nil && !u.WireGuard && u.Forbids(Passkey, c.Forbid) {
+			names = append(names, u.Name)
+		}
+	}
+	return names
 }
 
 type Server struct {
@@ -214,14 +266,15 @@ type Server struct {
 	PostDown   string
 	WebURL     string // public address of the web server for passkeys
 	WebListen  string
-	WebTLS     string // "auto", "off", or the files with certificate and key
-	Fallback   bool   // offer the VPN over TLS on WebListen
-	RequireTPM bool   // for new and stored keys of Windows Hello
-	APIListen  string // empty without the REST API
-	APITLS     string // like WebTLS, which is the default
-	UIListen   string // empty without the management UI
-	UITLS      string // like APITLS
-	Admin      *Admin // nil until "ui setup"
+	WebTLS     string   // "auto", "off", or the files with certificate and key
+	Fallback   bool     // offer the VPN over TLS on WebListen
+	RequireTPM bool     // for new and stored keys of Windows Hello
+	Forbid     []string // second factors, see Factors
+	APIListen  string   // empty without the REST API
+	APITLS     string   // like WebTLS, which is the default
+	UIListen   string   // empty without the management UI
+	UITLS      string   // like APITLS
+	Admin      *Admin   // nil until "ui setup"
 	Tokens     []*Token
 	Users      []*User
 }
@@ -351,6 +404,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"webtls":     tlsMode(&c.WebTLS),
 				"fallback":   yesNo(&c.Fallback),
 				"requiretpm": yesNo(&c.RequireTPM),
+				"forbid2fa":  list(&c.Forbid, ParseFactor),
 				"apilisten":  listen(&c.APIListen),
 				"apitls":     tlsMode(&c.APITLS),
 				"uilisten":   listen(&c.UIListen),
@@ -406,7 +460,14 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"privatekey": key(&u.PrivateKey),
 				"wireguard":  yesNo(&u.WireGuard),
 				"disabled":   yesNo(&u.Disabled),
+				"forbid2fa":  list(&u.Forbid, ParseFactor),
+				"allow2fa":   list(&u.Allow, ParseFactor),
 			})
+			for _, f := range u.Forbid {
+				if err == nil && slices.Contains(u.Allow, f) {
+					err = fmt.Errorf("user %s: %s is both in Forbid2FA and in Allow2FA", u.Name, f)
+				}
+			}
 			if err == nil && u.WireGuard && u.TOTP != nil {
 				err = fmt.Errorf("user %s: WireGuard devices have no TOTP", u.Name)
 			}
@@ -669,6 +730,12 @@ func FormatUser(u *User, secret string) string {
 	}
 	if u.WireGuard {
 		text += "WireGuard = yes\n"
+	}
+	if len(u.Forbid) > 0 {
+		text += "Forbid2FA = " + strings.Join(u.Forbid, ", ") + "\n"
+	}
+	if len(u.Allow) > 0 {
+		text += "Allow2FA = " + strings.Join(u.Allow, ", ") + "\n"
 	}
 	if u.PrivateKey != (wgtypes.Key{}) {
 		text += "PrivateKey = " + u.PrivateKey.String() + "\n"

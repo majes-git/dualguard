@@ -62,6 +62,7 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 | `Routes`, `DNS`, `MTU` | | Erhält der Client bei der Anmeldung. Ist `DNS` gesetzt, beantwortet es alle Anfragen |
 | `WebURL`, `WebListen`, `WebTLS` | | Siehe „Passkeys“ |
 | `RequireTPM` | `yes` | Siehe „Touch ID und Windows Hello ohne Browser“ |
+| `Forbid2FA` | | Siehe „Zweite Faktoren verbieten“ |
 | `Fallback` | `no` | Siehe „VPN über TLS“ |
 | `ClientCommands` | `no` | `yes` erlaubt den Clients eigene Skripte, siehe [Skripte beim Verbinden](#skripte-beim-verbinden) |
 | `ClientMetric` | | Metrik des Tunnels auf Windows-Clients, 1 bis 9999, siehe [Metrik unter Windows](#metrik-unter-windows) |
@@ -69,7 +70,7 @@ Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user 
 | `UIListen`, `UITLS` | | Siehe „Management-UI“ |
 | `PostUp`, `PostDown` | | Shell-Befehle, `%i` ist die Schnittstelle |
 
-`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI und `RequireTPM`. Andere Änderungen brauchen einen Neustart.
+`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI, `RequireTPM` und `Forbid2FA`. Andere Änderungen brauchen einen Neustart.
 
 `config` zeigt die Konfiguration, mit der der laufende Server arbeitet, im Format der `server.conf`. Darin stehen auch die Einstellungen aus `local.conf` und alle Vorgaben. Änderungen, die noch einen Neustart brauchen, erscheinen noch nicht. Statt der Schlüssel, TOTP-Geheimnisse und Hashes steht dort `(hidden)`, `config --secrets` zeigt auch sie.
 
@@ -103,7 +104,7 @@ Hinter einem Reverse Proxy sieht das so aus: `WebListen = 127.0.0.1:8443` und `W
 Danach braucht der Server einen Neustart. Die Benutzer richten ihre Passkeys selbst ein:
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Passkey einrichten…“ wählen, unter Linux `dualguard passkey`.
+2. In der App „2FA einrichten“ → „Passkey…“ wählen, unter Linux `dualguard passkey`.
 3. Mit einem neuen Code bestätigen. Der Code der Anmeldung gilt kein zweites Mal, also auf den nächsten warten.
 4. Der Browser öffnet die Seite des Servers, auf der man den Passkey anlegt. Der Link gilt zehn Minuten und nur einmal.
 
@@ -120,7 +121,7 @@ Ein Passkey gehört fest zur Domain. Ändert sie sich, müssen alle Benutzer neu
 Auf einem Mac mit Touch ID und einem PC mit Windows Hello geht die Anmeldung auch direkt in der App, ohne Browser, Domain und `WebURL`. Der Server braucht dafür nur mindestens dieselbe Version wie die App. Die Benutzer richten es selbst ein:
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Touch ID einrichten…“ oder „Windows Hello einrichten…“ wählen und mit einem neuen Code bestätigen.
+2. In der App „2FA einrichten“ → „Touch ID…“ oder „Windows Hello…“ wählen und mit einem neuen Code bestätigen.
 
 Beim nächsten Verbinden fragt der Computer sofort nach dem Finger, unter Windows je nach Einrichtung auch nach Gesicht oder PIN. Wer das abbricht, bekommt die gewohnte Abfrage mit Code und Passkey. Dasselbe passiert, wenn der Deckel des Macs zu ist oder der Server diesen Computer nicht kennt.
 
@@ -146,7 +147,7 @@ lässt auch Schlüssel ohne Nachweis zu, `reload` übernimmt die Änderung. Die 
 Auch ein FIDO2-Sicherheitsschlüssel wie ein YubiKey kann die Anmeldung bestätigen, ohne Browser, Domain und `WebURL`. Er braucht eine FIDO2-PIN oder einen Fingerabdrucksensor. Einmal eingerichtet, funktioniert er an jedem Computer, auf dem dasselbe Profil importiert ist, unter Windows, macOS und Linux.
 
 1. Mit dem TOTP-Code verbinden.
-2. In der App „Sicherheitsschlüssel einrichten…“ wählen, unter Linux `dualguard security-key`.
+2. In der App „2FA einrichten“ → „Sicherheitsschlüssel…“ wählen, unter Linux `dualguard security-key`.
 3. Die PIN des Schlüssels eingeben und ihn berühren, dann mit einem neuen Code bestätigen.
 
 Zum Anmelden wählt man in der Abfrage des Codes „Sicherheitsschlüssel verwenden“. Danach merkt sich die App das für dieses Profil und fragt beim nächsten Mal sofort danach. Wer abbricht, bekommt wieder die Abfrage des Codes. Ist auf dem Computer auch Touch ID oder Windows Hello eingerichtet, kommt das zuerst. Auf der Kommandozeile:
@@ -162,6 +163,36 @@ dualguard up max-laptop --security-key
 - **Passkeys:** Ein Passkey, der im Browser auf dem Sicherheitsschlüssel angelegt wurde, gilt hier nicht. Der Schlüssel muss einmal in der App eingerichtet werden.
 - **Hersteller:** Der Server prüft nicht, von welchem Hersteller der Schlüssel stammt. Dass er PIN oder Finger geprüft hat, steht in jeder Unterschrift.
 - **Linux:** Der angemeldete Benutzer am Bildschirm darf den Schlüssel in der Regel direkt verwenden. Sonst, etwa über SSH, braucht es `sudo`.
+
+## Zweite Faktoren verbieten
+
+Jeder zweite Faktor außer TOTP lässt sich verbieten, für alle Benutzer oder für einzelne:
+
+```ini
+[Server]
+Forbid2FA = passkey, touch_id
+
+[User]
+Name = max-laptop
+Allow2FA = passkey
+Forbid2FA = security_key
+```
+
+Die Namen sind `passkey`, `touch_id`, `windows_hello` und `security_key`. Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
+
+Nach einer Änderung in der Datei übernimmt `sudo dualguard-server reload` sie. Für einzelne Benutzer gibt es auch einen Befehl. Ohne Optionen zeigt er, was gilt. `none` entfernt eine Regel:
+
+```sh
+sudo dualguard-server user 2fa max-laptop --forbid security_key --allow passkey
+```
+
+Auch die [REST-API](#rest-api) ändert beides. Die Management-UI zeigt nur an, was für einen Benutzer verboten ist.
+
+- **Wirkung:** Der Server lehnt Anmeldung und Einrichtung ab, egal welche Version die App hat. Die App fragt dann nach dem Code. Noch offene Links für Passkeys enden.
+- **Gelöscht wird nichts:** Schon eingerichtete Passkeys und Schlüssel funktionieren wieder, sobald die Regel weg ist.
+- **Laufende Sitzungen** gehen weiter, bis sie ablaufen. `kick NAME` beendet eine vorzeitig.
+- **TOTP** lässt sich nicht verbieten, weil die Einrichtung der anderen einen Code braucht. Benutzer ohne TOTP brauchen Passkeys. Der Befehl und die API lehnen es deshalb ab, ihnen Passkeys zu verbieten. Nach einer Änderung in der Datei nennt das Protokoll diese Benutzer.
+- **Passkeys auf anderen Geräten:** `passkey` steht für jede Anmeldung im Browser, auch wenn der Browser dafür Touch ID, Windows Hello oder einen Sicherheitsschlüssel benutzt. Die anderen drei Namen stehen nur für die Anmeldung in der App ohne Browser.
 
 ## VPN über TLS
 
@@ -269,10 +300,10 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Anfrage | Wirkung |
 | --- | --- |
-| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel (`biometric_keys`) und Verbindung. `enabled` ist bei gesperrten `false` |
+| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel (`biometric_keys`) und Verbindung. `enabled` ist bei gesperrten `false`. `forbidden_2fa` nennt die zweiten Faktoren, die der Benutzer nicht benutzen darf, die Regeln für alle eingerechnet |
 | `GET /v1/users/NAME` | Ein Benutzer |
-| `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten |
+| `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch. `forbid_2fa` und `allow_2fa` gehen wie bei `PATCH` |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten. `forbid_2fa` und `allow_2fa` sind Listen [zweiter Faktoren](#zweite-faktoren-verbieten) und ersetzen die des Benutzers, zum Beispiel `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
 | `POST /v1/users/NAME/reset` | Für ein verlorenes Gerät: beendet die Sitzung, ersetzt Schlüssel und TOTP-Geheimnis und löscht Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel. Die Antwort enthält `profile` und `totp_url` wie beim Anlegen. `"language": "de"` ist möglich |
 | `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
@@ -280,6 +311,8 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 | `DELETE /v1/users/NAME/passkeys` | Löscht alle Passkeys des Benutzers |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Löscht Touch ID oder Windows Hello eines Computers oder einen Sicherheitsschlüssel. Ohne `/ID` löscht es alle des Benutzers |
 | `DELETE /v1/users/NAME/session` | Beendet die Sitzung |
+| `GET /v1/settings` | Die für alle verbotenen zweiten Faktoren als `forbid_2fa` |
+| `PATCH /v1/settings` | Ändert sie, zum Beispiel `{"forbid_2fa": ["passkey"]}`. Eine leere Liste erlaubt alles. Steht `Forbid2FA` in `local.conf`, gilt das von dort, und die Antwort ist 409 |
 
 Die Antwort beim Anlegen enthält unter `profile` den Inhalt der Profildatei, bei WireGuard-Geräten den der `.conf` und des QR-Codes, und unter `totp_url` den Inhalt des QR-Codes. Beides gibt die API nur dieses eine Mal heraus. Den privaten Schlüssel speichert der Server nur für die Management-UI. Fehler kommen mit passendem HTTP-Status als `{"error": "…"}`, zum Beispiel 409 für einen vorhandenen Namen.
 
@@ -341,9 +374,18 @@ sudo dualguard passkey       # richtet einen Passkey ein, wenn man verbunden ist
 sudo dualguard security-key  # richtet einen Sicherheitsschlüssel ein, wenn man verbunden ist
 sudo dualguard status
 sudo dualguard down
+sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
 ```
 
 Mitglieder der Gruppe `dualguard` können den Client ohne `sudo` bedienen, wenn es die Gruppe beim Start des Dienstes gibt.
+
+## Profile sichern und übertragen
+
+„Exportieren…“ im Hauptfenster (unter macOS das Symbol mit dem Pfeil) und `sudo dualguard export DATEI.zip` speichern alle Profile in einer ZIP-Datei. Darin stehen auch die geheimen Schlüssel. Deshalb muss ein Administrator den Export bestätigen, und die Datei ist mit AES-256 verschlüsselt. Das Passwort braucht mindestens 12 Zeichen. Die Namen der Profile bleiben ohne Passwort lesbar.
+
+Beim Importieren nimmt der Client diese Datei wieder an, ebenso ZIP-Dateien aus den WireGuard-Apps. Was schon vorhanden ist, lässt er aus. Hat ein anderes Profil denselben Namen, bekommt das neue eine Nummer. Zum Entpacken von Hand eignet sich zum Beispiel 7-Zip, die Bordmittel von Windows und macOS kennen AES in ZIP-Dateien nicht unbedingt.
+
+Einrichtungen von Touch ID und Windows Hello gehören zum Gerät und sind nicht enthalten, `commands.conf` auch nicht.
 
 ## Client unter Windows und macOS
 
@@ -362,6 +404,22 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 ![Fenster unter Windows mit bestehender Verbindung](docs/de/windows-connected.png)
 
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
+
+**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
+
+**On-Demand:** Ein Profil kann die Verbindung ohne Klick starten, sobald der Computer in ein anderes Netz kommt, entweder überall außer in vertrauten Netzen oder nur in ausgewählten Netzen. Die Einstellung ist anfangs aus und gilt immer nur für ein Profil.
+
+- Braucht das Profil einen zweiten Faktor, fragt die App danach, zum Beispiel mit Touch ID oder Windows Hello. **Bis zur Bestätigung geht der Verkehr am VPN vorbei.** Herkömmliche WireGuard-Profile verbinden sich ohne Frage.
+- Mit „In fremden Netzen“ passiert in vertrauten Netzen wie zu Hause oder im Büro nichts. Dafür gibt es „Dem aktuellen Netz vertrauen“.
+- Mit „Nur in ausgewählten Netzen“ verbindet sich das Profil nur dort, wo du „Im aktuellen Netz verbinden“ angehakt hast. **Überall sonst bleibt der Verkehr ohne VPN.**
+- Beides stellst du ein, während der Computer in dem Netz ist. Es gilt ab dem nächsten Mal.
+- Kommt der Computer in ein vertrautes Netz oder verlässt er die ausgewählten Netze, trennt der Client eine Verbindung wieder, die On-Demand gestartet hat, und meldet sie am Server ab. Eine von Hand gestartete Verbindung bleibt bestehen, ebenso jede Verbindung in Netzen, deren Router er nicht erkennt.
+- Gefragt wird erst, wenn der Server erreichbar ist, in Gastnetzen also oft erst nach deren Anmeldeseite. Wer die Frage abbricht oder die Verbindung trennt, hat bis zum nächsten Netz Ruhe. Läuft eine Sitzung ab, fragt die App erneut.
+- Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt als anderes Netz, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du das Netz neu hinzufügen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
+- Netze ohne IPv4-Router lösen keine Verbindung aus.
+- `dualguard on-demand` zeigt die Netze, `dualguard forget NAME` entfernt eines. `dualguard on-demand NAME --selected`, `trust` und `select` entsprechen den Einstellungen im Fenster. Unter Linux geht On-Demand nur mit WireGuard-Profilen, weil dort keine App nach dem zweiten Faktor fragt.
+
+**Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
 „Über DualGuard…“ im Menü der Apps sowie unter Linux `dualguard version` und `dualguard-server version` zeigen die Version, die verwendete WireGuard-Version und den Link zu diesem Repo.
 
@@ -390,7 +448,7 @@ Alles andere bleibt gesperrt, auch DNS-Server im lokalen Netz, solange das VPN e
 
 ### Metrik unter Windows
 
-Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server.
+Die Metrik legt fest, welche Netzwerkverbindung Windows bevorzugt, vor allem [welchen DNS-Server es zuerst fragt](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). Die kleinere Zahl gewinnt. Ohne Vorgabe hat ein voller Tunnel (`0.0.0.0/0`) die Metrik 0, sonst wählt Windows sie selbst. Mit `ClientMetric = 100` am Server oder `Metric = 100` im Profil kommt das normale Netz in der Regel zuerst. Das Profil hat Vorrang vor dem Server. Welche Metrik gilt und woher sie kommt, steht nach dem Verbinden im Protokoll des Hauptfensters.
 
 Der volle Tunnel und sein Leckschutz bleiben dabei bestehen. Gibt das VPN einen DNS-Server vor, sind andere DNS-Server bei vollem Tunnel weiter gesperrt. Namen aufzulösen kann dann etwas länger dauern. macOS und Linux ignorieren die Metrik.
 
@@ -424,7 +482,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Jede Einstellung darf mehrfach vorkommen. Die Befehle laufen nacheinander und haben pro Einstellung zusammen 30 Sekunden Zeit.
 - Schlägt `PreUp` oder `PostUp` fehl, bricht der Client die Verbindung ab. Fehler in `PreDown` und `PostDown` stehen nur im Protokoll.
 - Unter Windows führt `cmd` die Befehle aus, der Name der Schnittstelle steht in `WIREGUARD_TUNNEL_NAME`. Unter macOS und Linux ist es `sh`, und `%i` ist die Schnittstelle, unter macOS aber nicht in `PreUp`.
-- Ausgaben landen im Protokoll des Dienstes: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`.
+- Rückgabewerte und Ausgaben stehen im Hauptfenster der App, von jedem Befehl höchstens 50 Zeilen. Vollständig und ungefiltert landen sie im Protokoll des Dienstes, das nur Administratoren lesen können: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` oder `journalctl -u dualguard`. Unter Windows und macOS beginnt der Dienst nach 1 MB eine neue Datei und behält nur die vorige, mit der Endung `.old`.
 - Wer den Client bedienen darf, kann die Befehle durch Verbinden auslösen, aber nicht ändern. Auch Skripte, die ein Befehl aufruft, sollten deshalb nur Administratoren ändern können.
 - Stürzt der Dienst ab, laufen `PreDown` und `PostDown` nicht.
 

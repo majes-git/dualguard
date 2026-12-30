@@ -45,13 +45,13 @@ const (
 	maxCredential    = 1023 // of WebAuthn
 
 	// TouchID is a kind of key. Its private key is in the Secure Enclave.
-	TouchID = "touch_id"
+	TouchID = conf.TouchID
 	// WindowsHello keys are usually in the TPM, but Windows can also keep them in
 	// software. So the server wants an Attestation.
-	WindowsHello = "windows_hello"
+	WindowsHello = conf.WindowsHello
 	// SecurityKey is a FIDO2 key, which works at any computer. It has a PIN or
 	// checks a finger. See package fido.
-	SecurityKey = "security_key"
+	SecurityKey = conf.SecurityKey
 )
 
 // Kinds are those that the server accepts. The algorithm follows from the key.
@@ -270,6 +270,18 @@ func (s *Service) Update(change func(map[string]json.RawMessage) map[string]json
 	}
 	s.keys = keys
 	return s.save()
+}
+
+// Kind returns the kind of a key, or nothing if the user does not have it.
+func (s *Service) Kind(user wgtypes.Key, publicKey []byte) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.keys[user.String()] {
+		if string(k.PublicKey) == string(publicKey) {
+			return k.Kind
+		}
+	}
+	return ""
 }
 
 func (s *Service) knows(user wgtypes.Key, publicKey []byte) bool {

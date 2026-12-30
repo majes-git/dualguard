@@ -4,6 +4,8 @@ package ipc
 
 import (
 	"bufio"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"log"
@@ -38,7 +40,31 @@ const (
 	// security key is added twice.
 	CmdSecurityKeys = "security_keys"
 
+	// CmdLog returns the steps of the last connections that are newer than After.
+	CmdLog = "log"
+
+	// CmdExport returns all profiles with their keys in a ZIP file, encrypted with
+	// Password. Key is a ticket of the caller, whose SHA-256 hash
+	// somebody with system privileges has to send with CmdAllowExport before.
+	// CmdImportArchive adds the profiles from such a file.
+	CmdAllowExport   = "allow_export"
+	CmdExport        = "export"
+	CmdImportArchive = "import_archive"
+
+	// CmdOnDemand lets a profile connect by itself, or stops that. The Mode tells
+	// where. CmdTrust adds the current Network to the trusted ones or, in the
+	// mode OnDemandSelected, to the chosen ones, with an optional Name, or removes
+	// one. See Status.OnDemand.
+	CmdOnDemand = "on_demand"
+	CmdTrust    = "trust"
+
 	CmdLocal = "local-network" // allows or blocks the local network beside a full tunnel on Windows
+)
+
+// Where a profile connects by itself.
+const (
+	OnDemandForeign  = "" // everywhere but in trusted networks
+	OnDemandSelected = "selected"
 )
 
 // States of the client.
@@ -51,14 +77,27 @@ const (
 	Interrupted   = "interrupted"    // the same with a WireGuard profile, where a login does not help
 )
 
+// Levels of a LogEntry. An empty one is for usual steps.
+const (
+	LogWarning = "warning"
+	LogError   = "error"
+	LogOutput  = "output" // of a command in commands.conf
+)
+
 // Error codes in addition to those of the login protocol.
 const (
 	ErrUnreachable = "unreachable"
 	ErrExpired     = "expired"
 	ErrTimeout     = "timeout" // of a login in the browser
 	ErrInterrupted = "interrupted"
+	ErrNotAllowed  = "not_allowed" // see CmdExport
+	ErrPassword    = "password"    // of a ZIP file, missing or wrong
 	ErrOther       = "other"
 )
+
+// MinPassword is the least number of characters for an export. The encryption
+// of ZIP files does little to slow down guessing.
+const MinPassword = 12
 
 type Request struct {
 	Command          string `json:"command"`
@@ -67,6 +106,8 @@ type Request struct {
 	Profile          string `json:"profile,omitempty"`
 	File             string `json:"file,omitempty"` // of an import, gives a WireGuard profile its name
 	Allow            bool   `json:"allow,omitempty"`
+	Network          string `json:"network,omitempty"`     // CmdTrust, ID
+	Mode             string `json:"mode,omitempty"`        // CmdOnDemand, CmdTrust
 	Key              []byte `json:"key,omitempty"`         // CmdBiometric, CmdRegisterBiometric; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`    // CmdRegisterBiometric
 	Attestation      []byte `json:"attestation,omitempty"` // CmdRegisterBiometric, proof from the TPM
@@ -75,36 +116,88 @@ type Request struct {
 	Signature        []byte `json:"signature,omitempty"`  // CmdConnect
 	Credential       []byte `json:"credential,omitempty"` // CmdRegisterBiometric, CmdConnect; ID of a security key
 	AuthData         []byte `json:"auth_data,omitempty"`  // CmdConnect, signed by a security key
+	After            int64  `json:"after,omitempty"`      // CmdLog
 	Lang             string `json:"lang,omitempty"`       // for messages, "de" or English
+
+	Password string `json:"password,omitempty"` // CmdExport, CmdImportArchive
+	Archive  []byte `json:"archive,omitempty"`  // CmdImportArchive
+
+	// Serve sets these for CmdLog and CmdAllowExport: The request is from an
+	// administrator, and from a program that runs with these rights.
+	Admin    bool `json:"-"`
+	Elevated bool `json:"-"`
 }
 
 type Error struct {
 	Code       string `json:"code"`
 	Message    string `json:"message"`
 	RetryAfter int    `json:"retry_after,omitempty"`
+	Forbidden  bool   `json:"forbidden,omitempty"` // the administrator does not allow this second factor
 }
 
 func (e *Error) Error() string { return e.Message }
 
+// LogEntry is one step of a connection.
+type LogEntry struct {
+	ID      int64  `json:"id"`   // grows with every entry
+	Time    int64  `json:"time"` // milliseconds since 1970
+	Profile string `json:"profile"`
+	Level   string `json:"level,omitempty"`
+	Text    string `json:"text"`
+}
+
+// Details of a profile, also while it is not connected.
+type Details struct {
+	Name         string   `json:"name"`
+	Endpoint     string   `json:"endpoint,omitempty"`     // as in the profile, several for WireGuard
+	PublicKey    string   `json:"public_key"`             // of this computer
+	ServerKeys   []string `json:"server_keys"`            // several for WireGuard
+	Connected    int64    `json:"connected,omitempty"`    // the last time, seconds since 1970
+	Disconnected int64    `json:"disconnected,omitempty"` // the last time
+}
+
+// OnDemand is about the profile that connects by itself.
+type OnDemand struct {
+	Profile  string    `json:"profile,omitempty"` // empty while it is off
+	Network  *Network  `json:"network,omitempty"` // the current one
+	Known    bool      `json:"known,omitempty"`   // the network can be trusted
+	Mode     string    `json:"mode,omitempty"`
+	Trusted  bool      `json:"trusted,omitempty"`  // the current network
+	Selected bool      `json:"selected,omitempty"` // the current network
+	Networks []Network `json:"networks,omitempty"` // all that are trusted
+	Chosen   []Network `json:"chosen,omitempty"`   // all for OnDemandSelected
+	// Due is not 0 if the profile needs a login now. The user interface asks for
+	// it once for every number.
+	Due int64 `json:"due,omitempty"`
+}
+
+type Network struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Status struct {
-	State         string   `json:"state"`
-	Active        string   `json:"active,omitempty"`
-	Profiles      []string `json:"profiles"`
-	LocalNetwork  []string `json:"local_network,omitempty"` // profiles that allow it
-	WireGuard     []string `json:"wireguard,omitempty"`     // profiles that connect without a login
-	Notice        *Error   `json:"notice,omitempty"`        // why there is no connection
-	LoginURL      string   `json:"login_url,omitempty"`
-	Server        string   `json:"server,omitempty"`
-	Addresses     []string `json:"addresses,omitempty"`
-	Routes        []string `json:"routes,omitempty"`
-	DNS           []string `json:"dns,omitempty"`
-	KeyExchange   string   `json:"key_exchange,omitempty"`
-	Expires       int64    `json:"expires,omitempty"`
-	Register      bool     `json:"register,omitempty"`   // CmdRegister works
-	Biometrics    []string `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
-	LastHandshake int64    `json:"last_handshake,omitempty"`
-	Rx            uint64   `json:"rx"`
-	Tx            uint64   `json:"tx"`
+	OnDemand      *OnDemand  `json:"on_demand,omitempty"`
+	State         string     `json:"state"`
+	Active        string     `json:"active,omitempty"`
+	Profiles      []string   `json:"profiles"`
+	LocalNetwork  []string   `json:"local_network,omitempty"` // profiles that allow it
+	WireGuard     []string   `json:"wireguard,omitempty"`     // profiles that connect without a login
+	Details       []*Details `json:"details,omitempty"`       // of all profiles that are valid
+	LastLog       int64      `json:"last_log,omitempty"`      // ID of the newest entry of CmdLog
+	Notice        *Error     `json:"notice,omitempty"`        // why there is no connection
+	LoginURL      string     `json:"login_url,omitempty"`
+	Server        string     `json:"server,omitempty"`
+	Addresses     []string   `json:"addresses,omitempty"`
+	Routes        []string   `json:"routes,omitempty"`
+	DNS           []string   `json:"dns,omitempty"`
+	KeyExchange   string     `json:"key_exchange,omitempty"`
+	Expires       int64      `json:"expires,omitempty"`
+	Register      bool       `json:"register,omitempty"`   // CmdRegister works
+	Biometrics    []string   `json:"biometrics,omitempty"` // kinds of keys that CmdRegisterBiometric accepts
+	LastHandshake int64      `json:"last_handshake,omitempty"`
+	Rx            uint64     `json:"rx"`
+	Tx            uint64     `json:"tx"`
 }
 
 type Response struct {
@@ -115,13 +208,21 @@ type Response struct {
 	Message     []byte   `json:"message,omitempty"`     // to be signed, of CmdBiometric
 	Credentials [][]byte `json:"credentials,omitempty"` // of CmdBiometric, CmdSecurityKeys
 
+	Log []LogEntry `json:"log,omitempty"` // of CmdLog
+
 	// Of an import: the name of the new profile, and the settings that are
 	// ignored.
 	Name    string   `json:"name,omitempty"`
 	Ignored []string `json:"ignored,omitempty"`
+	Names   []string `json:"names,omitempty"`   // of CmdImportArchive
+	Skipped int      `json:"skipped,omitempty"` // of CmdImportArchive, they exist already
+	Archive []byte   `json:"archive,omitempty"` // of CmdExport
 }
 
-const maxMessage = 128 << 10
+const (
+	maxMessage = 128 << 10
+	maxArchive = 90 << 10 // before base64
+)
 
 // newDecoder reads a whole message at once. A pipe on Windows has no buffer: the
 // other side waits until everything is read, but a json.Decoder leaves the line
@@ -145,6 +246,9 @@ func Serve(l net.Listener, handle func(*Request) *Response) error {
 				return
 			}
 			c.SetDeadline(time.Now().Add(2 * time.Minute))
+			if req.Command == CmdLog || req.Command == CmdAllowExport {
+				req.Admin, req.Elevated = peerRights(c)
+			}
 			if err := json.NewEncoder(c).Encode(handle(&req)); err != nil {
 				log.Printf("ipc: %v", err)
 			}
@@ -168,6 +272,48 @@ func Call(req *Request) (*Status, error) {
 // Import adds a profile. An empty name leaves the choice to the service.
 func Import(file, name, text string) (*Response, error) {
 	resp, err := Exchange(&Request{Command: CmdImport, File: file, Name: name, Profile: text})
+	if err == nil && resp.Error != nil {
+		err = resp.Error
+	}
+	return resp, err
+}
+
+// Export returns all profiles in an encrypted ZIP file. The function has to
+// pass the hash to AllowExport with system privileges.
+func Export(password string, allow func(hash []byte) error) ([]byte, error) {
+	ticket := make([]byte, 32)
+	rand.Read(ticket)
+	hash := sha256.Sum256(ticket)
+	if err := allow(hash[:]); err != nil {
+		return nil, err
+	}
+	// On Windows, the program with the hash may still be at work.
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		resp, err := Exchange(&Request{Command: CmdExport, Key: ticket, Password: password})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Error == nil {
+			return resp.Archive, nil
+		}
+		if resp.Error.Code != ErrNotAllowed || time.Now().After(deadline) {
+			return nil, resp.Error
+		}
+	}
+}
+
+func AllowExport(hash []byte) error {
+	_, err := Call(&Request{Command: CmdAllowExport, Key: hash})
+	return err
+}
+
+// ImportArchive adds the profiles from a ZIP file. The error has the code
+// ErrPassword if it needs another password.
+func ImportArchive(archive []byte, password string) (*Response, error) {
+	if len(archive) > maxArchive {
+		return nil, &Error{Code: ErrOther, Message: lang.Tr("the ZIP file is too large", "die ZIP-Datei ist zu groß")}
+	}
+	resp, err := Exchange(&Request{Command: CmdImportArchive, Archive: archive, Password: password})
 	if err == nil && resp.Error != nil {
 		err = resp.Error
 	}

@@ -64,6 +64,7 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
 | `RequireTPM` | `yes` | See [Touch ID and Windows Hello without a browser](#touch-id-and-windows-hello-without-a-browser) |
+| `Forbid2FA` | | See [Forbidding second factors](#forbidding-second-factors) |
 | `Fallback` | `no` | See [VPN over TLS](#vpn-over-tls) |
 | `ClientCommands` | `no` | `yes` lets the clients run their own scripts, see [Scripts when connecting](#scripts-when-connecting) |
 | `ClientMetric` | | Metric of the tunnel on Windows clients, 1 to 9999, see [Metric on Windows](#metric-on-windows) |
@@ -71,7 +72,7 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 | `UIListen`, `UITLS` | | See [Management UI](#management-ui) |
 | `PostUp`, `PostDown` | | Shell commands, `%i` is the interface |
 
-`reload` only applies users, API tokens, the access to the management UI and `RequireTPM`. Other changes need a restart.
+`reload` only applies users, API tokens, the access to the management UI, `RequireTPM` and `Forbid2FA`. Other changes need a restart.
 
 `config` shows the configuration that the running server uses, in the format of `server.conf`. It includes the settings from `local.conf` and all default values. Changes that still need a restart do not appear yet. Keys, TOTP secrets and hashes are shown as `(hidden)`, `config --secrets` shows them too.
 
@@ -105,7 +106,7 @@ Behind a reverse proxy, use `WebListen = 127.0.0.1:8443` and `WebTLS = off`.
 The server needs a restart afterwards. Users set up their passkeys themselves:
 
 1. Connect with the TOTP code.
-2. Choose “Add passkey…” in the app, or run `dualguard passkey` on Linux.
+2. Choose “Set up two-factor login” → “Passkey…” in the app, or run `dualguard passkey` on Linux.
 3. Confirm with a new code. The code used for the login is not accepted a second time, so wait for the next one.
 4. The browser opens the page of the server where the passkey is created. The link is valid for ten minutes and only once.
 
@@ -122,7 +123,7 @@ A passkey is tied to the domain. If the domain changes, all users must set up ne
 On a Mac with Touch ID and a PC with Windows Hello, the login also works directly in the app, without a browser, a domain and `WebURL`. The server only needs at least the same version as the app. Users set it up themselves:
 
 1. Connect with the TOTP code.
-2. Choose “Set Up Touch ID…” or “Set up Windows Hello…” in the app and confirm with a new code.
+2. Choose “Set up two-factor login” → “Touch ID…” or “Windows Hello…” in the app and confirm with a new code.
 
 The next time, the computer asks for the finger right away, and Windows also for the face or the PIN, depending on its settings. Whoever cancels gets the usual question for the code or the passkey. The same happens if the lid of the Mac is closed or the server does not know this computer.
 
@@ -148,7 +149,7 @@ also admits keys without a proof, `reload` applies the change. The management UI
 A FIDO2 security key like a YubiKey can also confirm the login, without a browser, a domain and `WebURL`. It needs a FIDO2 PIN or a fingerprint reader. Once set up, it works at every computer where the same profile is imported, on Windows, macOS and Linux.
 
 1. Connect with the TOTP code.
-2. Choose “Set Up Security Key…” in the app, or run `dualguard security-key` on Linux.
+2. Choose “Set up two-factor login” → “Security key…” in the app, or run `dualguard security-key` on Linux.
 3. Enter the PIN of the key and touch it, then confirm with a new code.
 
 To log in, choose “Use Security Key” where the app asks for the code. The app remembers this for the profile and asks for the key right away the next time. Whoever cancels gets the question for the code again. If Touch ID or Windows Hello is set up on the computer as well, that comes first. On the command line:
@@ -164,6 +165,36 @@ dualguard up max-laptop --security-key
 - **Passkeys:** A passkey that was created on the security key in the browser is not valid here. The key has to be set up in the app once.
 - **Manufacturer:** The server does not check who made the key. Every signature says that the key has checked the PIN or the finger.
 - **Linux:** The user logged in at the screen can usually use the key directly. Otherwise, for example over SSH, it takes `sudo`.
+
+## Forbidding second factors
+
+Every second factor except TOTP can be forbidden, for all users or for single ones:
+
+```ini
+[Server]
+Forbid2FA = passkey, touch_id
+
+[User]
+Name = max-laptop
+Allow2FA = passkey
+Forbid2FA = security_key
+```
+
+The names are `passkey`, `touch_id`, `windows_hello` and `security_key`. The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
+
+After a change in the file, `sudo dualguard-server reload` applies it. For a single user there is also a command, which without options shows what applies. `none` removes a rule:
+
+```sh
+sudo dualguard-server user 2fa max-laptop --forbid security_key --allow passkey
+```
+
+The [REST API](#rest-api) changes both as well. The management UI only shows what is forbidden for a user.
+
+- **Effect:** The server refuses the login and the setup, whatever the version of the app. The app then asks for the code. Links for passkeys that are still open end.
+- **Nothing is deleted:** Passkeys and keys that are already set up work again as soon as the rule is gone.
+- **Running sessions** continue until they expire. `kick NAME` ends one early.
+- **TOTP** cannot be forbidden, because setting up the others takes a code. Users without TOTP need passkeys. The command and the API therefore refuse to forbid passkeys for them. After a change in the file, the log names these users.
+- **Passkeys on other devices:** `passkey` stands for every login in the browser, also if the browser uses Touch ID, Windows Hello or a security key for it. The other three names only stand for the login in the app without a browser.
 
 ## VPN over TLS
 
@@ -271,10 +302,10 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Request | Effect |
 | --- | --- |
-| `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `enabled` is `false` for disabled ones |
+| `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `enabled` is `false` for disabled ones. `forbidden_2fa` lists the second factors that the user may not use, with the rules for all |
 | `GET /v1/users/NAME` | One user |
-| `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay |
+| `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
 | `POST /v1/users/NAME/reset` | For a lost device: ends the session, replaces the keys and the TOTP secret, and deletes passkeys, Touch ID, Windows Hello and security keys. The response contains `profile` and `totp_url` as for a new user. `"language": "de"` is possible |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |
@@ -282,6 +313,8 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 | `DELETE /v1/users/NAME/passkeys` | Deletes all passkeys of the user |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Deletes Touch ID or Windows Hello of one computer, or a security key. Without `/ID`, it deletes all of the user |
 | `DELETE /v1/users/NAME/session` | Ends the session |
+| `GET /v1/settings` | The second factors that are forbidden for all, as `forbid_2fa` |
+| `PATCH /v1/settings` | Changes them, for example `{"forbid_2fa": ["passkey"]}`. An empty list allows everything. If `local.conf` has `Forbid2FA`, that one applies and the answer is 409 |
 
 When a user is created, the response contains the content of the profile file in `profile` (for WireGuard devices that of the `.conf` and the QR code) and the content of the QR code in `totp_url`. The API hands out both only this once. The server stores the private key only for the management UI. Errors come with a matching HTTP status as `{"error": "…"}`, for example 409 for a name that already exists.
 
@@ -343,9 +376,18 @@ sudo dualguard passkey       # sets up a passkey while connected
 sudo dualguard security-key  # sets up a security key while connected
 sudo dualguard status
 sudo dualguard down
+sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
 ```
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.
+
+## Backing up and moving profiles
+
+“Export…” in the main window (the symbol with the arrow on macOS) and `sudo dualguard export FILE.zip` save all profiles in a ZIP file. It has their secret keys, too. So an administrator has to confirm the export, and the file is encrypted with AES-256. The password needs at least 12 characters. The names of the profiles stay readable without it.
+
+The client imports this file again, and ZIP files from the WireGuard apps as well. It leaves out what is already there. If another profile has the same name, the new one gets a number. To unpack the file by hand, use 7-Zip for example. The tools that come with Windows and macOS may not know AES in ZIP files.
+
+Touch ID and Windows Hello belong to the device and are not part of the export, and neither is `commands.conf`.
 
 ## Client on Windows and macOS
 
@@ -364,6 +406,22 @@ Install the package and import the profile (`.dualguard` or `.conf`) through the
 ![Window on Windows with an active connection](docs/en/windows-connected.png)
 
 ![Prompt for the code on Windows](docs/en/windows-code.png)
+
+**Main window:** For every profile it shows the state (green: active, grey: inactive, orange: connecting, interrupted or login required), the public keys of this computer and of the server, the endpoint, and when it was last connected and disconnected. While it is connected, the DNS servers, the time since the last handshake and more are there as well. “Set up two-factor login” has the passkey, Touch ID or Windows Hello, and the security key, as far as the server and the computer support them.
+
+**On demand:** A profile can connect without a click as soon as the computer is in another network, either everywhere but in trusted networks or only in selected ones. The setting is off at first, and only one profile can have it.
+
+- If the profile needs a second factor, the app asks for it, for example with Touch ID or Windows Hello. **Until you confirm, the traffic does not go through the VPN.** Common WireGuard profiles connect without a question.
+- With “In other networks”, nothing happens in trusted networks, such as at home or in the office. Use “Trust the current network” for them.
+- With “Only in selected networks”, the profile only connects where you have ticked “Connect in the current network”. **Everywhere else, the traffic does not go through the VPN.**
+- You set both while the computer is in the network. It applies from the next time on.
+- When the computer comes to a trusted network or leaves the selected ones, the client ends a connection that has started on demand, and logs out of the server. A connection that you have started yourself stays, and so does any connection in networks whose router it cannot recognize.
+- The question only comes when the server is reachable, so in guest networks often after their login page. If you cancel it or disconnect, the client stays quiet until the next network. When a session ends, the app asks again.
+- The client recognizes a network by the IP and hardware address of its router, not by the name of the WLAN. So it needs no access to your location, another WLAN with the same name counts as another network, and it also works with a cable. With a new router or at another site, you have to add the network again. Somebody who knows the hardware address of the router can imitate it.
+- Networks without an IPv4 router do not start a connection.
+- `dualguard on-demand` shows the networks, `dualguard forget NAME` removes one. `dualguard on-demand NAME --selected`, `trust` and `select` are the settings of the window. On Linux, on demand only works with WireGuard profiles, because there is no app that asks for the second factor.
+
+**Log:** It is hidden at first, and the bottom of the window lets you show it. “Clear” only removes the lines so far from the window, until the app starts again. The log file stays as it is. It has the steps of connecting and disconnecting, for example the kind of login, DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 
 “About DualGuard…” in the menu of the apps and, on Linux, `dualguard version` and `dualguard-server version` show the version, the WireGuard version in use and the link to this repository.
 
@@ -392,7 +450,7 @@ Everything else stays blocked, including DNS servers in the local network as lon
 
 ### Metric on Windows
 
-The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server.
+The metric decides which network connection Windows prefers, above all [which DNS server it asks first](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/vpn/vpn-name-resolution). The smaller number wins. Without a setting, a full tunnel (`0.0.0.0/0`) has the metric 0, otherwise Windows chooses it. With `ClientMetric = 100` on the server or `Metric = 100` in the profile, the normal network usually comes first. The profile takes precedence over the server. After connecting, the log of the main window has the metric in use and where it comes from.
 
 The full tunnel and its leak protection stay in place. If the VPN sets a DNS server, other DNS servers remain blocked with a full tunnel. Resolving names may then take a little longer. macOS and Linux ignore the metric.
 
@@ -426,7 +484,7 @@ PreDown = powershell -File C:\Scripts\down.ps1
 - Every setting may be repeated. The commands run one after the other and have 30 seconds in total per setting.
 - If `PreUp` or `PostUp` fails, the client gives up the connection. Errors in `PreDown` and `PostDown` are only logged.
 - On Windows, `cmd` runs the commands, and `WIREGUARD_TUNNEL_NAME` has the name of the interface. On macOS and Linux it is `sh`, and `%i` is the interface, but on macOS not in `PreUp`.
-- The output goes to the log of the service: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`.
+- Exit codes and output are in the main window of the app, with at most 50 lines of each command. All of it goes unfiltered to the log of the service, which only administrators can read: `C:\ProgramData\dualguard\service.log`, `/var/log/dualguard.log` or `journalctl -u dualguard`. On Windows and macOS, the service starts a new file after 1 MB and keeps only the one before it, with the ending `.old`.
 - Whoever may use the client can trigger the commands by connecting, but cannot change them. Scripts that a command calls should therefore be writable for administrators only, too.
 - If the service crashes, `PreDown` and `PostDown` do not run.
 

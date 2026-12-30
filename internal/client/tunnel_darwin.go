@@ -111,7 +111,7 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 				if r.Addr().Is4() {
 					return nil, err
 				}
-				log.Printf("IPv6 is not available: %v", err)
+				c.steps.warn("IPv6 is not available: %v", err)
 				err = nil
 			}
 		}
@@ -125,7 +125,8 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	}
 	if len(c.DNS) > 0 {
 		if err := setDNS(c); err != nil {
-			log.Printf("DNS servers of the VPN are not in use: %v", err)
+			c.steps.warn("DNS servers of the VPN are not in use: %v", err)
+			c.DNS = nil // for the status
 		}
 	}
 	t.done.Add(1)

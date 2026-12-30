@@ -6,10 +6,10 @@ import (
 	"crypto/mlkem"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/biometric"
@@ -41,10 +41,11 @@ var errNoHandshake = fmt.Errorf("%w", ErrUnreachable)
 type ServerError struct {
 	Code       string // see package proto, or ErrClock
 	RetryAfter int    // seconds
+	Forbidden  bool   // the administrator does not allow this second factor
 }
 
 func loginError(resp *proto.Response, now time.Time) *ServerError {
-	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter}
+	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter, Forbidden: resp.Forbidden}
 	if e.Code == proto.ErrWrongCode && resp.Time != 0 && now.Sub(time.Unix(resp.Time, 0)).Abs() >= maxClockSkew {
 		e.Code = ErrClock
 	}
@@ -52,6 +53,9 @@ func loginError(resp *proto.Response, now time.Time) *ServerError {
 }
 
 func (e *ServerError) Error() string {
+	if e.Forbidden {
+		return "the administrator does not allow this second factor for this profile"
+	}
 	switch e.Code {
 	case proto.ErrWrongCode:
 		return "the code is wrong"
@@ -89,6 +93,7 @@ type Session struct {
 	Expires      time.Time
 	LocalNetwork bool // see conf.Profile
 	Path         path // to the server
+	ownMetric    bool // the profile replaces the one from the server
 }
 
 // customize applies the settings with which a user replaces those from the
@@ -101,7 +106,7 @@ func (s *Session) customize(p *conf.Profile) {
 		s.DNS = p.DNS
 	}
 	if p.NoMetric || p.Metric != 0 {
-		s.Metric = p.Metric
+		s.Metric, s.ownMetric = p.Metric, true
 	}
 	s.LocalNetwork = p.LocalNetwork
 }
@@ -129,6 +134,9 @@ func resolve(ctx context.Context, endpoint string) (netip.AddrPort, error) {
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		stepsOf(ctx).info("DNS: %s has the address %s", host, strings.Join(texts(addrs), ", "))
+	}
 	best := addrs[0].Unmap()
 	for _, a := range addrs {
 		if a = a.Unmap(); a.Is4() { // works in more networks
@@ -155,9 +163,11 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	if p.Fallback == "" {
+		stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
 		resp, err := way.login(ctx, way.LoginEndpoint, req, connectTimeout)
 		return resp, way, err
 	}
+	stepsOf(ctx).info("contacting the server at %s", way.LoginEndpoint)
 	resp, err := way.login(ctx, way.LoginEndpoint, req, udpTimeout)
 	if !errors.Is(err, errNoHandshake) {
 		return resp, way, err
@@ -166,7 +176,7 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 		way.TLS = true
 		return resp, way, err
 	}
-	log.Printf("%v", err)
+	stepsOf(ctx).warn("%v", err)
 	resp, err = way.login(ctx, way.LoginEndpoint, req, connectTimeout) // maybe it was only slow
 	return resp, way, err
 }
@@ -175,6 +185,7 @@ func (w *path) loginOverTLS(ctx context.Context, req *proto.Request) (*proto.Res
 	if err := w.resolveFallback(ctx); err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
 	}
+	stepsOf(ctx).warn("no answer over UDP, trying TLS to %s", w.FallbackAddress)
 	r, err := relay.Dial(ctx, w.FallbackURL, w.FallbackAddress, w.ServerKey, relay.Login, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w over TLS: %v", ErrUnreachable, err)
@@ -214,6 +225,7 @@ func (w *path) login(ctx context.Context, endpoint netip.AddrPort, req *proto.Re
 	if !tunnel.WaitForHandshake(ctx, timeout) {
 		return nil, errNoHandshake
 	}
+	stepsOf(ctx).info("key exchange with the login port of the server is complete")
 	conn, err := tunnel.Dial(ctx, netip.AddrPortFrom(proto.LoginServerAddr, proto.Port))
 	if err != nil {
 		return nil, ErrUnreachable
@@ -237,6 +249,24 @@ type Credential struct {
 	Signature []byte // of Biometric
 	KeyID     []byte // of the security key that has signed, if it was one
 	AuthData  []byte // what this key has signed besides
+}
+
+// report logs the kind of the second factor.
+func (c Credential) report(s steps, system string) {
+	switch {
+	case c.Biometric != nil && len(c.KeyID) > 0:
+		s.info("login with a security key")
+	case c.Biometric != nil && system == "darwin":
+		s.info("login with Touch ID")
+	case c.Biometric != nil && system == "windows":
+		s.info("login with Windows Hello")
+	case c.Biometric != nil:
+		s.info("login with the biometrics of this computer")
+	case len(c.Proof) > 0:
+		s.info("login with a passkey")
+	case c.Code != "":
+		s.info("login with a code from the authenticator app (TOTP)")
+	}
 }
 
 // loginKeys are the keys of a new session.

@@ -32,6 +32,9 @@ func stateText(state string) string {
 }
 
 func errorText(e *ipc.Error) string {
+	if e.Forbidden { // the texts below would tell the user to set it up
+		return sentence(e.Message)
+	}
 	switch e.Code {
 	case "wrong_code":
 		return tr("The code is wrong.", "Der Code ist falsch.")

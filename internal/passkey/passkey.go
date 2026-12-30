@@ -135,6 +135,17 @@ func (s *Service) SetUsers(users []*conf.User) error {
 	return s.save()
 }
 
+// Cancel ends the logins and registrations of a user that wait for the browser.
+func (s *Service) Cancel(key wgtypes.Key) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, c := range s.ceremonies {
+		if c.user.id == key.String() {
+			delete(s.ceremonies, id)
+		}
+	}
+}
+
 // Count returns how many passkeys a user has.
 func (s *Service) Count(key wgtypes.Key) int {
 	s.mu.Lock()

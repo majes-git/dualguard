@@ -212,7 +212,7 @@ function state(u) {
   return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
 }
 
-const kindName = (key) => ({ touch_id: "Touch ID", windows_hello: "Windows Hello", security_key: tr("Security key", "Sicherheitsschlüssel") })[key.kind] || key.kind;
+const kindName = (key) => ({ passkey: "Passkey", touch_id: "Touch ID", windows_hello: "Windows Hello", security_key: tr("Security key", "Sicherheitsschlüssel") })[key.kind] || key.kind;
 
 function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");
@@ -283,6 +283,7 @@ function renderFacts() {
     facts.push([texts.traffic, `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}`]);
     if (u.session_ends) facts.push([tr("Session ends", "Sitzung endet"), time(u.session_ends)]);
   }
+  if (u.forbidden_2fa.length) facts.push([tr("Forbidden", "Verboten"), u.forbidden_2fa.map((kind) => kindName({ kind })).join(", ")]);
   $("facts").replaceChildren(...facts.flatMap(([key, value]) => [make("dt", key), make("dd", value)]));
 
   $("download").hidden = !u.profile_stored;
@@ -299,7 +300,13 @@ function renderFacts() {
   $("totp").hidden = u.wireguard;
   $("show-qr").hidden = !u.totp || !$("qr").hidden;
   $("passkeys").hidden = !passkeys || u.wireguard;
-  $("passkey-text").textContent = u.passkeys
+  const forbidden = u.forbidden_2fa.includes("passkey");
+  $("passkey-link").hidden = forbidden;
+  if (forbidden) $("link").hidden = true;
+  $("passkey-text").textContent = forbidden
+    ? tr("Passkeys are forbidden for this user.", "Passkeys sind für diesen Benutzer verboten.")
+      + (u.passkeys ? tr(` Set up, but without effect: ${u.passkeys}.`, ` Eingerichtet, aber ohne Wirkung: ${u.passkeys}.`) : "")
+    : u.passkeys
     ? tr(`Passkeys: ${u.passkeys}.`, `Eingerichtete Passkeys: ${u.passkeys}.`)
     : tr("No passkey yet. The link opens a page where the user adds one.", "Noch kein Passkey. Der Link öffnet eine Seite, auf der der Benutzer einen einrichtet.");
   $("passkey-remove").hidden = !u.passkeys;

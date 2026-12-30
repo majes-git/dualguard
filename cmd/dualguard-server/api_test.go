@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,6 +165,16 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		{"PATCH", "/v1/users/a", `{}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/a", `{"enabled": true, "name": "z"}`, http.StatusBadRequest},
 		{"PATCH", "/v1/users/nobody", `{"enabled": true}`, http.StatusNotFound},
+		{"PATCH", "/v1/users/a", `{"forbid_2fa": ["totp"]}`, http.StatusBadRequest},
+		{"PATCH", "/v1/users/a", `{"forbid_2fa": ["passkey"], "allow_2fa": ["passkey"]}`, http.StatusBadRequest},
+		{"PATCH", "/v1/users/nobody", `{"forbid_2fa": ["passkey"]}`, http.StatusNotFound},
+		{"PATCH", "/v1/users/phone", `{"forbid_2fa": ["passkey"]}`, http.StatusConflict},
+		{"PATCH", "/v1/users/passkey", `{"forbid_2fa": ["passkey"]}`, http.StatusConflict}, // has no TOTP
+		{"PATCH", "/v1/settings", `{"forbid_2fa": ["passkey"]}`, http.StatusConflict},      // the same
+		{"PATCH", "/v1/settings", `{"forbid_2fa": ["nose"]}`, http.StatusBadRequest},
+		{"PATCH", "/v1/settings", `{}`, http.StatusBadRequest},
+		{"POST", "/v1/users", `{"name": "x", "totp": false, "forbid_2fa": ["passkey"]}`, http.StatusConflict},
+		{"POST", "/v1/users", `{"name": "x", "wireguard": true, "allow_2fa": ["passkey"]}`, http.StatusBadRequest},
 		{"DELETE", "/v1/users/a/biometric-keys", "", http.StatusNoContent},
 		{"DELETE", "/v1/users/a/biometric-keys/12345678", "", http.StatusNotFound},
 		{"DELETE", "/v1/users/a", "", http.StatusNoContent},
@@ -172,5 +184,55 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		if w := request(test.method, test.path, test.body); w.Code != test.status {
 			t.Errorf("%s %s: %d %s", test.method, test.path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestAPIForbidsFactors(t *testing.T) {
+	dir := t.TempDir()
+	configPath, stateDir, runtimeDir, socketPath = filepath.Join(dir, "server.conf"), dir, dir, filepath.Join(dir, "none")
+	if err := initialize([]string{"--endpoint", "vpn.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeConfig(func(data []byte) ([]byte, error) {
+		return append(data, conf.FormatToken("tool", "secret", conf.RoleUsers)...), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newDaemon(&fakeVPN{}, c).api()
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{"GET", "/v1/settings", "", 200, `{"forbid_2fa":[]}`},
+		{"POST", "/v1/users", `{"name": "anna", "allow_2fa": ["touch_id"]}`, 201, `"forbid_2fa":[],"allow_2fa":["touch_id"],"forbidden_2fa":[]`},
+		{"POST", "/v1/users", `{"name": "ben"}`, 201, `"forbid_2fa":[],"allow_2fa":[],"forbidden_2fa":[]`},
+		{"PATCH", "/v1/settings", `{"forbid_2fa": ["touch_id", "passkey", "passkey"]}`, 200, `{"forbid_2fa":["touch_id","passkey"]}`},
+		{"GET", "/v1/users/anna", "", 200, `"forbidden_2fa":["passkey"]`},
+		{"GET", "/v1/users/ben", "", 200, `"forbidden_2fa":["passkey","touch_id"]`},
+		{"PATCH", "/v1/users/anna", `{"forbid_2fa": ["security_key"]}`, 200, `"allow_2fa":["touch_id"],"forbidden_2fa":["passkey","security_key"]`},
+		{"PATCH", "/v1/users/anna", `{"forbid_2fa": [], "allow_2fa": []}`, 200, `"forbid_2fa":[],"allow_2fa":[],"forbidden_2fa":["passkey","touch_id"]`},
+		{"PATCH", "/v1/settings", `{"forbid_2fa": []}`, 200, `{"forbid_2fa":[]}`},
+		{"GET", "/v1/users/ben", "", 200, `"forbidden_2fa":[]`},
+	} {
+		r := httptest.NewRequest(step.method, step.path, strings.NewReader(step.body))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != step.status || !strings.Contains(w.Body.String(), step.want) {
+			t.Errorf("%s %s %s: %d %s", step.method, step.path, step.body, w.Code, w.Body)
+		}
+	}
+
+	// A setting of this computer would win, so the API must not pretend a change.
+	if err := os.WriteFile(localPath(), []byte("[Server]\nForbid2FA = passkey\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := setForbidden([]string{}); !errors.Is(err, errLocalFactors) {
+		t.Errorf("with local.conf: %v", err)
 	}
 }

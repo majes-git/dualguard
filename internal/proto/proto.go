@@ -101,8 +101,12 @@ type Request struct {
 }
 
 type Response struct {
-	Error       string   `json:"error,omitempty"`
-	RetryAfter  int      `json:"retry_after,omitempty"` // seconds
+	Error      string `json:"error,omitempty"`
+	RetryAfter int    `json:"retry_after,omitempty"` // seconds
+	// Forbidden explains ErrNoPasskey, ErrNoBiometric and ErrNoSecurityKey: the
+	// administrator does not allow this second factor. It is no code of its own,
+	// because clients ask for another factor after these.
+	Forbidden   bool     `json:"forbidden,omitempty"`
 	Time        int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
 	Ciphertext  []byte   `json:"ciphertext,omitempty"`  // ML-KEM
 	URL         string   `json:"url,omitempty"`         // passkey, register; page for the browser
