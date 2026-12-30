@@ -25,6 +25,7 @@ type Virtual struct {
 	Policy        [2]byte // of the next key instead of the wanted one, if not zero
 	Root          *x509.Certificate
 	Signatures    int
+	NoOTP         bool // turned off
 
 	management    byte // algorithm
 	key           *ecdsa.PrivateKey
@@ -33,6 +34,7 @@ type Virtual struct {
 	attestKey     *ecdsa.PrivateKey
 	attestCert    *x509.Certificate
 	selected      bool
+	otp           bool // selected
 	authenticated bool
 	witness       []byte
 	rest          []byte // of the last answer
@@ -138,10 +140,18 @@ func (v *Virtual) block() cipher.Block {
 func (v *Virtual) command(instruction, p1, p2 byte, data []byte) ([]byte, uint16) {
 	const notFound, refused, unknown, wrong, ok = 0x6a82, 0x6982, 0x6d00, 0x6a80, 0x9000
 	if instruction == 0xa4 {
+		v.authenticated = false
+		if v.otp = bytes.Equal(data, otpApplet) && !v.NoOTP; v.otp {
+			v.selected = false
+			return nil, ok
+		}
 		if v.selected = bytes.Equal(data, pivApplet); !v.selected {
 			return nil, notFound
 		}
 		return tlv(0x61, nil), ok
+	}
+	if v.otp && instruction == 1 && p1 == 0x10 {
+		return binary.BigEndian.AppendUint32(nil, v.Serial), ok
 	}
 	if !v.selected {
 		return nil, unknown

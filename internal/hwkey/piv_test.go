@@ -22,6 +22,12 @@ func TestPIV(t *testing.T) {
 		if _, err := p.Key(); !errors.Is(err, ErrNoKey) {
 			t.Fatalf("%v: a new YubiKey: %v", version, err)
 		}
+		if serial := p.serial(); serial != "12345678" {
+			t.Errorf("%v: serial %q without a key", version, serial)
+		}
+		if v.NoOTP = true; version[0] < 5 && p.serial() != "" {
+			t.Errorf("%v: a serial without OTP", version)
+		}
 		key, err := p.Generate(context.Background(), Options{})
 		if err != nil {
 			t.Fatalf("%v: %v", version, err)

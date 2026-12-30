@@ -37,6 +37,7 @@ const (
 
 var (
 	pivApplet = []byte{0xa0, 0, 0, 3, 8}
+	otpApplet = []byte{0xa0, 0, 0, 5, 0x27, 0x20, 1, 1}
 	// oidPolicy is in the certificate of a key: when it wants the PIN and a touch.
 	oidPolicy = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 41482, 3, 8}
 	oidSerial = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 41482, 3, 7}
@@ -235,7 +236,18 @@ func (p *piv) serial() string {
 	if c, err := p.attested(); err == nil {
 		return serialOf(c)
 	}
-	return ""
+	if p.version[0] >= 5 {
+		return ""
+	}
+	// Without a key, only the applet for OTP of a YubiKey 4 knows it.
+	var serial string
+	if _, err := p.do(0xa4, 4, 0, otpApplet); err == nil {
+		if data, err := p.do(1, 0x10, 0, nil); err == nil && len(data) == 4 {
+			serial = strconv.FormatUint(uint64(binary.BigEndian.Uint32(data)), 10)
+		}
+	}
+	p.do(0xa4, 4, 0, pivApplet) // the following commands show an error of this
+	return serial
 }
 
 func (p *piv) Key() (crypto.Signer, error) {
