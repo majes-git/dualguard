@@ -1,0 +1,10 @@
+#!/bin/sh
+[ -s /etc/config/dualguard-updates ] && exit 0
+touch /etc/config/dualguard-updates
+uci -q batch <<-UCI
+	set dualguard-updates.updates=updates
+	set dualguard-updates.updates.auto=0
+	set dualguard-updates.updates.time=04:00
+	commit dualguard-updates
+UCI
+exit 0

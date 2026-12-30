@@ -1,0 +1,13 @@
+{
+	"dualguard-updates": {
+		"description": "Grant access to updates of DualGuard",
+		"read": {
+			"ubus": { "luci.dualguard-updates": [ "status" ] },
+			"uci": [ "dualguard-updates" ]
+		},
+		"write": {
+			"ubus": { "luci.dualguard-updates": [ "check", "update" ] },
+			"uci": [ "dualguard-updates" ]
+		}
+	}
+}

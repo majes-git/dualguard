@@ -54,11 +54,12 @@ build() { # NAME [LDFLAGS]
 		-o "$tmp/$1/usr/bin/$1" ./cmd/"$1"
 }
 
-# rpcd reads its plugins and rights only when it starts.
+# rpcd reads its plugins and rights only when it starts. After SIGHUP it starts anew and
+# keeps the sessions, so nobody has to log in to LuCI again.
 pack_luci() { # NAME DEPENDS DESCRIPTION
 	pack "$1" noarch "$2 luci-base rpcd-mod-ucode ucode-mod-fs ucode-mod-uci" "$3" \
-		"rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; [ -n \"\$root\" ] || /etc/init.d/rpcd restart" \
-		"rm -f /tmp/luci-indexcache*; [ -n \"\$root\" ] || (sleep 2; /etc/init.d/rpcd restart) >/dev/null 2>&1 &"
+		"rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; [ -n \"\$root\" ] || killall -HUP rpcd 2>/dev/null || true" \
+		"rm -f /tmp/luci-indexcache*; [ -n \"\$root\" ] || (sleep 2; killall -HUP rpcd) >/dev/null 2>&1 &"
 }
 
 pack_german() { # APP PO SOURCES
@@ -104,3 +105,14 @@ mkdir "$tmp/$name"
 cp -r "$source/luci-client/." "$tmp/$name/"
 pack_luci $name dualguard "LuCI pages for the DualGuard VPN client"
 pack_german dualguard-client "$source/po/client-de.po" "$source/luci-client"
+
+# The pages of LuCI are in the same package: without LuCI, they are only unused files.
+name=dualguard-updates
+mkdir "$tmp/$name"
+cp -r "$source/updates/." "$tmp/$name/"
+mkdir -p "$tmp/$name/usr/lib/lua/luci/i18n"
+go run ./packaging/openwrt/lmo "$source/po/updates-de.po" "$tmp/$name/usr/lib/lua/luci/i18n/dualguard-updates.de.lmo" \
+	$(find "$source/updates" -name '*.js' -o -path '*/menu.d/*.json')
+pack $name noarch "ca-bundle" "Updates for DualGuard, also after an upgrade of OpenWrt" \
+	"rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; [ -n \"\$root\" ] || killall -HUP rpcd 2>/dev/null || true" \
+	"rm -f /tmp/luci-indexcache*; [ -n \"\$root\" ] || (sleep 2; killall -HUP rpcd) >/dev/null 2>&1 &"

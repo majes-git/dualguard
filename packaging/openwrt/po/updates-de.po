@@ -1,0 +1,71 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+msgid "DualGuard updates"
+msgstr "DualGuard-Updates"
+
+msgid "New versions of the DualGuard packages come from their own repository. All other packages stay as they are."
+msgstr "Neue Versionen der DualGuard-Pakete kommen aus einer eigenen Paketquelle. Alle anderen Pakete bleiben, wie sie sind."
+
+msgid "Automatic updates"
+msgstr "Automatische Updates"
+
+msgid "Install updates automatically"
+msgstr "Updates automatisch installieren"
+
+msgid "An update restarts the VPN, which interrupts connections for a moment."
+msgstr "Ein Update startet das VPN neu und unterbricht Verbindungen für einen Moment."
+
+msgid "Time of day"
+msgstr "Uhrzeit"
+
+msgid "Every day at this time, in the time zone of the router."
+msgstr "Jeden Tag um diese Zeit, in der Zeitzone des Routers."
+
+msgid "This must be a time such as 04:00."
+msgstr "Das muss eine Uhrzeit wie 04:00 sein."
+
+msgid "Packages"
+msgstr "Pakete"
+
+msgid "Package"
+msgstr "Paket"
+
+msgid "Installed"
+msgstr "Installiert"
+
+msgid "Available"
+msgstr "Verfügbar"
+
+msgid "Check now"
+msgstr "Jetzt suchen"
+
+msgid "Update now"
+msgstr "Jetzt aktualisieren"
+
+msgid "Log"
+msgstr "Protokoll"
+
+msgid "Not every repository is reachable."
+msgstr "Nicht jede Paketquelle ist erreichbar."
+
+msgid "The repository of DualGuard is not set up on this router, so there are no updates. The documentation has the commands for that."
+msgstr "Die Paketquelle von DualGuard ist auf diesem Router nicht eingerichtet, deshalb gibt es keine Updates. Die Befehle dafür stehen in der Dokumentation."
+
+msgid "The key of the repository is missing on this router: %s"
+msgstr "Der Schlüssel der Paketquelle fehlt auf diesem Router: %s"
+
+msgid "Packages are being installed…"
+msgstr "Pakete werden installiert…"
+
+msgid "The router has not looked for new versions since its last start."
+msgstr "Der Router hat seit seinem letzten Start noch nicht nach neuen Versionen gesucht."
+
+msgid "There is a new version."
+msgstr "Es gibt eine neue Version."
+
+msgid "Everything is up to date."
+msgstr "Alles ist auf dem neuesten Stand."
