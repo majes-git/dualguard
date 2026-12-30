@@ -227,7 +227,7 @@ msgid "Which part of the local network may use the VPN is up to the zone dgclien
 msgstr "Welcher Teil des lokalen Netzes das VPN nutzen darf, regelt die Zone dgclient unter Netzwerk → Firewall. Die Gegenseite kann keine Verbindungen in dieses Netz öffnen, weil sie nur die Adresse des Routers sieht."
 
 msgid "With a YubiKey or an ESP32 that stays plugged in, or with the TPM in the router, it logs in by itself. Someone with a copy of the profile alone cannot."
-msgstr "Mit einem YubiKey oder ESP32, der eingesteckt bleibt, oder mit dem TPM im Router meldet er sich von selbst an. Wer nur eine Kopie des Profils hat, kann das nicht."
+msgstr "Mit dem TPM im Router oder mit einem YubiKey oder ESP32, der eingesteckt bleibt, meldet sich der Router von selbst an. Wer nur eine Kopie des Profils hat, kann das nicht."
 
 msgid "connected"
 msgstr "verbunden"
