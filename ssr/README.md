@@ -99,7 +99,7 @@ Unter `advanced`:
 
 Eine Änderung startet den Server neu. Bestehende Sitzungen laufen nach einer kurzen Unterbrechung weiter. Neu anmelden müssen sich alle nur, wenn sich `port` oder `tunnel-subnet` ändert, und nach einem Neustart eines Routers mit nur einem Node.
 
-Das erzeugte Interface und sein Network-Namespace heißen `dg`, die Services `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
+Das erzeugte Interface heißt `dg`, sein Network-Namespace `dualguard`, die Services `dualguard-ROUTER` und `dualguard-ROUTER-api`. Der erste Service ist öffentlich. Um ein erzeugtes Element zu ändern, setze darin `override-generated true`.
 
 ## Service-Adressen
 
@@ -167,7 +167,7 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 
 ## Upgrades und Entfernen
 
-- **Neue Version:** Installiere das neue Paket auf dem Conductor und starte `128T` neu. Die Router bekommen den neuen Server vom Conductor. Sie starten ihn dabei neu, bestehende Sitzungen laufen weiter.
+- **Neue Version:** Installiere das neue Paket auf dem Conductor und starte `128T` neu. Die Router bekommen den neuen Server vom Conductor. Sie starten ihn dabei neu, bestehende Sitzungen laufen weiter. Nach einem Update von 1.4.4 oder älter heißt der Network-Namespace noch `dg`. Der nächste Commit mit einer Änderung stellt ihn auf `dualguard` um und unterbricht das VPN dabei kurz.
 - **Image-Upgrade des SSR:** Das Plugin meldet seine Dateien an, damit das Upgrade sie übernimmt, auf den Routern auch Schlüssel und Benutzer. Das ist nicht getestet. Sichere vorher auf den Routern `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` und exportiere die Konfiguration. Nach einem Upgrade des Conductors installierst du das Paket erneut.
 - **Entfernen:** Lösche `dualguard` aus allen Routern und führe den Commit aus. Erst wenn der State überall angewendet ist, folgen auf dem Conductor `dnf remove 128T-dualguard` und ein Neustart von `128T`. Mit dem Paket verschwindet auch die Erweiterung der Konfiguration. War `dualguard` beim Entfernen noch konfiguriert, bleibt sie, damit der Conductor seine Konfiguration weiter lesen kann. Lösche es dann aus allen Routern, führe den Commit aus, entferne `/var/model/plugins/dualguard.*`, `/var/nodejs/data/presentation/edit/plugins/dualguard*.json` und `/var/plugins/.dualguard.cache` und starte `128T` neu. `/etc/128technology/dualguard` und `/var/lib/128technology/dualguard` bleiben auf den Routern liegen, `/etc/128technology/dualguard-certificates` auf dem Conductor.
 

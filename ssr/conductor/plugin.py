@@ -29,7 +29,8 @@ import textwrap
 import xml.etree.ElementTree as ElementTree
 
 NAME = "dualguard"
-INTERFACE = "dg"  # also its network namespace. The server has dg0 in there.
+INTERFACE = "dg"
+NAMESPACE = "dualguard"  # of the interface. The server has dg0 in there.
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
 # The addresses that DNS had for each endpoint, for commits while it does not answer.
 ADDRESS_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-addresses.json")
@@ -225,7 +226,7 @@ def generate_config(config):
                 "name": INTERFACE,
                 "description": description,
                 "type": "host",
-                "network-namespace": INTERFACE,
+                "network-namespace": NAMESPACE,
                 "network-interface": [{
                     "name": interface,
                     "type": "external",
@@ -416,6 +417,7 @@ def generate_pillar(config):
             data = {}
             if s:
                 data["server"] = server_settings(s)
+                data["namespace"] = NAMESPACE  # changes together with the interface
                 data["tls"] = [s["tls-cert"], s["tls-key"]]
                 if not s.own_certificate:
                     old = json.loads(before).get("certificate") if before else None
