@@ -213,7 +213,7 @@ reach || fail "lan is not reachable after a renewal with the new server"
 grep "renewing the key" "$tmp/client.log" && echo "(a renewal had to be repeated)"
 
 step "kicked users are out"
-in_server "$bin/dualguard-server" kick e2e
+in_server "$bin/dualguard-server" kick e2e | grep -q "Ended the session of e2e" || fail "no confirmation"
 reach && fail "lan is reachable after kick"
 
 step "removed users cannot log in"

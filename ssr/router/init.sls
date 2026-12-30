@@ -18,8 +18,11 @@
 {% set default_scripts = plugins ~ "/network-scripts/default/kni_namespace" %}
 {% set script_dir = plugins ~ "/network-scripts/host/" ~ interface %}
 {% set state_script = "/usr/local/libexec/dualguard-state" %}
+{% set command_dir = "/usr/local/libexec/dualguard" %}
+{% set command_file = plugins ~ "/command/128T-dualguard.yaml" %}
 {% set loaded = "/run/dualguard-server.loaded" %} {#- checksums of what the running server started with #}
 {% set exists = salt["file.file_exists"] %}
+{% set conductor = exists("/usr/libexec/128T-dualguard/plugin.py") %}
 {% set peer_port = 8446 %}
 
 {% if server %}
@@ -252,6 +255,29 @@ dualguard server.conf:
                 - --{{ view }}
         {%- endfor %}
 
+# The commands in the PCLI and GUI. On a conductor, the file belongs to its package.
+{{ command_dir }}/command:
+  file.managed:
+    - source: {{ source }}/command.py
+    - mode: "0755"
+    - makedirs: True
+
+{% set commands = salt["cp.get_file_str"](source ~ "/commands.yaml", saltenv="plugins") | load_yaml %}
+{% for command in commands %}
+{{ command_dir }}/{{ command }}:
+  file.symlink:
+    - target: {{ command_dir }}/command
+    - require:
+      - file: {{ command_dir }}/command
+{% endfor %}
+
+{% if not conductor %}
+{{ command_file }}:
+  file.managed:
+    - source: {{ source }}/commands.yaml
+    - makedirs: True
+{% endif %}
+
 /var/lib/128technology/kni/host/{{ interface }}.conf:
   file.managed:
     - makedirs: True
@@ -341,11 +367,12 @@ dualguard-server:
 {% for path in [
   binary,
   state_script,
+  command_dir,
   script_dir,
   plugins ~ "/state/128T-dualguard.yaml",
   "/var/lib/128technology/kni/host/" ~ interface ~ ".conf",
   "/etc/systemd/system/dualguard-server.service",
-] %}
+] + ([] if conductor else [command_file]) %}
 {{ path }}:
   file.absent:
     - require:

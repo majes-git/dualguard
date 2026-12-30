@@ -24,7 +24,8 @@ install -Dm644 /dev/stdin "$root/etc/128technology/plugins/dualguard/generate_co
 install -Dm644 ssr/conductor/dualguard.yang "$root/var/plugins/dualguard/yang/dualguard.yang"
 install -Dm644 -t "$root/var/plugins/dualguard/presentation" ssr/conductor/presentation/*.json
 # The routers get these from the conductor.
-install -Dm644 -t "$plugins/salt/dualguard" ssr/router/init.sls ssr/router/state.py
+install -Dm644 -t "$plugins/salt/dualguard" ssr/router/init.sls ssr/router/state.py ssr/router/command.py ssr/commands.yaml
+install -Dm644 ssr/commands.yaml "$root/etc/128technology/plugins/command/128T-dualguard.yaml"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 	-ldflags="-s -w -X github.com/majes-git/dualguard/internal/about.Version=$version" \
 	-o "$plugins/salt/dualguard/dualguard-server" ./cmd/dualguard-server
@@ -38,6 +39,7 @@ install -Dm644 /dev/stdin "$root/etc/ssr-upgrade/data-transfer.d/90-dualguard-pl
 	      - upgrade
 	      - reinstall
 	    files:
+	      - /etc/128technology/plugins/command/128T-dualguard.yaml
 	      - /var/model/plugins/dualguard.yang
 	      - /var/nodejs/data/presentation/edit/plugins/dualguard*.json
 	    directories:
@@ -71,6 +73,7 @@ cat >"$top/plugin.spec" <<-SPEC
 	cp -a $root/. %{buildroot}/
 	%files
 	%dir %attr(0700, root, root) /etc/128technology/dualguard-certificates
+	/etc/128technology/plugins/command/128T-dualguard.yaml
 	/etc/128technology/plugins/dualguard
 	/etc/ssr-upgrade/data-transfer.d/90-dualguard-plugin.yml
 	/usr/libexec/128T-dualguard

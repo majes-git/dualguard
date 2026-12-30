@@ -129,8 +129,24 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` lists the users, `show device-interface router ROUTER name dualguard` shows the state.
 - Router: `dualguard-server status` and `journalctl -u dualguard-server`. The line with `ready` shows whether WireGuard in the kernel or the built-in wireguard-go is in use. `dualguard-server version` shows the installed version.
+- Router, on each node: `dualguard-server check` shows the state and problems, `dualguard-server user log NAME` the last logins of a user.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
 - Settings that have arrived on the router: `dualguard-server config` shows the configuration that the running server uses.
+
+### Commands
+
+These commands are in the PCLI of the conductor and in its GUI, under “Plugins” in the tab “Commands”. The router, the node and the user name are input fields, in the PCLI for example `dualguard-kick router ROUTER node NODE max`.
+
+| Command | Effect |
+|---|---|
+| `dualguard-check` | Version, certificate, connection to the other node and problems, like `dualguard-server check` |
+| `dualguard-log` | Last logins, refused attempts and ended sessions of a user on this node |
+| `dualguard-kick` | Ends the session. The user can log in again |
+| `dualguard-disable`, `dualguard-enable` | Locks a user out and ends the session, or lets the user in again |
+| `dualguard-2fa` | Lists Touch ID, Windows Hello and security keys of a user with their IDs |
+| `dualguard-2fa-remove` | Removes one of them by its ID, or all with `all` |
+
+With two nodes, any of them will do for a change, the other one takes it over. Only `dualguard-log` and `dualguard-check` are about a single node. Showing something needs `config-read` for the router, the other commands need `config-write`. New commands appear after a restart of `128T` on the conductor. They are not tested on a real SSR yet.
 
 ## HA router
 

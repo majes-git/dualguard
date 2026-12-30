@@ -37,10 +37,14 @@ type daemon struct {
 	config    atomic.Pointer[conf.Server] // what the server works with
 	reloading sync.Mutex
 	changed   func() // waits for the other server of a pair, may be nil
+
+	started  time.Time
+	failures []string          // what did not start
+	peer     func() *peerState // may be nil
 }
 
 func newDaemon(s vpn, c *conf.Server) *daemon {
-	d := &daemon{server: s}
+	d := &daemon{server: s, started: time.Now()}
 	d.tokens.Store(&c.Tokens)
 	d.admin.Store(c.Admin)
 	d.config.Store(c)

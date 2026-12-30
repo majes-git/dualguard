@@ -244,6 +244,14 @@ func (l *link) report(err error) {
 	}
 }
 
+func (l *link) state() *peerState {
+	s := &peerState{Address: l.peer.Address.String(), Up: l.up.Load()}
+	if text := l.reported.Load(); text != nil && !s.Up {
+		s.Error = *text
+	}
+	return s
+}
+
 func (l *link) setUp(up bool) {
 	if old := l.up.Swap(up); up && !old {
 		log.Printf("other server: connected to %s", l.peer.Address)
