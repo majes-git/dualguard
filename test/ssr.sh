@@ -315,5 +315,18 @@ apply $two
 in_two systemctl is-active --quiet dualguard-server && fail "the server still runs"
 in_two test ! -e /usr/local/sbin/dualguard-server -a ! -e /usr/local/libexec/dualguard -a -e /etc/128technology/plugins/command/128T-dualguard.yaml -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
 unchanged $two
+
+echo "== remove the package"
+model="/var/model/plugins/dualguard.yang /var/model/plugins/dualguard.yin /var/plugins/.dualguard.cache
+	/var/nodejs/data/presentation/edit/plugins/dualguard.json /var/nodejs/data/presentation/edit/plugins/dualguard-router.json"
+others="/etc/ssr-upgrade/external-packages.d/128T-dualguard /var/cache/salt/minion/files/plugins/dualguard/init.sls"
+docker start $one >/dev/null
+for box in $one $two; do # the SSR makes these copies when it starts
+	docker exec $box sh -c 'for f; do mkdir -p "$(dirname "$f")" && echo x >"$f"; done' - $model $others /var/model/plugins/other.yang
+done
 in_two rpm -e 128T-dualguard
+in_two sh -c 'for f; do test ! -e "$f" || { echo "$f"; exit 1; }; done' - $model $others || fail "leftovers of the package"
+in_two test -e /var/model/plugins/other.yang || fail "the model of another plugin is gone"
+in_one rpm -e 128T-dualguard | has "still in the configuration" || fail "no warning"
+in_one sh -c 'for f; do test -e "$f" || exit 1; done' - $model || fail "the model is gone in spite of the configuration"
 echo "== passed"

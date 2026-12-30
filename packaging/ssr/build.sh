@@ -81,7 +81,21 @@ cat >"$top/plugin.spec" <<-SPEC
 	/var/lib/128technology/plugins/salt/dualguard
 	/var/plugins/dualguard
 	%postun
-	if [ "\$1" = 0 ]; then rm -rf /var/lib/128technology/plugins/salt/data/dualguard /var/lib/128technology/plugins/dualguard-addresses.json; fi
+	# Only for a removal, not for an update. The SSR would keep the copies of the data
+	# model and the forms: its own cleanup fails without the list of files of the package.
+	if [ "\$1" = 0 ]; then
+		plugins=/var/lib/128technology/plugins
+		if [ -e \$plugins/dualguard-configured ]; then
+			echo "dualguard is still in the configuration of a router, so its data model stays in /var/model/plugins."
+			echo "The README of the plugin describes how to remove it."
+		else
+			rm -f /var/model/plugins/dualguard.yang /var/model/plugins/dualguard.yin /var/plugins/.dualguard.cache
+			rm -f /var/nodejs/data/presentation/edit/plugins/dualguard.json /var/nodejs/data/presentation/edit/plugins/dualguard-*.json
+		fi
+		rm -rf \$plugins/salt/data/dualguard \$plugins/dualguard-addresses.json \$plugins/dualguard-configured
+		rm -rf /var/cache/salt/minion/files/plugins/dualguard /var/cache/salt/minion/files/plugins/data/dualguard
+		rm -f /etc/ssr-upgrade/external-packages.d/128T-dualguard
+	fi
 	exit 0
 SPEC
 rpmbuild --quiet -bb --target x86_64-linux --define "_topdir $top" "$top/plugin.spec"
