@@ -142,6 +142,15 @@ tls=""
 commit $one "$(config ', "passkey": true')" >/dev/null
 apply $one may-fail && fail "the state passed without a certificate"
 grep -q "tls.key is missing" "$tmp/salt" || { cat "$tmp/salt"; fail "no explanation"; }
+grep -q "Because passkey is on" "$tmp/salt" || { cat "$tmp/salt"; fail "the reason is missing"; }
+in_one python3 - $data <<-'PYTHON' # like the data of a version before the certificates
+	import json, sys
+	data = json.load(open(sys.argv[1]))
+	del data["server"]["WebURL"]
+	json.dump(data, open(sys.argv[1], "w"))
+PYTHON
+apply $one may-fail && fail "the state passed with old data"
+grep -q "The conductor can make them" "$tmp/salt" || { cat "$tmp/salt"; fail "the way out is missing"; }
 
 echo "== the conductor makes a certificate"
 commit $one "$(config "$(advanced Other)")" >/dev/null
@@ -176,6 +185,18 @@ commit $one "$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.
 apply $one
 api 203.0.113.11 | has '"name":"alice"' || fail "the certificate has no new address"
 [[ $(pid) == "$before" ]] || fail "a new certificate restarts the server"
+
+echo "== an update while the settings are wrong restarts the server later"
+now=$(config "$(advanced Other)" | sed 's/"203.0.113.10\/32"/&, "203.0.113.11\/32"/')
+commit $one "$(sed 's/"advanced"/"passkey": true, &/' <<<"$now")" >/dev/null
+in_one sh -c 'printf x >>/var/lib/128technology/plugins/salt/dualguard/dualguard-server' # a new version
+apply $one may-fail && fail "the state passed without a certificate for passkeys"
+[[ $(pid) == "$before" ]] || fail "wrong settings restart the server"
+commit $one "$now" >/dev/null
+apply $one
+wait_for in_one dualguard-server status
+[[ $(pid) != "$before" ]] || fail "the old version is still running"
+unchanged $one
 
 echo "== files in the default place win"
 in_one sh -c 'cp /etc/tls/cert.pem /etc/dualguard/tls.certificate && cp /etc/tls/key.pem /etc/dualguard/tls.key'
