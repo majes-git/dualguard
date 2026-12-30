@@ -1,0 +1,136 @@
+# The commands of the plugin in the PCLI and in the GUI (Plugins, Commands). The
+# conductor and the routers have the same file. The scripts are on the routers.
+# No spaces in the names: they caused errors in the web server of the SSR.
+# With two nodes, it does not matter which one ends a session or changes a user.
+dualguard-check:
+  brief: Show the state of the VPN server and its problems
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: true
+    router_default_all: false
+    allow_conductor_target: false
+  authorize:
+    capability: config-read
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-check
+dualguard-log:
+  brief: Show the last logins and errors of a VPN user on this node
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: true
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+  authorize:
+    capability: config-read
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-log
+dualguard-kick:
+  brief: End the session of a VPN user, who can then log in again
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+  authorize:
+    capability: config-write
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-kick
+dualguard-disable:
+  brief: Lock out a VPN user and end the session
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+  authorize:
+    capability: config-write
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-disable
+dualguard-enable:
+  brief: Let a VPN user in again
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+  authorize:
+    capability: config-write
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-enable
+dualguard-2fa:
+  brief: List Touch ID, Windows Hello and security keys of a VPN user
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+  authorize:
+    capability: config-read
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-2fa
+dualguard-2fa-remove:
+  brief: Remove a Touch ID, Windows Hello or security key of a VPN user
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the VPN user
+      type: positional
+    - name: key-id
+      brief: ID from dualguard-2fa, or all
+      type: positional
+  authorize:
+    capability: config-write
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-2fa-remove

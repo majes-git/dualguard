@@ -106,6 +106,11 @@ func serve() error {
 	defer l.Close()
 	go s.ServeTunnel(l)
 
+	d := newDaemon(s, c)
+	failed := func(what string, err error) {
+		log.Printf("%s: %v", what, err)
+		d.failures = append(d.failures, fmt.Sprintf("%s: %v. Restart the server when this is solved.", what, err))
+	}
 	if passkeys != nil || fallback != nil {
 		handler := http.NotFoundHandler()
 		if passkeys != nil {
@@ -115,7 +120,7 @@ func serve() error {
 			handler = fallback.Handler(handler)
 		}
 		if web, err := startWeb(c.WebListen, c.WebTLS, c.WebURL, handler); err != nil {
-			log.Printf("passkeys and the VPN over TLS do not work: %v", err) // UDP and codes still do
+			failed("Passkeys and the VPN over TLS do not work", err) // UDP and codes still do
 		} else {
 			defer web.Close()
 			if passkeys != nil {
@@ -126,17 +131,16 @@ func serve() error {
 			}
 		}
 	}
-	d := newDaemon(s, c)
 	if pair != nil {
 		s.OnChange(pair.notice)
-		d.changed = pair.changed
+		d.changed, d.peer = pair.changed, pair.state
 		pair.running.Store(&running{d, s, passkeys, biometrics})
 		pair.notice()
 		go pair.run()
 	}
 	if c.APIListen != "" {
 		if web, err := startWeb(c.APIListen, c.APITLS, c.WebURL, d.api()); err != nil {
-			log.Printf("the API does not work: %v", err)
+			failed("The API does not work", err)
 		} else {
 			defer web.Close()
 			log.Printf("API: listening on %s, %d tokens", c.APIListen, len(c.Tokens))
@@ -145,7 +149,7 @@ func serve() error {
 
 	if c.UIListen != "" {
 		if web, err := startWeb(c.UIListen, c.UITLS, c.WebURL, d.ui(c)); err != nil {
-			log.Printf("the management UI does not work: %v", err)
+			failed("The management UI does not work", err)
 		} else {
 			defer web.Close()
 			log.Printf("management UI: listening on %s", c.UIListen)

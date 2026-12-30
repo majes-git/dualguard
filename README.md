@@ -50,6 +50,10 @@ Schicke das Profil und den QR-Code auf getrennten Wegen. Das Profil enthält das
 
 Weitere Befehle: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
 
+`check` zeigt Version, Laufzeit, Zertifikate und die Verbindung zum anderen Server eines Paars. Darunter stehen Probleme, zum Beispiel ein abgelaufenes Zertifikat, eine Änderung, die noch einen Neustart braucht, oder ein altes Programm, das nach einem Update weiterläuft. Gibt es welche, ist der Exit-Code 1.
+
+`user log NAME` zeigt die letzten Anmeldungen, abgelehnten Versuche und beendeten Sitzungen eines Benutzers aus dem Journal, höchstens 30 Tage alt. `--lines 50` zeigt mehr als die üblichen 20 Zeilen. Jeder Server eines Paars kennt nur seine eigenen Meldungen.
+
 `user disable` sperrt einen Benutzer: Seine Sitzung endet, und er kommt nicht mehr ins VPN. Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten und gelten nach `user enable` wieder. In `server.conf` steht dafür `Disabled = yes` beim Benutzer.
 
 **Gerät verloren:** `user reset max` macht alle Zugangsdaten eines Benutzers ungültig. Seine Sitzung endet sofort. Das alte Profil, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel gelten nicht mehr. Der Befehl schreibt ein neues Profil (`--out DATEI` ändert den Namen) und zeigt einen neuen QR-Code für die Authenticator-App. Name, Adresse und eine Sperre mit `user disable` bleiben. Ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) bekommt ein neues Profil, ein Benutzer ohne TOTP braucht danach einen Link von `user passkey`. Der [Standby-Server](#standby-server) übernimmt die Änderung beim nächsten Abgleich.

@@ -55,7 +55,13 @@ const usage = `Usage: dualguard-server COMMAND
                          and shows a new QR code
   user remove NAME       remove a user and end the session
   user list              list the users
+  user log NAME [--lines NUMBER]
+                         show the last logins, refused attempts and ends of
+                         sessions that this server has seen
   status [--json]        show who is connected
+  check                  show the state of this server and problems, such as an
+                         expired certificate or a necessary restart. The exit
+                         code is 1 if there are any
   config [--secrets]     show the configuration that the running server uses,
                          with the settings from local.conf and all default
                          values. Keys and other secrets are hidden without
@@ -158,6 +164,9 @@ func command(name string, args []string) error {
 		if len(args) >= 2 && args[0] == "2fa" {
 			return userFactors(args[1], args[2:])
 		}
+		if len(args) >= 2 && args[0] == "log" {
+			return userLog(args[1], args[2:])
+		}
 		if len(args) >= 2 && args[0] == "add" {
 			return addUser(args[1], args[2:])
 		}
@@ -177,6 +186,10 @@ func command(name string, args []string) error {
 		if len(args) == 1 && args[0] == "--json" {
 			return statusJSON()
 		}
+	case "check":
+		if len(args) == 0 {
+			return check()
+		}
 	case "config":
 		if len(args) == 0 || len(args) == 1 && args[0] == "--secrets" {
 			return showConfig(len(args) == 1)
@@ -186,8 +199,11 @@ func command(name string, args []string) error {
 		return err
 	case "kick":
 		if len(args) == 1 {
-			_, err := admin(adminRequest{Command: "kick", Name: args[0]})
-			return err
+			if _, err := admin(adminRequest{Command: "kick", Name: args[0]}); err != nil {
+				return err
+			}
+			fmt.Printf("Ended the session of %s.\n", args[0])
+			return nil
 		}
 	}
 	fmt.Fprint(os.Stderr, usage)
@@ -558,6 +574,10 @@ func biometrics(name string, remove string) error {
 		if u.Name != name {
 			continue
 		}
+		if len(u.Biometrics) == 0 {
+			fmt.Printf("%s has no keys for Touch ID, Windows Hello or security keys.\n", name)
+			return nil
+		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
 		fmt.Fprintln(w, "ID\tKIND\tCOMPUTER\tADDED")
 		for _, key := range u.Biometrics {
@@ -701,6 +721,7 @@ type adminResponse struct {
 	URL    string
 	Config string
 	Users  []server.UserStatus
+	Check  *checkState
 }
 
 var errNotRunning = errors.New("the server is not running")
@@ -747,6 +768,8 @@ func serveAdmin(l net.Listener, d *daemon) {
 				resp.URL, err = d.server.Passkey(req.Name, req.Command == "passkey-remove")
 			case "biometric-remove":
 				err = d.server.RemoveBiometric(req.Name, req.ID)
+			case "check":
+				resp.Check = d.check()
 			case "config":
 				resp.Config = string(d.config.Load().Format(req.Secrets))
 			case "reload":

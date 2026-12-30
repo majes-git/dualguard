@@ -129,8 +129,24 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 - PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dualguard` zeigt den Zustand.
 - Router: `dualguard-server status` und `journalctl -u dualguard-server`. In der Zeile mit `ready` steht, ob WireGuard im Kernel oder das eingebaute wireguard-go läuft. `dualguard-server version` zeigt die installierte Version.
+- Router, auf jedem Node: `dualguard-server check` zeigt Zustand und Probleme, `dualguard-server user log NAME` die letzten Anmeldungen eines Benutzers.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`
 - Einstellungen, die auf dem Router angekommen sind: `dualguard-server config` zeigt die Konfiguration, mit der der laufende Server arbeitet.
+
+### Commands
+
+Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node und Benutzername sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
+
+| Befehl | Wirkung |
+|---|---|
+| `dualguard-check` | Version, Zertifikat, Verbindung zum anderen Node und Probleme, wie `dualguard-server check` |
+| `dualguard-log` | Letzte Anmeldungen, abgelehnte Versuche und beendete Sitzungen eines Benutzers auf diesem Node |
+| `dualguard-kick` | Beendet die Sitzung. Der Benutzer kann sich neu anmelden |
+| `dualguard-disable`, `dualguard-enable` | Sperrt einen Benutzer und beendet seine Sitzung, oder lässt ihn wieder zu |
+| `dualguard-2fa` | Listet Touch ID, Windows Hello und Sicherheitsschlüssel eines Benutzers mit ihrer ID auf |
+| `dualguard-2fa-remove` | Entfernt einen davon anhand der ID, oder mit `all` alle |
+
+Bei zwei Nodes reicht für Änderungen ein beliebiger, der andere übernimmt sie. Nur `dualguard-log` und `dualguard-check` gelten je Node. Ansehen darf die Zustände, wer für den Router `config-read` hat, für die übrigen Befehle braucht es `config-write`. Neue Befehle erscheinen nach dem Neustart von `128T` auf dem Conductor.
 
 ## HA-Router
 

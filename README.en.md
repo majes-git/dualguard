@@ -52,6 +52,10 @@ Send the profile and the QR code through separate channels. The profile leaves o
 
 More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
 
+`check` shows the version, the time of the start, the certificates and the connection to the other server of a pair. Below, it lists problems, for example an expired certificate, a change that still needs a restart, or an old program that is still running after an update. If there are any, the exit code is 1.
+
+`user log NAME` shows the last logins, refused attempts and ended sessions of a user from the journal, at most 30 days old. `--lines 50` shows more than the usual 20 lines. Each server of a pair only has its own messages.
+
 `user disable` locks a user out: the session ends and new ones are refused. The profile, TOTP, passkeys, Touch ID, Windows Hello and security keys stay and work again after `user enable`. In `server.conf`, this is the line `Disabled = yes` of the user.
 
 **Lost device:** `user reset max` makes all credentials of a user invalid. The session ends at once. The old profile, TOTP, passkeys, Touch ID, Windows Hello and security keys no longer work. The command writes a new profile (`--out FILE` changes the name) and shows a new QR code for the authenticator app. The name, the address and a lock from `user disable` stay. A [WireGuard device](#wireguard-app-without-a-second-factor) gets a new profile, and a user without TOTP then needs a link from `user passkey`. The [standby server](#standby-server) takes over the change with its next sync.

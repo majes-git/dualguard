@@ -52,7 +52,7 @@ advanced() { echo ", \"advanced\": {\"issuer\": \"$1\", \"api-access\": [\"admin
 echo "== start"
 cleanup
 docker network create $net >/dev/null
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj /CN=$one -addext "subjectAltName=DNS:$one,DNS:$two" \
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 60 -subj /CN=$one -addext "subjectAltName=DNS:$one,DNS:$two" \
 	-keyout "$tmp/key.pem" -out "$tmp/cert.pem" 2>/dev/null
 docker build -q ${BUILD_OPTIONS:-} -t $net --build-arg IMAGE="$image" ssr >/dev/null
 for box in $one $two; do
@@ -103,6 +103,44 @@ in_one /usr/local/libexec/dualguard-state --detail | has -x 'alice,10.0.0.2,disc
 token=$(in_one dualguard-server token add tool 2>/dev/null)
 in_one curl -sk -m 5 -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users | has '"name":"alice"' || fail "the API does not work"
 
+echo "== commands for support"
+in_one dualguard-server check | has "No problems found" || { in_one dualguard-server check; fail "problems after the setup"; }
+in_one dualguard-server user log alice | has "no messages" || fail "messages about a new user"
+in_one sh -c 'cd /tmp && dualguard-server user add API' >/dev/null # the messages of the API look like those of this user
+in_one curl -sk -m 5 -X DELETE -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users/nobody >/dev/null
+in_one dualguard-server user log API --lines 1 | has "tool: DELETE /v1/users/nobody: 404" || { in_one dualguard-server user log API; fail "the log is wrong"; }
+in_one dualguard-server user remove API >/dev/null
+
+echo "== commands in the PCLI and GUI"
+in_one python3 - <<-'PYTHON' || fail "a command of the plugin has no script"
+	import os, yaml
+	commands = yaml.safe_load(open("/etc/128technology/plugins/command/128T-dualguard.yaml"))
+	for name, command in commands.items():
+	    path = command["execution"]["text"]["script"]["path"]
+	    assert os.path.basename(path) == name and os.access(path, os.X_OK), name
+	assert set(commands) | {"command"} == set(os.listdir("/usr/local/libexec/dualguard"))
+PYTHON
+run() { in_one /usr/local/libexec/dualguard/dualguard-"$@"; }
+says() { local want=$1; shift; run "$@" >"$tmp/out" 2>&1 && grep -q "$want" "$tmp/out" || { cat "$tmp/out"; fail "$*"; }; }
+says "No problems found" check
+says "no messages" log --user-name alice
+says "Failed: .*alice.*not connected" kick --user-name alice
+says "Disabled alice" disable --user-name '"alice"'
+in_one dualguard-server user list | has "alice.*disabled" || fail "alice is not locked out"
+says "Enabled alice" enable --user-name alice
+says "has no keys" 2fa --user-name alice
+says "Failed: " 2fa-remove --user-name alice --key-id all
+says "Failed: .*nobody" disable --user-name nobody
+says "Failed: user-name is not valid" log --user-name=--lines
+says "Failed: user-name is not valid" kick --user-name 'a;b'
+
+# A router without the package of the conductor gets the description of the commands from Salt.
+in_one sh -c 'mv /usr/libexec/128T-dualguard /tmp/conductor && mv /etc/128technology/plugins/command/128T-dualguard.yaml /tmp/commands.yaml'
+apply $one
+in_one cmp /tmp/commands.yaml /etc/128technology/plugins/command/128T-dualguard.yaml || fail "the router does not know the commands"
+in_one mv /tmp/conductor /usr/libexec/128T-dualguard
+unchanged $one
+
 echo "== a change restarts the server"
 pid() { in_one systemctl show -p MainPID --value dualguard-server; }
 before=$(pid)
@@ -119,6 +157,8 @@ in_one sh -c 'printf x >>/var/lib/128technology/plugins/salt/dualguard/dualguard
 in_one salt-call --local --retcode-passthrough --log-level=error state.sls_id "dualguard binary" dualguard saltenv=plugins >"$tmp/salt" 2>&1 ||
 	{ cat "$tmp/salt"; fail "the program was not replaced"; }
 [[ $(pid) == "$before" ]] || fail "the restart does not come from the rest of the state"
+in_one dualguard-server check >"$tmp/check" && fail "check does not see the old program"
+grep -q "The program was replaced" "$tmp/check" || { cat "$tmp/check"; fail "wrong problem"; }
 apply $one
 wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "the old version is still running"
@@ -230,6 +270,8 @@ in_two ip netns exec dualguard ip address | has 169.254.141.10 || fail "wrong ad
 sleep 3
 in_two test ! -e /etc/dualguard/server.conf || fail "the second node has made new keys"
 [[ $(in_two /usr/local/libexec/dualguard-state --summary | tail -1) == starting,* ]] || fail "the state is not starting"
+in_two dualguard-server check >"$tmp/check" 2>&1 && fail "check passed while the server waits"
+grep -q "waiting for the other server" "$tmp/check" || { cat "$tmp/check"; fail "check does not show why it waits"; }
 unchanged $two
 # The first node has the addresses from its installation.
 in_one sh -c 'cat >/etc/128technology/global.init' <<<'{"init": {"control": {"node0": {"host": "'$(address $one)'"}, "node1": {"host": "'$(address $two)'"}}}}'
@@ -245,18 +287,25 @@ done
 in_two dualguard-server user list | has alice || fail "the user is missing on the second node"
 in_two sh -c 'cd /tmp && dualguard-server user add bob' >/dev/null
 in_one dualguard-server user list | has bob || fail "the new user is missing on the first node"
+in_two dualguard-server user disable bob >/dev/null
+in_one dualguard-server user list | has "bob.*disabled" || fail "the first node still lets the user in"
+for box in $one $two; do
+	docker exec $box dualguard-server check | has "Other server: .*, connected" || { docker exec $box dualguard-server check; fail "check of $box"; }
+done
 [[ $(in_one cat /etc/dualguard/server.conf | grep PrivateKey) == $(in_two cat /etc/dualguard/server.conf | grep PrivateKey) ]] || fail "different keys"
 
 echo "== one node fails"
 docker stop -t 1 $one >/dev/null
 in_two dualguard-server user list | has alice || fail "the users are gone"
+lost() { { in_two dualguard-server check || true; } | has "no connection to the other server"; }
+wait_for lost
 [[ $(in_two /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "the second node is down"
 
 echo "== remove"
 commit $two "$none" >/dev/null
 apply $two
 in_two systemctl is-active --quiet dualguard-server && fail "the server still runs"
-in_two test ! -e /usr/local/sbin/dualguard-server -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
+in_two test ! -e /usr/local/sbin/dualguard-server -a ! -e /usr/local/libexec/dualguard -a -e /etc/128technology/plugins/command/128T-dualguard.yaml -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
 unchanged $two
 in_two rpm -e 128T-dualguard
 echo "== passed"
