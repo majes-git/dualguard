@@ -29,7 +29,7 @@ apk add --allow-untrusted /tmp/dualguard-server-*.apk /tmp/luci-app-dualguard-[0
 apk add --allow-untrusted /tmp/dualguard-[0-9]*.apk /tmp/luci-app-dualguard-client-*.apk /tmp/luci-i18n-dualguard-client-de-*.apk
 ```
 
-`--allow-untrusted` ist nötig, weil einzelne Dateien nicht signiert sind. Melde dich danach in LuCI einmal ab und wieder an, damit der neue Menüpunkt erscheint. Die Seiten sind deutsch, wenn LuCI unter System → System → Sprache und Aussehen auf Deutsch oder „auto“ steht. Die übrigen Seiten von LuCI übersetzt das Paket `luci-i18n-base-de`.
+`--allow-untrusted` ist nötig, weil einzelne Dateien nicht signiert sind. Über „Paket hochladen“ in LuCI gehen sie deshalb nicht. Melde dich danach in LuCI einmal ab und wieder an, damit der neue Menüpunkt erscheint. Die Seiten sind deutsch, wenn LuCI unter System → System → Sprache und Aussehen auf Deutsch oder „auto“ steht. Die übrigen Seiten von LuCI übersetzt das Paket `luci-i18n-base-de`.
 
 ## Server einrichten
 

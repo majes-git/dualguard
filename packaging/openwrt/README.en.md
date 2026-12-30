@@ -29,7 +29,7 @@ apk add --allow-untrusted /tmp/dualguard-server-*.apk /tmp/luci-app-dualguard-[0
 apk add --allow-untrusted /tmp/dualguard-[0-9]*.apk /tmp/luci-app-dualguard-client-*.apk
 ```
 
-`--allow-untrusted` is necessary because single files are not signed. Then log out of LuCI and in again, so that the new menu entry appears. For German pages, also install `luci-i18n-dualguard-de` or `luci-i18n-dualguard-client-de`.
+`--allow-untrusted` is necessary because single files are not signed. For the same reason, “Upload Package” in LuCI does not accept them. Then log out of LuCI and in again, so that the new menu entry appears. For German pages, also install `luci-i18n-dualguard-de` or `luci-i18n-dualguard-client-de`.
 
 ## Setting up the server
 
