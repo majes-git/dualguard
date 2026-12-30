@@ -343,9 +343,18 @@ sudo dualguard security-key  # richtet einen Sicherheitsschlüssel ein, wenn man
 sudo dualguard reset-2fa     # entfernt Touch ID, Windows Hello und Sicherheitsschlüssel des verbundenen Profils
 sudo dualguard status
 sudo dualguard down
+sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
 ```
 
 Mitglieder der Gruppe `dualguard` können den Client ohne `sudo` bedienen, wenn es die Gruppe beim Start des Dienstes gibt.
+
+## Profile sichern und übertragen
+
+„Exportieren…“ im Hauptfenster (unter macOS das Symbol mit dem Pfeil) und `sudo dualguard export DATEI.zip` speichern alle Profile in einer ZIP-Datei. Darin stehen auch die geheimen Schlüssel. Deshalb muss ein Administrator den Export bestätigen, und die Datei ist mit AES-256 verschlüsselt. Das Passwort braucht mindestens 12 Zeichen. Die Namen der Profile bleiben ohne Passwort lesbar.
+
+Beim Importieren nimmt der Client diese Datei wieder an, ebenso ZIP-Dateien aus den WireGuard-Apps. Was schon vorhanden ist, lässt er aus. Hat ein anderes Profil denselben Namen, bekommt das neue eine Nummer. Zum Entpacken von Hand eignet sich zum Beispiel 7-Zip, die Bordmittel von Windows und macOS kennen AES in ZIP-Dateien nicht unbedingt.
+
+Einrichtungen von Touch ID und Windows Hello gehören zum Gerät und sind nicht enthalten, `commands.conf` auch nicht.
 
 ## Client unter Windows und macOS
 
@@ -366,6 +375,18 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
 **Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen. „2FA zurücksetzen…“ entfernt [diese Schlüssel wieder](#touch-id-und-windows-hello-ohne-browser), Passkeys aber nicht.
+
+**On-Demand:** Ein Profil kann die Verbindung ohne Klick starten, sobald der Computer in ein anderes Netz kommt, entweder überall außer in vertrauten Netzen oder nur in ausgewählten Netzen. Die Einstellung ist anfangs aus und gilt immer nur für ein Profil.
+
+- Braucht das Profil einen zweiten Faktor, fragt die App danach, zum Beispiel mit Touch ID oder Windows Hello. **Bis zur Bestätigung geht der Verkehr am VPN vorbei.** Herkömmliche WireGuard-Profile verbinden sich ohne Frage.
+- Mit „In fremden Netzen“ passiert in vertrauten Netzen wie zu Hause oder im Büro nichts. Dafür gibt es „Dem aktuellen Netz vertrauen“.
+- Mit „Nur in ausgewählten Netzen“ verbindet sich das Profil nur dort, wo du „Im aktuellen Netz verbinden“ angehakt hast. **Überall sonst bleibt der Verkehr ohne VPN.**
+- Beides stellst du ein, während der Computer in dem Netz ist. Es gilt ab dem nächsten Mal.
+- Kommt der Computer in ein vertrautes Netz oder verlässt er die ausgewählten Netze, trennt der Client eine Verbindung wieder, die On-Demand gestartet hat, und meldet sie am Server ab. Eine von Hand gestartete Verbindung bleibt bestehen, ebenso jede Verbindung in Netzen, deren Router er nicht erkennt.
+- Gefragt wird erst, wenn der Server erreichbar ist, in Gastnetzen also oft erst nach deren Anmeldeseite. Wer die Frage abbricht oder die Verbindung trennt, hat bis zum nächsten Netz Ruhe. Läuft eine Sitzung ab, fragt die App erneut.
+- Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt als anderes Netz, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du das Netz neu hinzufügen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
+- Netze ohne IPv4-Router lösen keine Verbindung aus.
+- `dualguard on-demand` zeigt die Netze, `dualguard forget NAME` entfernt eines. `dualguard on-demand NAME --selected`, `trust` und `select` entsprechen den Einstellungen im Fenster. Unter Linux geht On-Demand nur mit WireGuard-Profilen, weil dort keine App nach dem zweiten Faktor fragt.
 
 **Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 

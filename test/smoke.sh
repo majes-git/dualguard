@@ -143,12 +143,31 @@ kill $pid; wait $pid || true
 (cd "$tmp" && exec "$server" -wireguard wg0.conf -endpoint "$address") 2>>"$tmp/wireguard.log" & pid=$!
 sleep 2
 "$client" import "$tmp/wg0.conf" smoke-wg | grep "ignored: PostUp"
+router=
+if "$client" on-demand smoke-wg | grep "Current network"; then
+	"$client" trust here; router=yes
+elif [[ $(uname) != Linux ]]; then
+	echo "FAILED: no network"; exit 1
+fi
 "$client" up smoke-wg | grep "Key exchange: *X25519 + PSK"
 web 10.98.0.1
+if [[ -n $router ]]; then # also behind a full tunnel
+	"$client" on-demand smoke-wg | grep "(trusted)" || { echo "FAILED: does not recognize the router"; exit 1; }
+	"$client" forget here; "$client" on-demand off
+fi
 sleep 5
 web 10.98.0.1
 status=$("$client" status); grep -q "State: *connected" <<<"$status"
 "$client" down; sleep 1
 if web 10.98.0.1 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+
+echo "export and import of the profiles"
+echo "not a good password" | "$client" export "$tmp/export.zip"
+if grep -q PrivateKey "$tmp/export.zip"; then echo "FAILED: not encrypted"; exit 1; fi
+"$client" remove smoke-wg
+if echo wrong | "$client" import "$tmp/export.zip"; then echo "FAILED: wrong password"; exit 1; fi
+echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/imported"
+echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/again"
+grep -q "Imported: smoke-wg" "$tmp/imported" && grep -q "Already there: 1" "$tmp/again" || { echo "FAILED: import"; exit 1; }
 "$client" remove smoke-wg
 if grep -q "refused.*wrong code" "$tmp/log" && grep -q "session ended (logout)" "$tmp/log"; then echo passed; else echo FAILED; exit 1; fi

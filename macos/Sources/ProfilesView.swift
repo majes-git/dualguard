@@ -24,6 +24,9 @@ struct ProfilesView: View {
                             .help(tr("Remove profile", "Profil entfernen"))
                             .disabled(selected == nil)
                         Spacer()
+                        Button(action: { model.exportProfiles() }) { Image(systemName: "square.and.arrow.up") }
+                            .help(tr("Export all profiles", "Alle Profile exportieren"))
+                            .disabled(model.status?.profiles.isEmpty != false)
                     }
                     .buttonStyle(.borderless)
                     .padding(8)
@@ -75,6 +78,7 @@ struct ProfilesView: View {
                         fields(name, active).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                onDemand(name).disabled(model.busy)
                 HStack {
                     Button(tr("Edit…", "Bearbeiten…")) {
                         model.load(name) { edited = EditedProfile(name: name, text: $0) }
@@ -107,8 +111,30 @@ struct ProfilesView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(tr("Import a profile (.dualguard or .conf).", "Importiere ein Profil (.dualguard oder .conf)."))
+                Text(tr("Import a profile (.dualguard, .conf or .zip).", "Importiere ein Profil (.dualguard, .conf oder .zip)."))
                 Button(tr("Import profile…", "Profil importieren…")) { model.importProfile() }
+            }
+        }
+    }
+
+    @ViewBuilder private func onDemand(_ name: String) -> some View {
+        let state = model.status?.onDemand
+        let choice: OnDemandChoice = state?.profile != name ? .off : state?.mode == "selected" ? .selected : .foreign
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(tr("Connect by itself:", "Selbst verbinden (On-Demand):"),
+                   selection: Binding(get: { choice }, set: { model.setOnDemand(name, $0) })) {
+                Text(tr("Off", "Aus")).tag(OnDemandChoice.off)
+                Text(tr("In other networks", "In fremden Netzen")).tag(OnDemandChoice.foreign)
+                Text(tr("Only in selected networks", "Nur in ausgewählten Netzen")).tag(OnDemandChoice.selected)
+            }
+            .fixedSize()
+            .help(tr("Starts with the next network. If the profile needs a second factor, DualGuard asks for it, and until then the traffic does not go through the VPN.",
+                     "Gilt ab dem nächsten Netz. Braucht das Profil einen zweiten Faktor, fragt DualGuard danach, und bis dahin geht der Verkehr am VPN vorbei."))
+            if choice != .off, state?.known == true, let network = state?.network {
+                Toggle(choice == .selected ? tr("Connect in the current network (\(network.name))", "Im aktuellen Netz verbinden (\(network.name))")
+                                           : tr("Trust the current network (\(network.name))", "Dem aktuellen Netz vertrauen (\(network.name))"),
+                       isOn: Binding(get: { (choice == .selected ? state?.selected : state?.trusted) == true },
+                                     set: { model.setListed(network, $0, selected: choice == .selected) }))
             }
         }
     }

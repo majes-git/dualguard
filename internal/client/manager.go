@@ -66,8 +66,12 @@ type Manager struct {
 	badSince time.Time
 	counted  bool // the history has the connection, but not its end
 
+	export  exportPermission
 	journal *journal
 	history *history
+
+	onDemand     *onDemand
+	stopOnDemand context.CancelFunc
 }
 
 // waitingLogin is a login that needs a signature from the user interface.
@@ -90,6 +94,10 @@ func NewManager(dir string) (*Manager, error) {
 	m := &Manager{dir: dir, state: ipc.Disconnected, journal: newJournal()}
 	m.history = loadHistory(m.historyPath())
 	m.createCommandsFile()
+	m.onDemand = loadOnDemand(m.onDemandPath())
+	var ctx context.Context
+	ctx, m.stopOnDemand = context.WithCancel(context.Background())
+	go m.runOnDemand(ctx)
 	return m, nil
 }
 
@@ -115,6 +123,9 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var credentials [][]byte
 	var ignored []string
 	var entries []ipc.LogEntry
+	var names []string
+	var archive []byte
+	var skipped int
 	switch req.Command {
 	case ipc.CmdStatus:
 	case ipc.CmdImport:
@@ -155,7 +166,18 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdDisconnect:
 		m.op.Lock()
 		m.disconnect(true, "disconnecting")
+		m.onDemand.stayQuiet()
 		m.op.Unlock()
+	case ipc.CmdOnDemand:
+		err = m.setOnDemand(req.Name, req.Mode, req.Allow)
+	case ipc.CmdTrust:
+		err = m.trust(req.Network, req.Name, req.Mode, req.Allow)
+	case ipc.CmdAllowExport:
+		err = m.allowExport(req)
+	case ipc.CmdExport:
+		archive, err = m.exportProfiles(req)
+	case ipc.CmdImportArchive:
+		names, ignored, skipped, err = m.importArchive(req)
 	case ipc.CmdLog:
 		entries = m.journal.after(req.After, req.Admin, req.Lang)
 	default:
@@ -181,6 +203,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	return &ipc.Response{
 		Error: translate(req.Lang, toIPC(err)), Status: st, Profile: lang.TranslateComments(req.Lang, string(profile)),
 		URL: page, Name: name, Ignored: ignored, Message: message, Credentials: credentials, Log: entries,
+		Names: names, Skipped: skipped, Archive: archive,
 	}
 }
 
@@ -202,7 +225,10 @@ func toIPC(err error) *ipc.Error {
 		return nil
 	}
 	var server *ServerError
+	var known *ipc.Error
 	switch {
+	case errors.As(err, &known):
+		return known
 	case errors.As(err, &server):
 		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter}
 	case errors.Is(err, ErrUnreachable):
@@ -285,6 +311,7 @@ func (m *Manager) edit(name, text string) error {
 		}
 	})
 	m.history.rename(name, p.Name)
+	m.onDemand.rename(name, p.Name)
 	return os.Remove(filepath.Join(m.dir, name+profileExt))
 }
 
@@ -309,9 +336,12 @@ func (m *Manager) allowLocalNetwork(name string, allow bool) error {
 	return nil
 }
 
+func (m *Manager) removeFile(name string) error {
+	return os.Remove(filepath.Join(m.dir, name+profileExt))
+}
+
 func (m *Manager) remove(name string) error {
-	path, err := m.path(name)
-	if err != nil {
+	if _, err := m.path(name); err != nil {
 		return err
 	}
 	m.op.Lock()
@@ -322,10 +352,12 @@ func (m *Manager) remove(name string) error {
 	if active {
 		m.disconnect(true, "disconnecting")
 	}
-	if err = os.Remove(path); os.IsNotExist(err) {
+	err := m.removeFile(name)
+	if os.IsNotExist(err) {
 		return noProfile(name)
 	}
 	m.history.remove(name)
+	m.onDemand.rename(name, "")
 	return err
 }
 
@@ -341,6 +373,7 @@ func (m *Manager) connect(name string, credential Credential) error {
 
 	// An old tunnel would carry the login traffic, so it has to go first.
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	return m.establish(p, name, credential)
 }
 
@@ -359,6 +392,7 @@ func (m *Manager) connectWithBrowser(name string) error {
 		return errors.New("a WireGuard server knows no passkeys, connect without one")
 	}
 	m.disconnect(true, newLogin)
+	m.onDemand.connects(name, false)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
 	login, err := startBrowserLogin(withSteps(context.Background(), m.steps(name)), p)
 	if err != nil {
@@ -712,6 +746,7 @@ func (m *Manager) countEnd(name string) {
 
 // Close removes the tunnel when the service stops.
 func (m *Manager) Close() {
+	m.stopOnDemand()
 	m.op.Lock()
 	defer m.op.Unlock()
 	m.disconnect(true, "disconnecting, because the service stops")
@@ -857,7 +892,7 @@ func (m *Manager) activeSteps() steps {
 func (m *Manager) status() *ipc.Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL, LastLog: m.journal.lastID()}
+	st := &ipc.Status{State: m.state, Profiles: m.profiles(), Notice: m.notice, LoginURL: m.loginURL, LastLog: m.journal.lastID(), OnDemand: m.onDemand.status()}
 	if m.state != ipc.Disconnected {
 		st.Active = m.name
 	}
