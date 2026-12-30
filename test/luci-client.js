@@ -84,15 +84,19 @@ async function code() { // a new one, because each works once
     await hardware.getByRole("button", { name: "Schlüssel ersetzen …" }).click();
     await press("Schlüssel erzeugen");
     await modal.getByText("Bestätige, dass sich das nicht rückgängig machen lässt.").waitFor();
-    await modal.locator("input[name=management]").fill("xyz");
-    await modal.locator("input[name=confirmed]").check();
-    await press("Schlüssel erzeugen");
-    await modal.getByText("Der Management-Key muss aus hexadezimalen Ziffern bestehen.").waitFor();
-    await modal.locator("input[name=management]").fill("00".repeat(24));
-    await press("Schlüssel erzeugen");
-    await page.getByText(/Der letzte Schlüssel wurde nicht erzeugt/).waitFor();
-    await shot("client-schluessel-fehler");
-    await hardware.getByRole("button", { name: "Schlüssel ersetzen …" }).click();
+    if (await modal.locator("input[name=management]").count()) { // a YubiKey
+      await modal.locator("input[name=management]").fill("xyz");
+      await modal.locator("input[name=confirmed]").check();
+      await press("Schlüssel erzeugen");
+      await modal.getByText("Der Management-Key muss aus hexadezimalen Ziffern bestehen.").waitFor();
+      await modal.locator("input[name=management]").fill("00".repeat(24));
+      await press("Schlüssel erzeugen");
+      await page.getByText(/Der letzte Schlüssel wurde nicht erzeugt/).waitFor();
+      await shot("client-schluessel-fehler");
+      await hardware.getByRole("button", { name: "Schlüssel ersetzen …" }).click();
+    } else {
+      await modal.getByText(/entsteht im TPM/).waitFor();
+    }
     await modal.locator("input[name=confirmed]").check();
     await shot("client-schluessel");
     await press("Schlüssel erzeugen");
