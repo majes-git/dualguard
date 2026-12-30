@@ -158,7 +158,7 @@ func (a *app) addHello() {
 
 // registerKey asks for a new code until it is right or the user gives up.
 func (a *app) registerKey(req *ipc.Request, problem string, done func()) {
-	code, _, ok := a.askCode(tr("New code from the authenticator app:", "Neuer Code aus der Authenticator-App:"), tr("Continue", "Weiter"), problem, false)
+	code, _, ok := a.askCode(tr("New code from the authenticator app:", "Neuer Code aus der Authenticator-App:"), tr("Continue", "Weiter"), problem)
 	if !ok {
 		return
 	}

@@ -59,7 +59,15 @@ refused "already" add
 refused "PIN is wrong" up 654321
 up | grep "connected"
 curl --noproxy '*' -sS --max-time 3 http://10.99.0.1/ | grep hello
+
+echo "the user removes the key"
+reset() { "$client" reset-2fa "$@"; }
+refused "code is wrong" reset --code 000000
+refused "PIN is wrong" reset --security-key <<<654321
+reset --security-key <<<123456 | grep "Removed: security keys"
+refused "nor a security key is set up" reset --security-key
 "$client" down
+refused "does not know this security key" up
 
 echo "the program that the app on macOS uses"
 helper() { "$client" security-key-helper <<<"$1" | tee /dev/stderr; }

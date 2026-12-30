@@ -41,15 +41,9 @@ func upWithSecurityKey(name string) error {
 	if err != nil {
 		return err
 	}
-	var a *fido.Assertion
-	err = withSecurityKey(func(k securityKey) (err error) {
-		a, err = k.Login(ctx, &fido.Request{
-			RPID: fido.RPID, Challenge: biometric.SecurityKeyChallenge(resp.Message), Allow: resp.Credentials,
-		})
-		return err
-	})
+	a, err := signWithSecurityKey(ctx, resp)
 	if err != nil {
-		return translated(err)
+		return err
 	}
 	resp, err = exchange(&ipc.Request{
 		Command: ipc.CmdConnect, Name: name, Credential: a.Credential, AuthData: a.AuthData, Signature: a.Signature,
@@ -96,6 +90,63 @@ func addSecurityKey(args []string) error {
 			"Der Sicherheitsschlüssel ist eingerichtet. Verbinde dich mit: dualguard up %s --security-key\n"), profile)
 		return nil
 	})
+}
+
+// resetTwoFactor removes the keys of the connected profile from the server. A new code
+// or one of the security keys confirms it.
+func resetTwoFactor(args []string) error {
+	flags := flag.NewFlagSet("reset-2fa", flag.ContinueOnError)
+	code := flags.String("code", "", "")
+	withKey := flags.Bool("security-key", false, "")
+	if err := parseFlags(flags, args); err != nil {
+		return err
+	}
+	st, err := call(&ipc.Request{Command: ipc.CmdStatus})
+	if err != nil {
+		return err
+	}
+	if st.State != ipc.Connected {
+		return errors.New(tr("connect with a code first", "verbinde dich zuerst mit einem Code"))
+	}
+	if len(st.Keys) == 0 {
+		return errors.New(tr("neither Touch ID, Windows Hello nor a security key is set up for this profile",
+			"für dieses Profil sind weder Touch ID, Windows Hello noch ein Sicherheitsschlüssel eingerichtet"))
+	}
+	reset := func(req *ipc.Request) error {
+		req.Command = ipc.CmdReset
+		if _, err := exchange(req); err != nil {
+			return err
+		}
+		fmt.Printf(tr("Removed: %s. Connect with a code from now on.\n", "Entfernt: %s. Verbinde dich ab jetzt mit einem Code.\n"), ipc.KeyNames(st.Keys))
+		return nil
+	}
+	if !*withKey {
+		return withCode(tr("New code for ", "Neuer Code für ")+st.Active, *code, func(code string) error {
+			return reset(&ipc.Request{Code: code})
+		})
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	resp, err := exchange(&ipc.Request{Command: ipc.CmdStartReset})
+	if err != nil {
+		return err
+	}
+	a, err := signWithSecurityKey(ctx, resp)
+	if err != nil {
+		return err
+	}
+	return reset(&ipc.Request{Credential: a.Credential, AuthData: a.AuthData, Signature: a.Signature})
+}
+
+// signWithSecurityKey signs the message in a response of the service.
+func signWithSecurityKey(ctx context.Context, resp *ipc.Response) (a *fido.Assertion, err error) {
+	err = withSecurityKey(func(k securityKey) (err error) {
+		a, err = k.Login(ctx, &fido.Request{
+			RPID: fido.RPID, Challenge: biometric.SecurityKeyChallenge(resp.Message), Allow: resp.Credentials,
+		})
+		return err
+	})
+	return a, translated(err)
 }
 
 type securityKey interface {
