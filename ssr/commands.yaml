@@ -17,6 +17,25 @@ dualguard-check:
     text:
       script:
         path: /usr/local/libexec/dualguard/dualguard-check
+dualguard-add:
+  brief: Add a VPN user and show the profile and the TOTP secret once
+  context:
+    type: full
+    allow_router_all: false
+    allow_node_all: false
+    router_default_all: false
+    allow_conductor_target: false
+  arguments:
+    - name: user-name
+      brief: Name of the new VPN user
+      type: positional
+  authorize:
+    capability: config-write
+    resource: 128t:/authority/router/{router}/dualguard
+  execution:
+    text:
+      script:
+        path: /usr/local/libexec/dualguard/dualguard-add
 dualguard-log:
   brief: Show the last logins and errors of a VPN user on this node
   context:

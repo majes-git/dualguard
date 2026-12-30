@@ -132,6 +132,14 @@ says "has no keys" 2fa --user-name alice
 says "Failed: " 2fa-remove --user-name alice --key-id all
 says "Failed: .*nobody" disable --user-name nobody
 says "Failed: user-name is not valid" log --user-name=--lines
+
+says "Added carol with address" add --user-name carol
+secret=$(sed -n 's/^Secret: *//p' "$tmp/out")
+[[ $secret ]] && in_one grep -q "$secret" /etc/dualguard/server.conf || fail "wrong TOTP secret"
+grep -q "secret=$secret" "$tmp/out" && grep -q '^PrivateKey = ' "$tmp/out" && grep -q '██████████████' "$tmp/out" || { cat "$tmp/out"; fail "the access is incomplete"; }
+in_one sh -c '! find / -xdev -name "carol*" | grep .' || fail "the profile is still on the router"
+says "Failed: .*carol.*exists" add --user-name carol
+in_one dualguard-server user remove carol >/dev/null
 says "Failed: user-name is not valid" kick --user-name 'a;b'
 
 # A router without the package of the conductor gets the description of the commands from Salt.
