@@ -67,6 +67,18 @@ const (
 	// with one of these keys. Inside a session, TypeBiometric returns the
 	// challenge for that and needs the token.
 	TypeReset = "reset"
+
+	// TypeWatch tells the client when its session ends. It needs a session. The
+	// server answers at once with an empty Response and keeps the connection. If it
+	// ends the session, it sends another one with ErrNoSession and waits a moment
+	// for the client to close the connection, before nothing gets through the tunnel
+	// anymore. Older servers answer with ErrBadRequest.
+	TypeWatch = "watch"
+
+	// TypeCheck asks through the login tunnel whether a session still exists, for
+	// the case that this message was lost. The answer is empty or ErrNoSession, or
+	// ErrBadRequest from older servers.
+	TypeCheck = "check"
 )
 
 // Error codes of a Response.
@@ -93,7 +105,7 @@ type Request struct {
 	Proof            []byte `json:"proof,omitempty"`             // login with a passkey, instead of the code
 	Callback         string `json:"callback,omitempty"`          // passkey, port and path of the client on 127.0.0.1
 	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
-	Token            []byte `json:"token,omitempty"`             // renew, logout, register, register_biometric, reset, biometric in a session
+	Token            []byte `json:"token,omitempty"`             // renew, logout, watch, check, register, register_biometric, reset, biometric in a session
 	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
@@ -114,6 +126,7 @@ type Response struct {
 	// administrator does not allow this second factor. It is no code of its own,
 	// because clients ask for another factor after these.
 	Forbidden   bool     `json:"forbidden,omitempty"`
+	Kicked      bool     `json:"kicked,omitempty"`      // with ErrNoSession: the administrator has ended the session
 	Time        int64    `json:"time,omitempty"`        // clock of the server, with ErrWrongCode
 	Ciphertext  []byte   `json:"ciphertext,omitempty"`  // ML-KEM
 	URL         string   `json:"url,omitempty"`         // passkey, register; page for the browser

@@ -197,6 +197,8 @@ wait_for 70 "the key is refused" register # the first new code
 for n in 1 2; do wait_for 5 "the key is missing on server $n" grep -q public_key "$tmp/$n/state/biometrics.json"; done
 manage 1 kick pair
 wait_for 5 "the session does not end on the other server" disconnected 2 pair
+ended() { "$bin/dualguard" status | grep "State: *login required"; }
+wait_for 5 "the client on the other server does not notice" ended
 use 1
 "$bin/biometric" "$tmp/biometric" up pair
 wait_for 5 "the session is missing" connected 2 pair

@@ -286,8 +286,8 @@ step "the server ends the session"
 reconnect
 manage kick router
 wait_for 20 grep -q 'session ended (ended by administrator)' "$tmp/server.log"
-# WireGuard tells the client only by its missing handshakes, after more than 3 minutes
-wait_for 300 again "$before"
+# The server tells the client at once
+wait_for 20 again "$before"
 wait_for 20 office
 fi
 

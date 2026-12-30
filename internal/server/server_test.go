@@ -10,8 +10,10 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -1035,5 +1037,80 @@ func TestWireGuardDevice(t *testing.T) {
 	}
 	if status()["phone"].Connected {
 		t.Error("the former device is still admitted")
+	}
+}
+
+func TestWatch(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42190)
+	s := e.login()
+	n := e.tunnel(s, s.PresharedKey)
+	watch := func(token []byte) (net.Conn, *json.Decoder, *proto.Response) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		c := must[net.Conn](n.Dial(ctx, netip.AddrPortFrom(s.Service, proto.Port)))
+		c.SetDeadline(time.Now().Add(8 * time.Second))
+		if err := proto.WriteMessage(c, &proto.Request{Version: proto.Version, Type: proto.TypeWatch, Token: token}); err != nil {
+			t.Fatal(err)
+		}
+		var resp proto.Response
+		d := json.NewDecoder(c)
+		if err := d.Decode(&resp); err != nil {
+			t.Fatal(err)
+		}
+		return c, d, &resp
+	}
+	check := func() string {
+		t.Helper()
+		login := must(wg.NewNetstack([]netip.Addr{proto.LoginAddr(e.profile.PrivateKey.PublicKey())}, proto.LoginMTU, e.profile.PrivateKey, 0))
+		defer login.Close()
+		if err := login.SetPeer(&wg.Peer{
+			PublicKey: e.profile.ServerKey, PresharedKey: e.profile.PresharedKey, Endpoint: netip.MustParseAddrPort(e.profile.Endpoint),
+			AllowedIPs: []netip.Prefix{netip.MustParsePrefix("::/0")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return must(request(login, proto.LoginServerAddr, &proto.Request{Type: proto.TypeCheck, Token: s.Token}))
+	}
+	peer := func() bool {
+		_, ok := must(e.data.Device().Stats())[s.PrivateKey.PublicKey()]
+		return ok
+	}
+
+	if _, _, resp := watch(make([]byte, 32)); resp.Error != proto.ErrNoSession {
+		t.Errorf("wrong token: %+v", resp)
+	}
+	old, oldMessages, _ := watch(s.Token)
+	defer old.Close()
+	c, messages, resp := watch(s.Token)
+	if resp.Error != "" {
+		t.Fatalf("watch: %+v", resp)
+	}
+	var end proto.Response
+	if err := oldMessages.Decode(&end); err == nil {
+		t.Error("the first connection still exists")
+	}
+	if got := must(request(n, s.Service, &proto.Request{Type: proto.TypeSecurityKeys, Token: s.Token})); got != "" {
+		t.Errorf("another request while the client waits: %q", got)
+	}
+	if got := check(); got != "" {
+		t.Errorf("check of a session: %q", got)
+	}
+
+	if err := e.server.Kick("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := messages.Decode(&end); err != nil || end.Error != proto.ErrNoSession || !end.Kicked {
+		t.Errorf("end of the session: %+v, %v", end, err)
+	}
+	// Without a confirmation, too, the peer has to go.
+	time.Sleep(1500 * time.Millisecond)
+	if peer() {
+		t.Error("the client is still in the tunnel")
+	}
+	c.Close()
+	if got := check(); got != proto.ErrNoSession {
+		t.Errorf("check after the end: %q", got)
 	}
 }

@@ -5,7 +5,9 @@
 // passkeys without TLS and prints a link that adds one for the first user. With
 // Fallback it offers the VPN over TLS instead. With
 // -wireguard it is a common WireGuard server on 10.98.0.1 without a login, and
-// writes a configuration for its client to that file.
+// writes a configuration for its client to that file. If a file with the name of the
+// configuration and .kick appears, it ends the session of the first user. With
+// "silent" in the file, the client gets no message about that.
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/biometric"
@@ -81,7 +84,26 @@ func main() {
 	service, err := n.Listen(proto.Port)
 	check(err)
 	go s.ServeTunnel(service)
+	go kick(s, n, c.Users[0].Name, *config+".kick")
 	serveWeb(n)
+}
+
+func kick(s *server.Server, n *wg.Netstack, name, file string) {
+	for ; ; time.Sleep(100 * time.Millisecond) {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(string(data)) == "silent" {
+			peers, err := n.Device().Stats()
+			check(err)
+			for key := range peers {
+				check(n.RemovePeer(key))
+			}
+		}
+		log.Printf("kick: %v", s.Kick(name))
+		os.Remove(file)
+	}
 }
 
 func serveWireGuard(file, endpoint string) {

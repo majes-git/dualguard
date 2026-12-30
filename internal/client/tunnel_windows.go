@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/wg"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -29,6 +31,8 @@ const (
 	serviceTimeout    = 40 * time.Second
 	localNetworkFile  = "local-network" // exists while the local network is allowed
 	pathFile          = "path.json"     // for the tunnel service, exists if it may use TLS
+	checkFile         = "check.json"    // asks the tunnel service, see checkSession
+	checkedFile       = "checked.json"  // its answer
 )
 
 // DataDir returns the directory for profiles, logs and the tunnel
@@ -73,6 +77,7 @@ func RunTunnelService(configPath string) error {
 	wgtunnel.UseFixedGUIDInsteadOfDeterministic = true
 	dir := filepath.Dir(configPath)
 	go watchLocalNetwork(filepath.Join(dir, localNetworkFile))
+	go answerChecks(dir)
 	// The filters of the tunnel only let this process reach the server.
 	if data, err := os.ReadFile(filepath.Join(dir, pathFile)); err == nil {
 		var w struct {
@@ -110,8 +115,92 @@ func cleanUp() {
 	}
 	if dir, err := DataDir(); err == nil {
 		os.Remove(filepath.Join(dir, tunnelName+".conf"))
-		os.Remove(filepath.Join(dir, pathFile))
+		for _, name := range []string{pathFile, checkFile, checkedFile} {
+			os.Remove(filepath.Join(dir, name))
+		}
 	}
+}
+
+// sessionCheck is the content of checkFile, and of checkedFile without the path.
+type sessionCheck struct {
+	ID    string
+	Path  *path  `json:",omitempty"`
+	Token []byte `json:",omitempty"`
+	Ended bool
+	Error string
+}
+
+// checkSession lets the tunnel service ask, because the filters of the tunnel only
+// let that process reach the server.
+func (t *windowsTunnel) checkSession(ctx context.Context, w *path, token []byte) error {
+	dir := filepath.Dir(t.configPath)
+	question := sessionCheck{ID: rand.Text(), Path: w, Token: token}
+	if err := replaceJSON(filepath.Join(dir, checkFile), question); err != nil {
+		return err
+	}
+	defer os.Remove(filepath.Join(dir, checkFile))
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout+5*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+		var answer sessionCheck
+		if readJSON(filepath.Join(dir, checkedFile), &answer) != nil || answer.ID != question.ID {
+			continue
+		}
+		os.Remove(filepath.Join(dir, checkedFile))
+		switch {
+		case answer.Ended:
+			return &ServerError{Code: proto.ErrNoSession}
+		case answer.Error != "":
+			return errors.New(answer.Error)
+		}
+		return nil
+	}
+}
+
+// answerChecks runs in the tunnel service.
+func answerChecks(dir string) {
+	last := ""
+	for ; ; time.Sleep(500 * time.Millisecond) {
+		var c sessionCheck
+		if readJSON(filepath.Join(dir, checkFile), &c) != nil || c.Path == nil || c.ID == last {
+			continue
+		}
+		last = c.ID
+		answer := sessionCheck{ID: c.ID}
+		if err := c.Path.checkSession(context.Background(), c.Token); err != nil {
+			var refused *ServerError
+			answer.Ended = errors.As(err, &refused) && refused.Code == proto.ErrNoSession
+			answer.Error = err.Error()
+		}
+		if err := replaceJSON(filepath.Join(dir, checkedFile), answer); err != nil {
+			log.Printf("checking the session: %v", err)
+		}
+	}
+}
+
+func readJSON(file string, v any) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+// replaceJSON never shows a part of the file to the other process.
+func replaceJSON(file string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file+".new", data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(file+".new", file)
 }
 
 func newTunnel(c *tunnelConfig) (_ tunnel, err error) {

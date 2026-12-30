@@ -133,9 +133,7 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 		}
 		if other.Ended {
 			if u.session != nil {
-				if err := s.dev.RemovePeer(u.session.publicKey); err != nil {
-					log.Printf("%s: removing peer: %v", u.Name, err)
-				}
+				s.dismiss(u, endedByPeer)
 				u.session = nil
 			}
 			s.ended[other.User], changed = other.Updated, true
@@ -150,7 +148,7 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 		}
 		var err error
 		if u.session != nil && u.session.publicKey == next.publicKey {
-			next.endpoint = u.session.endpoint
+			next.endpoint, next.watcher = u.session.endpoint, u.session.watcher
 			// The client has renewed its key there, so it needs a new handshake
 			// to come back.
 			if stats, err := s.dev.Stats(); err == nil {
@@ -160,7 +158,7 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 			err = s.dev.SetPresharedKey(next.publicKey, next.presharedKey)
 		} else {
 			if u.session != nil {
-				err = s.dev.RemovePeer(u.session.publicKey)
+				s.dismiss(u, newLogin)
 			}
 			if err == nil {
 				err = s.dev.SetPeer(next.peer(u, 0))
