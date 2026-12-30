@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -60,6 +61,7 @@ type Manager struct {
 	notice   *ipc.Error         // why a login is required or has failed
 	loginURL string             // page for the browser
 	waiting  *waitingLogin      // for a signature, may be nil
+	reset    *waitingReset      // the same for the removal of the keys
 	checked  time.Time
 	badSince time.Time
 	counted  bool // the history has the connection, but not its end
@@ -76,6 +78,12 @@ type Manager struct {
 type waitingLogin struct {
 	profile string
 	login   *BiometricLogin
+}
+
+// waitingReset belongs to one session.
+type waitingReset struct {
+	session *Session
+	reset   *Reset
 }
 
 func NewManager(dir string) (*Manager, error) {
@@ -145,6 +153,10 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 		credentials, err = m.securityKeys()
 	case ipc.CmdRegisterBiometric:
 		err = m.registerBiometric(req)
+	case ipc.CmdStartReset:
+		message, credentials, err = m.startReset(req.Key)
+	case ipc.CmdReset:
+		err = m.resetSecondFactor(req)
 	case ipc.CmdPasskey:
 		err = m.connectWithBrowser(req.Name)
 	case ipc.CmdRegister:
@@ -218,7 +230,7 @@ func toIPC(err error) *ipc.Error {
 	case errors.As(err, &known):
 		return known
 	case errors.As(err, &server):
-		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter}
+		return &ipc.Error{Code: server.Code, Message: err.Error(), RetryAfter: server.RetryAfter, Forbidden: server.Forbidden}
 	case errors.Is(err, ErrUnreachable):
 		return &ipc.Error{Code: ipc.ErrUnreachable, Message: err.Error()}
 	}
@@ -478,10 +490,58 @@ func (m *Manager) registerBiometric(req *ipc.Request) error {
 	if err != nil {
 		return err
 	}
-	return session.RegisterBiometric(context.Background(), &proto.Request{
+	err = session.RegisterBiometric(context.Background(), &proto.Request{
 		Code: cleanCode(req.Code), KeyKind: req.KeyKind, BiometricKey: req.Key, Credential: req.Credential, Device: req.Device,
 		Attestation: req.Attestation, AttestationChain: req.AttestationChain,
 	})
+	if err == nil {
+		m.set(func() {
+			if !slices.Contains(session.Keys, req.KeyKind) {
+				session.Keys = append(slices.Clone(session.Keys), req.KeyKind)
+			}
+		})
+	}
+	return err
+}
+
+// startReset returns what the user interface has to sign to remove the keys, as
+// startBiometricLogin does for a login.
+func (m *Manager) startReset(key []byte) (message []byte, credentials [][]byte, err error) {
+	session, err := m.loggedIn()
+	if err != nil {
+		return nil, nil, err
+	}
+	reset, err := session.StartReset(context.Background(), key)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.set(func() { m.reset = &waitingReset{session, reset} })
+	return reset.Message, reset.Credentials, nil
+}
+
+// resetSecondFactor removes the biometric keys and security keys of the user, after
+// a signature or a new code.
+func (m *Manager) resetSecondFactor(req *ipc.Request) error {
+	session, err := m.loggedIn()
+	if err != nil {
+		return err
+	}
+	if len(req.Signature) > 0 {
+		var waiting *waitingReset
+		m.set(func() { waiting, m.reset = m.reset, nil })
+		if waiting == nil || waiting.session != session {
+			return errors.New("no reset waits for this signature")
+		}
+		err = session.ResetWithSignature(context.Background(), waiting.reset, req.Signature, req.Credential, req.AuthData)
+	} else {
+		err = session.ResetWithCode(context.Background(), cleanCode(req.Code))
+	}
+	if err != nil {
+		return err
+	}
+	m.set(func() { session.Keys = nil })
+	m.activeSteps().info("Touch ID, Windows Hello and security keys are removed from the server for this profile")
+	return nil
 }
 
 // register asks the server through the tunnel for a page that adds a passkey.
@@ -648,7 +708,7 @@ func (m *Manager) disconnect(logout bool, reason string) {
 			m.stop()
 		}
 		logout = logout && s != nil && m.state == ipc.Connected
-		m.state, m.notice, m.loginURL, m.stop, m.waiting = ipc.Disconnected, nil, "", nil, nil
+		m.state, m.notice, m.loginURL, m.stop, m.waiting, m.reset = ipc.Disconnected, nil, "", nil, nil, nil
 		m.tunnel, m.session, m.config, m.hooks = nil, nil, nil, nil
 	})
 	steps := m.steps(name)
@@ -858,6 +918,9 @@ func (m *Manager) status() *ipc.Status {
 			st.Register = s.Session.Register && m.state == ipc.Connected
 			if m.state == ipc.Connected {
 				st.Biometrics = s.Biometrics
+				if s.Session.Reset {
+					st.Keys = s.Keys
+				}
 			}
 			st.Routes = texts(s.Routes)
 		}

@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let new = NSWindow(contentViewController: NSHostingController(rootView: ProfilesView(model: model)))
             new.title = appTitle
             new.isReleasedWhenClosed = false
-            new.setContentSize(NSSize(width: 760, height: UserDefaults.standard.bool(forKey: "showLog") ? 490 + LogView.height : 490))
+            new.setContentSize(NSSize(width: 800, height: UserDefaults.standard.bool(forKey: "showLog") ? 490 + LogView.height : 490))
             new.center()
             window = new
         }

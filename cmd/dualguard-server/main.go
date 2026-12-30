@@ -41,6 +41,11 @@ const usage = `Usage: dualguard-server COMMAND
   user biometrics NAME [--remove ID|all]
                          list the keys for Touch ID, Windows Hello and
                          security keys, or delete one or all of them
+  user 2fa NAME [--forbid LIST] [--allow LIST]
+                         show or change the second factors that the user may not
+                         use, or may use although Forbid2FA in [Server] forbids
+                         them: passkey, touch_id, windows_hello, security_key.
+                         "none" removes the rule
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
@@ -150,6 +155,9 @@ func command(name string, args []string) error {
 			}
 			return biometrics(args[1], remove)
 		}
+		if len(args) >= 2 && args[0] == "2fa" {
+			return userFactors(args[1], args[2:])
+		}
 		if len(args) >= 2 && args[0] == "add" {
 			return addUser(args[1], args[2:])
 		}
@@ -256,6 +264,9 @@ SessionLifetime = 12h
 # Windows Hello needs a key in the TPM, and the TPM has to prove that. With "no",
 # computers without such a proof can also use it.
 #RequireTPM = yes
+# Second factors that nobody may use, except for users with Allow2FA. TOTP always
+# stays, because setting up the others takes a code.
+#Forbid2FA = passkey, touch_id, windows_hello, security_key
 # REST API for the users and for a standby server. It needs a certificate.
 #APIListen = :8444
 #APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
@@ -360,7 +371,7 @@ func addUser(name string, args []string) error {
 	if _, err := os.Stat(*out); err == nil {
 		return fmt.Errorf("%s already exists", *out)
 	}
-	u, err := createUser(name, addresses, second, false)
+	u, err := createUser(name, addresses, second, factorRules{}, false)
 	if err != nil {
 		return err
 	}
@@ -441,6 +452,62 @@ func resetCredentials(name string, args []string) error {
 		fmt.Printf("%s is still disabled. \"dualguard-server user enable %[1]s\" lets the user in.\n", name)
 	}
 	return reloadErr
+}
+
+// userFactors shows or changes which second factors a user may use.
+func userFactors(name string, args []string) error {
+	flags := flag.NewFlagSet("user 2fa", flag.ExitOnError)
+	texts := [2]*string{flags.String("forbid", "", "list of second factors, or none"), flags.String("allow", "", "list of second factors, or none")}
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	var lists [2][]string
+	for i, text := range texts {
+		if *text == "" {
+			continue
+		}
+		var names []string
+		if *text != "none" {
+			names = strings.FieldsFunc(*text, func(r rune) bool { return r == ',' || r == ' ' })
+		}
+		var err error
+		if lists[i], err = parseFactors(names); err != nil {
+			return err
+		}
+	}
+	changed := lists[0] != nil || lists[1] != nil
+	if changed {
+		if err := setUserFactors(name, lists[0], lists[1]); err != nil {
+			return err
+		}
+	}
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(c.Users, func(u *conf.User) bool { return u.Name == name })
+	if i < 0 {
+		return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+	}
+	u := c.Users[i]
+	if u.WireGuard {
+		return fmt.Errorf("user %q: %w", name, server.ErrDevice)
+	}
+	for _, f := range conf.Factors {
+		state, reason := "allowed", ""
+		if u.Forbids(f, c.Forbid) {
+			state = "forbidden"
+		}
+		if slices.Contains(u.Forbid, f) || slices.Contains(u.Allow, f) {
+			reason = " (rule of this user)"
+		}
+		fmt.Printf("%-14s %s%s\n", f, state, reason)
+	}
+	if changed {
+		return reloadIfRunning()
+	}
+	return nil
 }
 
 // profileFile returns the usual name of the file with a profile.

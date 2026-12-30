@@ -33,9 +33,11 @@ struct ServiceError: Decodable, Error, Equatable {
     var code: String
     var message: String
     var retryAfter: Int?
+    /// The administrator does not allow this second factor.
+    var forbidden: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case code, message
+        case code, message, forbidden
         case retryAfter = "retry_after"
     }
 
@@ -101,12 +103,13 @@ struct Status: Decodable, Equatable {
     var expires: Int64?
     var register: Bool?
     var biometrics: [String]?
+    var keys: [String]?
     var lastHandshake: Int64?
     var rx: UInt64
     var tx: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, rx, tx
+        case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, keys, rx, tx
         case keyExchange = "key_exchange"
         case onDemand = "on_demand"
         case loginURL = "login_url"

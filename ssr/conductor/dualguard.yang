@@ -214,6 +214,19 @@ module dualguard {
                       client chooses.";
                 }
 
+                leaf-list forbid-2fa {
+                    type enumeration {
+                        enum passkey;
+                        enum touch-id;
+                        enum windows-hello;
+                        enum security-key;
+                    }
+                    description
+                      "Second factors that users may not use, except for those with
+                      a rule of their own in the REST API. Codes from an
+                      authenticator app are always possible.";
+                }
+
                 leaf session-lifetime {
                     type uint32 {
                         range "1..8760";

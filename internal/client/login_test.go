@@ -1,6 +1,7 @@
 package client
 
 import (
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -69,5 +70,34 @@ func TestCandidates(t *testing.T) {
 		if text := strings.Join(texts(got), " "); text != test.want {
 			t.Errorf("%s: got %s, want %s", test.name, text, test.want)
 		}
+	}
+}
+
+// One of two servers may be older than the one that the client has logged in to.
+func TestResetNamesOldServer(t *testing.T) {
+	loopback := netip.MustParseAddr("127.0.0.1")
+	l, err := net.Listen("tcp", netip.AddrPortFrom(loopback, proto.Port).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			var req proto.Request
+			proto.ReadMessage(c, &req)
+			proto.WriteMessage(c, &proto.Response{Error: proto.ErrBadRequest})
+			c.Close()
+		}
+	}()
+	s := &Session{Session: proto.Session{Service: loopback, Reset: true}}
+	if _, err := s.StartReset(t.Context(), []byte("key")); err != errOldServer {
+		t.Errorf("start: %v", err)
+	}
+	if err := s.ResetWithCode(t.Context(), "123456"); err != errOldServer {
+		t.Errorf("code: %v", err)
 	}
 }

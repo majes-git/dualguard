@@ -67,6 +67,23 @@
       ]
     },
     {
+      "id": "dualguard.forbid-2fa",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.forbid-2fa",
+          "label": "Forbidden Second Factors",
+          "columnLabels": [
+            {
+              "id": "forbid-2fa",
+              "label": "Second Factor"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "dualguard.api-access",
       "title": null,
       "type": "list-table",

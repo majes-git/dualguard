@@ -41,10 +41,11 @@ var errNoHandshake = fmt.Errorf("%w", ErrUnreachable)
 type ServerError struct {
 	Code       string // see package proto, or ErrClock
 	RetryAfter int    // seconds
+	Forbidden  bool   // the administrator does not allow this second factor
 }
 
 func loginError(resp *proto.Response, now time.Time) *ServerError {
-	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter}
+	e := &ServerError{Code: resp.Error, RetryAfter: resp.RetryAfter, Forbidden: resp.Forbidden}
 	if e.Code == proto.ErrWrongCode && resp.Time != 0 && now.Sub(time.Unix(resp.Time, 0)).Abs() >= maxClockSkew {
 		e.Code = ErrClock
 	}
@@ -52,6 +53,9 @@ func loginError(resp *proto.Response, now time.Time) *ServerError {
 }
 
 func (e *ServerError) Error() string {
+	if e.Forbidden {
+		return "the administrator does not allow this second factor for this profile"
+	}
 	switch e.Code {
 	case proto.ErrWrongCode:
 		return "the code is wrong"
@@ -496,6 +500,73 @@ func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) err
 	}
 	req.Type = proto.TypeRegisterBiometric
 	_, err := s.request(ctx, req)
+	return err
+}
+
+// Reset waits for the signature that confirms the removal of the keys.
+type Reset struct {
+	Message     []byte   // to be signed
+	Credentials [][]byte // the security keys that can do that
+	key         []byte
+	challenge   []byte
+}
+
+var errNoReset = errors.New("the server does not let this profile reset its second factor, ask your administrator")
+
+// errOldServer appears if one of two servers is older than the one of the login.
+var errOldServer = errors.New("the server that answers now is too old to reset the second factor, all servers need the same version")
+
+// requestReset sends a request that older servers answer with ErrBadRequest.
+func (s *Session) requestReset(ctx context.Context, req *proto.Request) (*proto.Response, error) {
+	resp, err := s.request(ctx, req)
+	var refused *ServerError
+	if errors.As(err, &refused) && refused.Code == proto.ErrBadRequest {
+		return nil, errOldServer
+	}
+	return resp, err
+}
+
+// StartReset prepares the confirmation with a key of this computer, or without one
+// with a security key.
+func (s *Session) StartReset(ctx context.Context, key []byte) (*Reset, error) {
+	if !s.Session.Reset {
+		return nil, errNoReset
+	}
+	req := &proto.Request{Type: proto.TypeBiometric, BiometricKey: key}
+	if len(key) == 0 {
+		req.KeyKind = biometric.SecurityKey
+	}
+	resp, err := s.requestReset(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if len(resp.Challenge) == 0 || len(key) == 0 && len(resp.Credentials) == 0 {
+		return nil, errors.New("invalid response from the server")
+	}
+	return &Reset{
+		key: key, challenge: resp.Challenge, Credentials: resp.Credentials,
+		Message: proto.ResetMessage(resp.Challenge, s.Path.ServerKey, s.Path.LoginKey.PublicKey(), s.Token),
+	}, nil
+}
+
+// ResetWithCode removes all biometric keys and security keys of the user.
+func (s *Session) ResetWithCode(ctx context.Context, code string) error {
+	return s.reset(ctx, &proto.Request{Code: code})
+}
+
+// ResetWithSignature does the same. A security key also has an ID and its own data.
+func (s *Session) ResetWithSignature(ctx context.Context, r *Reset, signature, keyID, authData []byte) error {
+	return s.reset(ctx, &proto.Request{
+		BiometricKey: r.key, Challenge: r.challenge, Signature: signature, Credential: keyID, AuthData: authData,
+	})
+}
+
+func (s *Session) reset(ctx context.Context, req *proto.Request) error {
+	if !s.Session.Reset {
+		return errNoReset
+	}
+	req.Type = proto.TypeReset
+	_, err := s.requestReset(ctx, req)
 	return err
 }
 

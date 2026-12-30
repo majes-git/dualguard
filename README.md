@@ -76,6 +76,7 @@ Die Benutzer melden sich danach neu an, ihre Profile bleiben gleich. Nur [WireGu
 | `Routes`, `DNS`, `MTU` | | Erhält der Client bei der Anmeldung. Ist `DNS` gesetzt, beantwortet es alle Anfragen |
 | `WebURL`, `WebListen`, `WebTLS` | | Siehe „Passkeys“ |
 | `RequireTPM` | `yes` | Siehe „Touch ID und Windows Hello ohne Browser“ |
+| `Forbid2FA` | | Siehe „Zweite Faktoren verbieten“ |
 | `Fallback` | `no` | Siehe „VPN über TLS“ |
 | `ClientCommands` | `no` | `yes` erlaubt den Clients eigene Skripte, siehe [Skripte beim Verbinden](#skripte-beim-verbinden) |
 | `ClientMetric` | | Metrik des Tunnels auf Windows-Clients, 1 bis 9999, siehe [Metrik unter Windows](#metrik-unter-windows) |
@@ -83,7 +84,7 @@ Die Benutzer melden sich danach neu an, ihre Profile bleiben gleich. Nur [WireGu
 | `UIListen`, `UITLS` | | Siehe „Management-UI“ |
 | `PostUp`, `PostDown` | | Shell-Befehle, `%i` ist die Schnittstelle |
 
-`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI und `RequireTPM`. Andere Änderungen brauchen einen Neustart.
+`reload` übernimmt nur Benutzer, API-Tokens, den Zugang zur Management-UI, `RequireTPM` und `Forbid2FA`. Andere Änderungen brauchen einen Neustart.
 
 `config` zeigt die Konfiguration, mit der der laufende Server arbeitet, im Format der `server.conf`. Darin stehen auch die Einstellungen aus `local.conf` und alle Vorgaben. Änderungen, die noch einen Neustart brauchen, erscheinen noch nicht. Statt der Schlüssel, TOTP-Geheimnisse und Hashes steht dort `(hidden)`, `config --secrets` zeigt auch sie.
 
@@ -140,7 +141,8 @@ Beim nächsten Verbinden fragt der Computer sofort nach dem Finger, unter Window
 
 - **Schlüssel:** Der private Schlüssel bleibt im Sicherheitschip, also in der Secure Enclave des Macs oder im TPM des PCs. Der Server speichert in `biometrics.json` nur den öffentlichen, dazu den Namen des Computers und das Datum. Bei jeder Anmeldung unterschreibt der Computer eine neue Zufallszahl.
 - **Neuer Fingerabdruck:** Kommt auf dem Mac ein Finger dazu oder fällt einer weg, gilt der Schlüssel nicht mehr. Dann verbindet man sich mit dem Code und richtet Touch ID neu ein. Unter Windows bleibt der Schlüssel gültig, dort genügt immer auch die PIN.
-- **Entfernen:** `sudo dualguard-server user biometrics max` listet die Computer eines Benutzers, `--remove ID` löscht einen und `--remove all` alle. Das geht auch in der Management-UI und über die REST-API. Eine laufende Sitzung endet dadurch nicht, dafür gibt es `kick`.
+- **Zurücksetzen:** Benutzer entfernen ihre Schlüssel in der App mit „2FA zurücksetzen…“ selbst. Der Knopf erscheint bei bestehender Verbindung, sobald Touch ID, Windows Hello oder ein Sicherheitsschlüssel eingerichtet ist. Er entfernt alle davon, auch die anderer Computer, und verlangt eine Bestätigung mit Touch ID, Windows Hello, dem Sicherheitsschlüssel oder einem neuen TOTP-Code. Passkeys, TOTP und die laufende Sitzung bleiben. Benutzer ohne TOTP sehen den Knopf nicht, weil sie danach nichts neu einrichten könnten.
+- **Entfernen durch den Administrator:** `sudo dualguard-server user biometrics max` listet die Computer eines Benutzers, `--remove ID` löscht einen und `--remove all` alle. Das geht auch in der Management-UI und über die REST-API. Eine laufende Sitzung endet dadurch nicht, dafür gibt es `kick`.
 - **Ohne TOTP:** Zum Einrichten braucht es einen TOTP-Code. Benutzer, die nur Passkeys haben, können Touch ID und Windows Hello deshalb nicht einrichten.
 
 **TPM-Pflicht für Windows Hello:** Windows legt den Schlüssel notfalls auch ohne TPM in Software ab. Deshalb verlangt der Server beim Einrichten einen Nachweis: Der TPM bestätigt, dass der Schlüssel in ihm entstanden ist und ihn nicht verlassen kann, und ein Zertifikat von Microsoft bestätigt den TPM. Beim ersten Mal holt Windows dieses Zertifikat aus dem Internet. Fehlt der Nachweis, etwa auf einem PC ohne TPM oder in mancher virtuellen Maschine, scheitert nur das Einrichten. Code und Passkey gehen weiter.
@@ -172,10 +174,40 @@ dualguard up max-laptop --security-key
 - **Schlüssel:** Der private Schlüssel verlässt den Sicherheitsschlüssel nie. Der Server speichert in `biometrics.json` den öffentlichen, die Kennung, den Namen des Computers beim Einrichten und das Datum. DualGuard belegt keinen der begrenzten Plätze für Passkeys auf dem Schlüssel.
 - **PIN:** Die Clients legen selbst keine PIN an. Das geht in den Windows-Einstellungen oder mit dem Programm des Herstellers, bei YubiKeys etwa mit dem Yubico Authenticator. Nach acht falschen Eingaben sperrt sich ein Schlüssel. Dann hilft nur, ihn zurückzusetzen, wobei alle seine Zugänge verloren gehen.
 - **Mehrere:** Ein Benutzer kann mehrere Schlüssel einrichten, zum Beispiel einen als Reserve.
-- **Entfernen:** Wie bei Touch ID und Windows Hello mit `user biometrics`, in der Management-UI oder über die REST-API.
+- **Entfernen:** Wie bei Touch ID und Windows Hello mit „2FA zurücksetzen…“ in der App, unter Linux mit `dualguard reset-2fa`. Der Administrator entfernt Schlüssel mit `user biometrics`, in der Management-UI oder über die REST-API.
 - **Passkeys:** Ein Passkey, der im Browser auf dem Sicherheitsschlüssel angelegt wurde, gilt hier nicht. Der Schlüssel muss einmal in der App eingerichtet werden.
 - **Hersteller:** Der Server prüft nicht, von welchem Hersteller der Schlüssel stammt. Dass er PIN oder Finger geprüft hat, steht in jeder Unterschrift.
 - **Linux:** Der angemeldete Benutzer am Bildschirm darf den Schlüssel in der Regel direkt verwenden. Sonst, etwa über SSH, braucht es `sudo`.
+
+## Zweite Faktoren verbieten
+
+Jeder zweite Faktor außer TOTP lässt sich verbieten, für alle Benutzer oder für einzelne:
+
+```ini
+[Server]
+Forbid2FA = passkey, touch_id
+
+[User]
+Name = max-laptop
+Allow2FA = passkey
+Forbid2FA = security_key
+```
+
+Die Namen sind `passkey`, `touch_id`, `windows_hello` und `security_key`. Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
+
+Nach einer Änderung in der Datei übernimmt `sudo dualguard-server reload` sie. Für einzelne Benutzer gibt es auch einen Befehl. Ohne Optionen zeigt er, was gilt. `none` entfernt eine Regel:
+
+```sh
+sudo dualguard-server user 2fa max-laptop --forbid security_key --allow passkey
+```
+
+Auch die [REST-API](#rest-api) ändert beides. Die Management-UI zeigt nur an, was für einen Benutzer verboten ist.
+
+- **Wirkung:** Der Server lehnt Anmeldung und Einrichtung ab, egal welche Version die App hat. Auch „2FA zurücksetzen…“ lässt sich damit nicht mehr bestätigen, mit einem Code aber schon. Die App fragt dann nach dem Code. Noch offene Links für Passkeys enden.
+- **Gelöscht wird nichts:** Schon eingerichtete Passkeys und Schlüssel funktionieren wieder, sobald die Regel weg ist.
+- **Laufende Sitzungen** gehen weiter, bis sie ablaufen. `kick NAME` beendet eine vorzeitig.
+- **TOTP** lässt sich nicht verbieten, weil die Einrichtung der anderen einen Code braucht. Benutzer ohne TOTP brauchen Passkeys. Der Befehl und die API lehnen es deshalb ab, ihnen Passkeys zu verbieten. Nach einer Änderung in der Datei nennt das Protokoll diese Benutzer.
+- **Passkeys auf anderen Geräten:** `passkey` steht für jede Anmeldung im Browser, auch wenn der Browser dafür Touch ID, Windows Hello oder einen Sicherheitsschlüssel benutzt. Die anderen drei Namen stehen nur für die Anmeldung in der App ohne Browser.
 
 ## VPN über TLS
 
@@ -283,10 +315,10 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 
 | Anfrage | Wirkung |
 | --- | --- |
-| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel (`biometric_keys`) und Verbindung. `enabled` ist bei gesperrten `false` |
+| `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel (`biometric_keys`) und Verbindung. `enabled` ist bei gesperrten `false`. `forbidden_2fa` nennt die zweiten Faktoren, die der Benutzer nicht benutzen darf, die Regeln für alle eingerechnet |
 | `GET /v1/users/NAME` | Ein Benutzer |
-| `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten |
+| `POST /v1/users` | Legt einen Benutzer an. `name` ist Pflicht. `addresses` ist eine Liste, sonst vergibt der Server die nächste freie Adresse. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch. `forbid_2fa` und `allow_2fa` gehen wie bei `PATCH` |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten. `forbid_2fa` und `allow_2fa` sind Listen [zweiter Faktoren](#zweite-faktoren-verbieten) und ersetzen die des Benutzers, zum Beispiel `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
 | `POST /v1/users/NAME/reset` | Für ein verlorenes Gerät: beendet die Sitzung, ersetzt Schlüssel und TOTP-Geheimnis und löscht Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel. Die Antwort enthält `profile` und `totp_url` wie beim Anlegen. `"language": "de"` ist möglich |
 | `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
@@ -294,6 +326,8 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.e
 | `DELETE /v1/users/NAME/passkeys` | Löscht alle Passkeys des Benutzers |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Löscht Touch ID oder Windows Hello eines Computers oder einen Sicherheitsschlüssel. Ohne `/ID` löscht es alle des Benutzers |
 | `DELETE /v1/users/NAME/session` | Beendet die Sitzung |
+| `GET /v1/settings` | Die für alle verbotenen zweiten Faktoren als `forbid_2fa` |
+| `PATCH /v1/settings` | Ändert sie, zum Beispiel `{"forbid_2fa": ["passkey"]}`. Eine leere Liste erlaubt alles. Steht `Forbid2FA` in `local.conf`, gilt das von dort, und die Antwort ist 409 |
 
 Die Antwort beim Anlegen enthält unter `profile` den Inhalt der Profildatei, bei WireGuard-Geräten den der `.conf` und des QR-Codes, und unter `totp_url` den Inhalt des QR-Codes. Beides gibt die API nur dieses eine Mal heraus. Den privaten Schlüssel speichert der Server nur für die Management-UI. Fehler kommen mit passendem HTTP-Status als `{"error": "…"}`, zum Beispiel 409 für einen vorhandenen Namen.
 
@@ -353,6 +387,7 @@ sudo dualguard up          # fragt nach dem Code
 sudo dualguard up --passkey  # zeigt einen Link für den Browser auf diesem Rechner
 sudo dualguard passkey       # richtet einen Passkey ein, wenn man verbunden ist
 sudo dualguard security-key  # richtet einen Sicherheitsschlüssel ein, wenn man verbunden ist
+sudo dualguard reset-2fa     # entfernt Touch ID, Windows Hello und Sicherheitsschlüssel des verbundenen Profils
 sudo dualguard status
 sudo dualguard down
 sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
@@ -386,7 +421,7 @@ Installiere das Paket und importiere das Profil (`.dualguard` oder `.conf`) übe
 
 ![Abfrage des Codes unter Windows](docs/de/windows-code.png)
 
-**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen.
+**Hauptfenster:** Zu jedem Profil zeigt es den Zustand (grün: aktiv, grau: inaktiv, orange: im Aufbau, unterbrochen oder Anmeldung nötig), den Public Key dieses Computers und des Servers, den Endpoint und wann es zuletzt verbunden und getrennt wurde. Bei bestehender Verbindung kommen unter anderem DNS-Server und die Zeit seit dem letzten Handshake dazu. „2FA einrichten“ enthält Passkey, Touch ID oder Windows Hello und Sicherheitsschlüssel, soweit Server und Computer sie unterstützen. „2FA zurücksetzen…“ entfernt [diese Schlüssel wieder](#touch-id-und-windows-hello-ohne-browser), Passkeys aber nicht.
 
 **On-Demand:** Ein Profil kann die Verbindung ohne Klick starten, sobald der Computer in ein anderes Netz kommt, entweder überall außer in vertrauten Netzen oder nur in ausgewählten Netzen. Die Einstellung ist anfangs aus und gilt immer nur für ein Profil.
 

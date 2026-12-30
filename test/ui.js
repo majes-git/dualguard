@@ -94,6 +94,25 @@ async function main() {
     assert.ok(fs.readFileSync(config, "utf8").includes(privateKey));
     await page.click("#passkey-link");
     await page.waitForFunction(() => /\/register\//.test(document.getElementById("link-url").value));
+    const link = await page.inputValue("#link-url");
+    const answer = async () => (await context.request.post(link + "/options")).status();
+    assert.equal(await answer(), 200);
+
+    console.log("forbidden second factors");
+    assert.throws(() => run(["user", "2fa", "max-laptop", "--forbid", "totp"]), /cannot be forbidden/);
+    assert.match(run(["user", "2fa", "max-laptop", "--forbid", "passkey,touch_id"]), /^passkey +forbidden \(rule of this user\)\ntouch_id +forbidden .*\nwindows_hello +allowed\n/);
+    assert.equal(await answer(), 400); // the open link has ended, too
+    await see("Passkey, Touch ID", "#facts");
+    assert.equal(await page.isVisible("#passkey-link"), false);
+    await shot("ui-forbidden");
+    assert.throws(() => run(["user", "passkey", "max-laptop"]), /forbidden/);
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^#Forbid2FA.*/m, "Forbid2FA = passkey"));
+    assert.match(run(["user", "2fa", "max-laptop", "--forbid", "none", "--allow", "passkey"]), /^passkey +allowed \(rule of this user\)\ntouch_id +allowed\n/);
+    assert.match(run(["user", "passkey", "max-laptop"]), /\/register\//);
+    assert.throws(() => run(["user", "passkey", "anna-laptop"]), /forbidden/);
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^Forbid2FA = passkey\n/m, ""));
+    run(["reload"]);
+    await page.waitForSelector("#passkey-link:not([hidden])");
     await page.click("#user .close");
 
     console.log("a user from before the UI needs a new profile");

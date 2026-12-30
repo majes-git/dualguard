@@ -50,6 +50,7 @@ func (c *Server) Format(secrets bool) []byte {
 	line("WebTLS", c.WebTLS)
 	line("Fallback", formatYesNo(c.Fallback))
 	line("RequireTPM", formatYesNo(c.RequireTPM))
+	line("Forbid2FA", strings.Join(c.Forbid, ", "))
 	line("APIListen", c.APIListen)
 	line("APITLS", c.APITLS)
 	line("UIListen", c.UIListen)
@@ -85,6 +86,8 @@ func (c *Server) Format(secrets bool) []byte {
 		if u.Disabled {
 			line("Disabled", "yes")
 		}
+		line("Forbid2FA", strings.Join(u.Forbid, ", "))
+		line("Allow2FA", strings.Join(u.Allow, ", "))
 		privateKey("PrivateKey", u.PrivateKey)
 	}
 	return []byte(b.String())
