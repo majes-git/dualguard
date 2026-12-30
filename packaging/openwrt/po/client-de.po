@@ -181,8 +181,8 @@ msgstr "Bleibt verbunden"
 msgid "Steps of the last connections since the start of the client."
 msgstr "Schritte der letzten Verbindungen seit dem Start des Clients."
 
-msgid "The administrator of the server has to allow hardware keys for this user first. Then connect again."
-msgstr "Der Administrator des Servers muss Hardware-Schlüssel für diesen Benutzer erst erlauben. Verbinde danach neu."
+msgid "At the login, the server did not allow hardware keys for this user. It needs version 1.4.4 or newer and this command, where NAME is the user: %s"
+msgstr "Der Server hat diesem Benutzer bei der Anmeldung keine Hardware-Schlüssel erlaubt. Er braucht Version 1.4.4 oder neuer und diesen Befehl, NAME ist dabei der Benutzer: %s"
 
 msgid "The client is not running. The system log shows why."
 msgstr "Der Client läuft nicht. Den Grund zeigt das Systemprotokoll."
@@ -223,8 +223,8 @@ msgstr "Ausschalten"
 msgid "Turn on the client"
 msgstr "Client einschalten"
 
-msgid "Which part of the local network may use the VPN is up to the zone dgclient under Network → Firewall. The other side cannot open connections to this network, because it sees only the address of the router."
-msgstr "Welcher Teil des lokalen Netzes das VPN nutzen darf, regelt die Zone dgclient unter Netzwerk → Firewall. Die Gegenseite kann keine Verbindungen in dieses Netz öffnen, weil sie nur die Adresse des Routers sieht."
+msgid "Which part of the local network may use the VPN is up to the zone vpn under Network → Firewall. The other side cannot open connections to this network, because it sees only the address of the router."
+msgstr "Welcher Teil des lokalen Netzes das VPN nutzen darf, regelt die Zone vpn unter Netzwerk → Firewall. Die Gegenseite kann keine Verbindungen in dieses Netz öffnen, weil sie nur die Adresse des Routers sieht."
 
 msgid "With a YubiKey or an ESP32 that stays plugged in, or with the TPM in the router, it logs in by itself. Someone with a copy of the profile alone cannot."
 msgstr "Mit dem TPM im Router oder mit einem YubiKey oder ESP32, der eingesteckt bleibt, meldet sich der Router von selbst an. Wer nur eine Kopie des Profils hat, kann das nicht."

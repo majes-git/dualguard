@@ -65,6 +65,8 @@ async function code() { // a new one, because each works once
     await press("Hinzufügen");
     await profiles.getByText("router", { exact: true }).waitFor();
     assert.equal(router("ls /tmp/hacked 2>/dev/null || true"), "");
+    await hardware.getByRole("button", { name: "Für das Profil einrichten …" }).click(); // says what is missing
+    await page.locator(".alert-message.danger", { hasText: "Verbinde" }).waitFor();
 
     console.log("== login with a code");
     await profiles.getByRole("button", { name: "Verbinden …" }).click();

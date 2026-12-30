@@ -174,6 +174,18 @@ step "installation"
 router 'apk add --force-non-repository --no-network --allow-untrusted --repositories-file /dev/null /root/dist/*.apk'
 router sed -i '"s/JOURNAL_STREAM=1/JOURNAL_STREAM=1 DUALGUARD_CCID=08e6/"' /etc/init.d/dualguard # the reader of QEMU
 router "/etc/init.d/dualguard restart; uci show dualguard-client; uci show firewall | grep dgclient"
+router '[ "$(uci get firewall.dgclient.name)$(uci get firewall.dgclient_lan.dest)" = vpnvpn ]' || fail "wrong zone"
+# an update from 1.4.3, with a rule of the user, and then a vpn zone of the user
+router 'uci set firewall.dgclient.name=dgclient; uci set firewall.dgclient_lan.dest=dgclient; uci add firewall rule; uci set firewall.@rule[-1].src=dgclient; uci commit firewall'
+migrate() { router 'PKG_UPGRADE=1 sh -s' <packaging/openwrt/client/etc/uci-defaults/90-dualguard-client; }
+migrate; migrate
+router '[ "$(uci get firewall.dgclient.name)$(uci get firewall.dgclient_lan.dest)$(uci get firewall.@rule[-1].src)" = vpnvpnvpn ]' || fail "the zone kept its old name"
+router 'uci delete firewall.@rule[-1]; uci set firewall.dgclient.name=dgclient; uci set firewall.dgclient_lan.dest=dgclient; uci set firewall.mine=zone; uci set firewall.mine.name=vpn; uci commit firewall'
+migrate
+router '[ "$(uci get firewall.dgclient.name)$(uci get firewall.dgclient_lan.dest)" = dgclientdgclient ]' || fail "two zones with the same name"
+router 'uci delete firewall.mine; uci commit firewall'
+migrate
+router 'fw4 check && /etc/init.d/firewall reload; nft list chain inet fw4 forward_vpn >/dev/null' || fail "no zone vpn"
 wait_for 30 status 'v["running"]'
 status 'v["status"]["state"]' disconnected || fail "wrong state"
 
@@ -239,11 +251,9 @@ if ip netns exec owc-server curl -s -m 3 -o /dev/null "http://$address/"; then f
 
 step "the key needs the permission of the server"
 status '"hardware_key" in (v["status"].get("biometrics") or [])' False || fail "allowed without a rule"
-[[ $(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \"code\": \"$(code)\"}" | field 'v.get("error")') != None ]] || fail "registered without a rule"
+[[ $(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \"code\": \"$(code)\"}" | tee "$tmp/answer" | field 'v.get("error")') != None ]] || fail "registered without a rule"
+grep -q "does not allow hardware keys for this user" "$tmp/answer" || fail "$(cat "$tmp/answer")"
 manage user 2fa router --allow hardware_key
-request '{"command": "disconnect"}' >/dev/null
-request "{\"command\": \"connect\", \"name\": \"router\", \"code\": \"$(code)\"}"
-status '"hardware_key" in v["status"]["biometrics"]' || fail "still not allowed"
 answer=$(request "{\"command\": \"register_hardware\", \"hardware\": \"$key\", \"code\": \"$(code)\"}")
 [[ $(field 'v.get("error")' <<<"$answer") == None ]] || fail "$answer"
 manage user biometrics router

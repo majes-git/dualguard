@@ -503,13 +503,22 @@ func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) err
 		if req.KeyKind == biometric.SecurityKey {
 			return errNoSecurityKeys
 		}
-		if req.KeyKind == biometric.HardwareKey {
-			return errors.New("the administrator of the server has to allow hardware keys for this user first (Allow2FA = hardware_key), then connect again")
+		// The administrator may have allowed this one since the login.
+		if req.KeyKind != biometric.HardwareKey {
+			return errors.New("the server does not let this profile log in with the biometrics of this computer")
 		}
-		return errors.New("the server does not let this profile log in with the biometrics of this computer")
 	}
 	req.Type = proto.TypeRegisterBiometric
 	_, err := s.request(ctx, req)
+	var refused *ServerError
+	if req.KeyKind == biometric.HardwareKey && errors.As(err, &refused) {
+		switch {
+		case refused.Forbidden:
+			return errors.New("the server does not allow hardware keys for this user, its administrator has to turn them on: dualguard-server user 2fa NAME --allow hardware_key")
+		case refused.Code == proto.ErrBadRequest:
+			return errors.New("the server knows no hardware keys, it needs version 1.4.4 or newer")
+		}
+	}
 	return err
 }
 

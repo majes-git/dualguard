@@ -185,6 +185,8 @@ function createKey(d) {
 }
 
 function addKey(d) {
+	if (state.status.state != 'connected')
+		throw new Error(_('Connect a profile with a code to set up the key for it.'));
 	ask(_('Set up %s').format(d.name), [
 		E('p', [ _('%s then logs in with the hardware key by itself, also after a restart of the router.').format(state.status.active) ]),
 		E('p', _('A new code confirms this. The one from the login does not work again, so wait for the next one.')),
@@ -204,7 +206,7 @@ function hardware() {
 		E('span', [ d.error ?? (d.ready ? _('has a key') : _('no key yet')) ]),
 		E('div', {}, d.error ? (d.kind == 'esp32' ? E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/vpn/dualguard-client/esp32') }, _('Write the firmware…')) : '') : [
 			button(d.ready ? _('Replace key…') : _('Create key…'), d.ready ? '' : 'action', () => createKey(d)), ' ',
-			d.ready ? button(_('Set up for the profile…'), 'action', () => addKey(d), !allowed) : ''
+			d.ready ? button(_('Set up for the profile…'), 'action', () => addKey(d)) : ''
 		])
 	]), E('em', running ? _('A new key is being made. This can take a few minutes.') : _('No hardware key is plugged in.')));
 
@@ -213,14 +215,14 @@ function hardware() {
 		if (s.state != 'connected')
 			hint = _('Connect a profile with a code to set up the key for it.');
 		else if (!allowed)
-			hint = _('The administrator of the server has to allow hardware keys for this user first. Then connect again.');
+			hint = _('At the login, the server did not allow hardware keys for this user. It needs version 1.4.4 or newer and this command, where NAME is the user: %s').format('dualguard-server user 2fa NAME --allow hardware_key');
 	}
 	return E('div', { 'class': 'cbi-section' }, [
 		E('h3', _('Hardware key')),
 		E('div', { 'class': 'cbi-section-descr' }, _('With a YubiKey or an ESP32 that stays plugged in, or with the TPM in the router, it logs in by itself. Someone with a copy of the profile alone cannot.')),
 		h.job?.error ? E('div', { 'class': 'alert-message danger' }, [ _('The last key was not made: %s').format(h.job.error.message) ]) : '',
+		hint ? E('div', { 'class': 'alert-message notice' }, [ hint ]) : '',
 		table,
-		hint ? E('p', {}, E('em', hint)) : '',
 		h.profile ? row(_('Stays connected'), [
 			h.profile, h.paused ? ' (' + _('paused by Disconnect, until you connect again') + ')' : '', ' ',
 			button(_('Turn off'), 'reset', () => request('set_hardware', {}).then(refresh))

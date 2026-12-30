@@ -60,7 +60,7 @@ Danach meldet sich der Router selbst an, auch nach einem Neustart und nach dem E
 - **YubiKey:** Nötig ist die PIV-Funktion und Firmware 4.3 oder neuer. DualGuard benutzt den PIV-Platz 95 (retired 20), die üblichen Plätze 9a bis 9e bleiben unberührt. OTP und FIDO funktionieren weiter.
 - **ESP32-C3:** Ein solches Board geht als günstiger Ersatz, die Firmware schreibt die Seite „ESP32-C3“. Mehr dazu steht in der [Beschreibung der Firmware](../../firmware/esp32c3/README.md).
 - **Abziehen:** Eine laufende Sitzung geht ohne den Schlüssel weiter, bis sie abläuft. Eine neue gibt es erst, wenn er wieder steckt.
-- **Netz hinter dem Router:** Die Zone `dgclient` lässt anfangs `lan` ins VPN. Der Server kennt nur die Adresse des Routers, deshalb bekommt der Verkehr NAT, und aus dem VPN kommt niemand auf den Router oder in sein Netz.
+- **Netz hinter dem Router:** Die Zone `vpn` lässt anfangs `lan` ins VPN. Der Server kennt nur die Adresse des Routers, deshalb bekommt der Verkehr NAT, und aus dem VPN kommt niemand auf den Router oder in sein Netz. Gibt es schon eine andere Zone mit diesem Namen, heißt sie `dgclient`.
 - **DNS:** Geht der ganze Verkehr durch das VPN, fragt der Router die DNS-Server des VPN. Sonst fragt er sie nur nach den Domains aus den Einstellungen.
 
 Ohne LuCI:
