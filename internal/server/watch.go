@@ -50,6 +50,11 @@ func (s *Server) watch(u *user, req *proto.Request, c net.Conn) (refused *proto.
 		return nil, false
 	}
 	c.SetDeadline(time.Time{})
+	// The client checks the connection. Packets from here would look to it as if the
+	// way to the server were free, although only its own packets get lost.
+	if t, ok := c.(*net.TCPConn); ok {
+		t.SetKeepAlive(false)
+	}
 	if old := u.session.watcher; old != nil {
 		old.conn.Close()
 	}
