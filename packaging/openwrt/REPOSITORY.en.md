@@ -10,12 +10,14 @@ Once, over SSH:
 
 ```sh
 wget -O /etc/apk/keys/dualguard.pem https://majes-git.github.io/dualguard/openwrt/dualguard.pem
-echo https://majes-git.github.io/dualguard/openwrt/x86_64/packages.adb >>/etc/apk/repositories.d/customfeeds.list
+echo https://majes-git.github.io/dualguard/openwrt/x86_64/packages.adb >>/etc/apk/repositories
 apk update
 apk add dualguard-updates dualguard-server luci-app-dualguard
 ```
 
 For the client, the packages are `dualguard` and `luci-app-dualguard-client`. The same command takes over packages that were installed from a file. Settings and users stay.
+
+The address is not in `/etc/apk/repositories.d/customfeeds.list` on purpose: `owut` sends what is there to the server of OpenWrt, which refuses foreign repositories.
 
 ## Updates
 
@@ -38,7 +40,7 @@ A new image does not have the packages. If the upgrade keeps the settings, the f
 
 `owut` and “Attended Sysupgrade” in LuCI order the image from a server of OpenWrt that does not know these packages. They therefore have to be taken out of the order, and come back as described above:
 
-- **owut:** `owut upgrade --repositories-mode disable --remove "$(/usr/libexec/dualguard-updates packages | tr '\n' ' ')"`
+- **owut:** `owut upgrade --remove "$(/usr/libexec/dualguard-updates packages | tr '\n' ' ')"`
 - **Attended Sysupgrade:** turn on the advanced mode under “Configuration” and delete the packages with `dualguard` in their name from the list.
 
 ## Setup on GitHub

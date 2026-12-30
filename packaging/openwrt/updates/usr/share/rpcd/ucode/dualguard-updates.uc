@@ -38,7 +38,7 @@ const methods = {
 				name, installed: installed[name], available: available[name]
 			}));
 			let repository = false;
-			for (let file in glob('/etc/apk/repositories.d/*.list'))
+			for (let file in glob('/etc/apk/repositories', '/etc/apk/repositories.d/*.list'))
 				repository ||= !!match(readfile(file) ?? '', /(^|\n)[^#\n]*dualguard[^\n]*\.adb/);
 			return {
 				packages, repository,

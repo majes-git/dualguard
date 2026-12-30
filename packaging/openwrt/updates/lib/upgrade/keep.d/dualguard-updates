@@ -1,6 +1,7 @@
-# The key of the repository, and what installs the packages again. This list and those
+# The repository with its key, and what installs the packages again. This list and those
 # of the other packages stay as well, for one more upgrade before that is done.
 /etc/apk/keys/dualguard.pem
+/etc/apk/repositories
 /etc/config/dualguard-updates
 /etc/dualguard-updates/
 /etc/init.d/dualguard-updates

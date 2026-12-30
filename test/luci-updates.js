@@ -58,7 +58,7 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt-u
     await shot("aktuell");
 
     console.log("== without the repository");
-    router("sed -i /dualguard/d /etc/apk/repositories.d/customfeeds.list");
+    router("sed -i /dualguard/d /etc/apk/repositories");
     await hint.getByText("ist auf diesem Router nicht eingerichtet").waitFor();
     assert.deepEqual(errors, []);
     console.log("OK");

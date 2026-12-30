@@ -68,7 +68,7 @@ network
 
 step "installation from the repository"
 packages="dualguard-updates dualguard-server luci-app-dualguard luci-i18n-dualguard-de"
-router sh -c "echo $web/dualguard/openwrt/x86_64/packages.adb >>/etc/apk/repositories.d/customfeeds.list"
+router sh -c "echo $web/dualguard/openwrt/x86_64/packages.adb >>/etc/apk/repositories"
 router sh -c "apk update && apk add $packages" >/dev/null 2>&1 && fail "apk accepts a repository without its key"
 router wget -q -O /etc/apk/keys/dualguard.pem $web/dualguard/openwrt/dualguard.pem
 router sh -c "apk update && apk add $packages" >"$tmp/log" 2>&1 || { cat "$tmp/log"; fail "the installation"; }
