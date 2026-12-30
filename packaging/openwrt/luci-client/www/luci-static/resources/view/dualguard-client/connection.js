@@ -10,6 +10,10 @@ const language = (document.documentElement.lang || '').startsWith('de') ? 'de' :
 const callStatus = rpc.declare({ object: 'luci.dualguard-client', method: 'status', params: [ 'language' ], expect: { '': {} } });
 const callRequest = rpc.declare({ object: 'luci.dualguard-client', method: 'request', params: [ 'request', 'language' ], expect: { '': {} } });
 
+// The service waits for the server for 20 seconds, or 35 with the way over TLS. LuCI
+// would give up before that and hide the reason.
+L.env.rpctimeout = Math.max(L.env.rpctimeout ?? 0, 60);
+
 let state = {};
 
 // E() takes a single string as HTML and the strings in an array as text. Names and
