@@ -12,7 +12,8 @@ const factors = [
 	[ 'passkey', _('Passkeys in the browser') ],
 	[ 'touch_id', 'Touch ID' ],
 	[ 'windows_hello', 'Windows Hello' ],
-	[ 'security_key', _('Security keys') ]
+	[ 'security_key', _('Security keys') ],
+	[ 'hardware_key', _('Hardware keys without a touch') ]
 ];
 
 const language = (document.documentElement.lang || '').startsWith('de') ? 'de' : 'en';
@@ -182,13 +183,18 @@ const change = (name, method, path, body) => request(method, path, body).then(re
 function rules(u) {
 	const selects = factors.map(([ factor, title ]) => {
 		const value = u.forbid_2fa.includes(factor) ? 'forbid' : u.allow_2fa.includes(factor) ? 'allow' : '';
-		const select = E('select', { 'class': 'cbi-input-select', 'data-factor': factor }, [
+		// These need no person, so they are only for users with a rule.
+		const optional = factor == 'hardware_key';
+		const select = E('select', { 'class': 'cbi-input-select', 'data-factor': factor }, optional ? [
+			E('option', { 'value': '' }, _('not allowed')),
+			E('option', { 'value': 'allow' }, _('allowed'))
+		] : [
 			E('option', { 'value': '' }, state.forbid_2fa.includes(factor) ? _('like all: forbidden') : _('like all: allowed')),
 			E('option', { 'value': 'allow' }, _('allowed')),
 			E('option', { 'value': 'forbid' }, _('forbidden'))
 		]);
-		select.value = value;
-		return row(title, select);
+		select.value = optional && value == 'forbid' ? '' : value;
+		return row(title, optional ? [ select, E('div', { 'class': 'cbi-value-description' }, _('For a router or server that logs in by itself, with a YubiKey or ESP32 that stays plugged in.')) ] : select);
 	});
 	return E('details', {}, [
 		E('summary', _('Rules for second factors')),
@@ -204,7 +210,7 @@ function rules(u) {
 }
 
 function secondFactors(u) {
-	const kinds = { touch_id: 'Touch ID', windows_hello: 'Windows Hello', security_key: _('Security key') };
+	const kinds = { touch_id: 'Touch ID', windows_hello: 'Windows Hello', security_key: _('Security key'), hardware_key: _('Hardware key') };
 	const rows = [];
 	rows.push(row(_('Authenticator app'), u.totp ? [
 		button(_('Show QR code'), '', () => request('GET', userPath(u.name, '/profile?language=' + language))
@@ -228,7 +234,7 @@ function secondFactors(u) {
 		]));
 	for (const key of u.biometric_keys)
 		rows.push(row(kinds[key.kind] ?? key.kind, [
-			'%s, %s '.format(key.name, date(key.added)),
+			'%s, %s '.format(key.name, date(key.added)), key.yubikey ? _('(proven to be in a YubiKey)') + ' ' : '',
 			button(_('Delete…'), 'negative', () => ask(_('Delete %s of %s?').format(kinds[key.kind] ?? key.kind, key.name),
 				_('The user can no longer log in with it.'), _('Delete'), 'negative',
 				() => change(u.name, 'DELETE', userPath(u.name, '/biometric-keys/' + encodeURIComponent(key.id)))))

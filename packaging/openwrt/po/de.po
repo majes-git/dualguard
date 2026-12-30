@@ -471,3 +471,24 @@ msgstr "Filtern, zum Beispiel nach einem Benutzer"
 
 msgid "DualGuard"
 msgstr "DualGuard"
+
+msgid "Hardware keys without a touch"
+msgstr "Hardware-Schlüssel ohne Knopfdruck"
+
+msgid "not allowed"
+msgstr "nicht erlaubt"
+
+msgid "For a router or server that logs in by itself, with a YubiKey or ESP32 that stays plugged in."
+msgstr "Für einen Router oder Server, der sich selbst anmeldet, mit einem YubiKey oder ESP32, der eingesteckt bleibt."
+
+msgid "Hardware key"
+msgstr "Hardware-Schlüssel"
+
+msgid "(proven to be in a YubiKey)"
+msgstr "(nachweislich in einem YubiKey)"
+
+msgid "Hardware keys only in a YubiKey"
+msgstr "Hardware-Schlüssel nur im YubiKey"
+
+msgid "The certificate of Yubico must prove that the key was made in a YubiKey. An ESP32 cannot do that. Which users may use hardware keys is up to their rules."
+msgstr "Das Zertifikat von Yubico muss nachweisen, dass der Schlüssel in einem YubiKey entstanden ist. Ein ESP32 kann das nicht. Welche Benutzer Hardware-Schlüssel verwenden dürfen, steht in ihren Regeln."

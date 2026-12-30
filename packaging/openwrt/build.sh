@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds packages for OpenWrt on x86_64: packaging/openwrt/build.sh VERSION
-# They are .apk for OpenWrt 25.12 and newer, and .ipk for 24.10. DIST is the
-# output directory. Needs docker, for the program apk from Alpine Linux.
+# They are for OpenWrt 25.12 and newer. DIST is the output directory. Needs docker, for
+# the program apk from Alpine Linux.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source=$PWD/packaging/openwrt version=$1
@@ -29,34 +29,9 @@ script() { # PACKAGE UPGRADE FUNCTION [COMMANDS]
 
 pack() { # NAME ARCH DEPENDS DESCRIPTION [AFTER_INSTALL] [AFTER_REMOVE]
 	local name=$1 arch=$2 depends=$3 description=$4 root=$tmp/$1 work=$tmp/$1.work
-	mkdir -p "$work/control"
+	mkdir -p "$work"
 	find "$root" -type d -exec chmod 755 {} +
-	local size
-	size=$(du -sb "$root" | cut -f1)
 
-	# ipk
-	cat >"$work/control/control" <<-CONTROL
-		Package: $name
-		Version: $version-r1
-		Depends: ${depends// /, }
-		License: MIT
-		Section: net
-		URL: https://github.com/majes-git/dualguard
-		Maintainer: majes-git <majes-git@users.noreply.github.com>
-		Architecture: ${arch/noarch/all}
-		Installed-Size: $size
-		Description: $description
-	CONTROL
-	script "$name" "" 'default_postinst $0 $@' "${5:-}" >"$work/control/postinst"
-	script "$name" "" 'default_prerm $0 $@' "${6:+[ \"\$PKG_UPGRADE\" = 1 ] && exit 0$'\n'$6}" >"$work/control/prerm"
-	chmod 755 "$work"/control/{postinst,prerm}
-	echo 2.0 >"$work/debian-binary"
-	local tar=(tar --numeric-owner --owner=0 --group=0 --sort=name --format=gnu)
-	"${tar[@]}" -C "$work/control" -czf "$work/control.tar.gz" .
-	"${tar[@]}" -C "$root" -czf "$work/data.tar.gz" .
-	"${tar[@]}" -C "$work" -czf "$dist/${name}_$version-r1_${arch/noarch/all}.ipk" ./debian-binary ./data.tar.gz ./control.tar.gz
-
-	# apk
 	mkdir -p "$root/lib/apk/packages"
 	(cd "$root" && find . -type f -o -type l | sed 's/^\.//' | sort) >"$work/list"
 	mv "$work/list" "$root/lib/apk/packages/$name.list"
@@ -73,32 +48,59 @@ pack() { # NAME ARCH DEPENDS DESCRIPTION [AFTER_INSTALL] [AFTER_REMOVE]
 		--script "post-install:$work/post-install" --script "post-upgrade:$work/post-upgrade" --script "pre-deinstall:$work/pre-deinstall"
 }
 
+build() { # NAME [LDFLAGS]
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w
+		-X github.com/majes-git/dualguard/internal/about.Version=$version ${2:-}" \
+		-o "$tmp/$1/usr/bin/$1" ./cmd/"$1"
+}
+
+# rpcd reads its plugins and rights only when it starts.
+pack_luci() { # NAME DEPENDS DESCRIPTION
+	pack "$1" noarch "$2 luci-base rpcd-mod-ucode ucode-mod-fs ucode-mod-uci" "$3" \
+		"rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; [ -n \"\$root\" ] || /etc/init.d/rpcd restart" \
+		"rm -f /tmp/luci-indexcache*; [ -n \"\$root\" ] || (sleep 2; /etc/init.d/rpcd restart) >/dev/null 2>&1 &"
+}
+
+pack_german() { # APP PO SOURCES
+	local name=luci-i18n-$1-de
+	mkdir -p "$tmp/$name"/{usr/lib/lua/luci/i18n,etc/uci-defaults}
+	go run ./packaging/openwrt/lmo "$2" "$tmp/$name/usr/lib/lua/luci/i18n/$1.de.lmo" \
+		$(find "$3" -name '*.js' -o -path '*/menu.d/*.json')
+	cat >"$tmp/$name/etc/uci-defaults/$name" <<-'DEFAULTS'
+		#!/bin/sh
+		uci -q get luci.languages.de >/dev/null || { uci set luci.languages.de='Deutsch (German)'; uci commit luci; }
+		exit 0
+	DEFAULTS
+	pack "$name" noarch "luci-app-$1" "German translation of luci-app-$1"
+}
+
+reload_firewall="/etc/init.d/firewall reload >/dev/null 2>&1"
+remove_firewall() { # SECTIONS
+	echo "for s in $*; do uci -q delete firewall.\$s; done; uci commit firewall; $reload_firewall"
+}
+
 name=dualguard-server
 mkdir "$tmp/$name"
 cp -r "$source/server/." "$tmp/$name/"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w
-	-X github.com/majes-git/dualguard/internal/about.Version=$version
-	-X main.defaultState=/etc/dualguard/state -X main.defaultRun=/var/run" \
-	-o "$tmp/$name/usr/bin/$name" ./cmd/$name
+build $name "-X main.defaultState=/etc/dualguard/state -X main.defaultRun=/var/run"
 pack $name x86_64 "libc kmod-wireguard ca-bundle firewall4" "WireGuard VPN server with TOTP login and ML-KEM keys" \
-	"/etc/init.d/firewall enabled && /etc/init.d/firewall reload >/dev/null 2>&1" \
-	"for s in dualguard dualguard_lan dualguard_wan; do uci -q delete firewall.\$s; done; uci commit firewall; /etc/init.d/firewall reload >/dev/null 2>&1"
+	"/etc/init.d/firewall enabled && $reload_firewall" "$(remove_firewall dualguard dualguard_lan dualguard_wan)"
 
 name=luci-app-dualguard
 mkdir "$tmp/$name"
 cp -r "$source/luci/." "$tmp/$name/"
-# rpcd reads its plugins and rights only when it starts
-pack $name noarch "dualguard-server luci-base rpcd-mod-ucode ucode-mod-fs ucode-mod-uci" "LuCI page for the DualGuard VPN server" \
-	"rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; [ -n \"\$root\" ] || /etc/init.d/rpcd restart" \
-	"rm -f /tmp/luci-indexcache*; [ -n \"\$root\" ] || (sleep 2; /etc/init.d/rpcd restart) >/dev/null 2>&1 &"
+pack_luci $name dualguard-server "LuCI pages for the DualGuard VPN server"
+pack_german dualguard "$source/po/de.po" "$source/luci"
 
-name=luci-i18n-dualguard-de
-mkdir -p "$tmp/$name"/{usr/lib/lua/luci/i18n,etc/uci-defaults}
-go run ./packaging/openwrt/lmo "$source/po/de.po" "$tmp/$name/usr/lib/lua/luci/i18n/dualguard.de.lmo" \
-	$(find "$source/luci" -name '*.js' -o -path '*/menu.d/*.json')
-cat >"$tmp/$name/etc/uci-defaults/luci-i18n-dualguard-de" <<-'DEFAULTS'
-	#!/bin/sh
-	uci -q get luci.languages.de >/dev/null || { uci set luci.languages.de='Deutsch (German)'; uci commit luci; }
-	exit 0
-DEFAULTS
-pack $name noarch luci-app-dualguard "German translation of luci-app-dualguard"
+name=dualguard
+mkdir "$tmp/$name"
+cp -r "$source/client/." "$tmp/$name/"
+build $name
+pack $name x86_64 "libc kmod-wireguard kmod-usb-acm ca-bundle firewall4" "WireGuard VPN client with TOTP or hardware keys and ML-KEM keys" \
+	"/etc/init.d/firewall enabled && $reload_firewall" "$(remove_firewall dgclient dgclient_lan)"
+
+name=luci-app-dualguard-client
+mkdir "$tmp/$name"
+cp -r "$source/luci-client/." "$tmp/$name/"
+pack_luci $name dualguard "LuCI pages for the DualGuard VPN client"
+pack_german dualguard-client "$source/po/client-de.po" "$source/luci-client"

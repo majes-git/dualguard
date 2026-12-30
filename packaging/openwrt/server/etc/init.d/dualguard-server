@@ -45,6 +45,7 @@ local_settings() {
 	line_from SessionLifetime session_lifetime
 	line_from KeyRenewal key_renewal
 	line_bool RequireTPM require_tpm 1
+	line_bool RequireYubiKey require_yubikey 0
 	line_list Forbid2FA forbid_2fa
 	line_bool ClientCommands client_commands 0
 	line_from ClientMetric client_metric

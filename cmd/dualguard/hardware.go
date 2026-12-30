@@ -136,10 +136,15 @@ func createHardwareKey(id string, replace bool, management string) error {
 		return err
 	}
 	for _, d := range h.Devices {
-		if d.Warning == "" || replace || id != "" && d.ID != id {
+		if d.Warning == "" && !d.Ready || replace || id != "" && d.ID != id {
 			continue
 		}
-		fmt.Fprintf(os.Stderr, "%s: %s\n", d.Name, d.Warning)
+		if d.Ready {
+			fmt.Fprintf(os.Stderr, tr("%s has a key already. With a new one, it has to be added again.\n", "%s hat schon einen Schlüssel. Ein neuer muss danach neu eingerichtet werden.\n"), d.Name)
+		}
+		if d.Warning != "" {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", d.Name, d.Warning)
+		}
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errors.New(tr("confirm that with --replace", "bestätige das mit --replace"))
 		}
@@ -148,6 +153,7 @@ func createHardwareKey(id string, replace bool, management string) error {
 		if answer = strings.ToLower(strings.TrimSpace(answer)); !strings.HasPrefix(answer, "y") && !strings.HasPrefix(answer, "j") {
 			return errors.New(tr("canceled", "abgebrochen"))
 		}
+		replace = true
 	}
 	if _, err := exchange(&ipc.Request{Command: ipc.CmdGenerateHardware, Hardware: id, Allow: replace, Key: key}); err != nil {
 		return err

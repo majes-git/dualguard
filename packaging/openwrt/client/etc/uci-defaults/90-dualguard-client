@@ -1,0 +1,32 @@
+#!/bin/sh
+# Creates the settings and the zone of the firewall at the first installation.
+
+if [ ! -s /etc/config/dualguard-client ]; then
+	touch /etc/config/dualguard-client
+	uci -q batch <<-UCI
+		set dualguard-client.client=client
+		set dualguard-client.client.enabled=1
+		commit dualguard-client
+	UCI
+fi
+
+# The server knows only the address of this router, so the network behind it needs NAT.
+if [ "$PKG_UPGRADE" != 1 ] && ! uci -q show firewall | grep -q "'dg1'"; then
+	uci -q batch <<-UCI
+		set firewall.dgclient=zone
+		set firewall.dgclient.name=dgclient
+		add_list firewall.dgclient.device=dg1
+		set firewall.dgclient.input=REJECT
+		set firewall.dgclient.output=ACCEPT
+		set firewall.dgclient.forward=REJECT
+		set firewall.dgclient.masq=1
+		set firewall.dgclient.masq6=1
+		set firewall.dgclient.mtu_fix=1
+		set firewall.dgclient_lan=forwarding
+		set firewall.dgclient_lan.src=lan
+		set firewall.dgclient_lan.dest=dgclient
+		commit firewall
+	UCI
+fi
+
+exit 0

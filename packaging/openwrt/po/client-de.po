@@ -1,0 +1,257 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+msgid "Connection"
+msgstr "Verbindung"
+
+msgid "DualGuard client"
+msgstr "DualGuard-Client"
+
+msgid "Log"
+msgstr "Protokoll"
+
+msgid "Settings"
+msgstr "Einstellungen"
+
+msgid "%s then logs in with the hardware key by itself, also after a restart of the router."
+msgstr "%s meldet sich danach mit dem Hardware-Schlüssel von selbst an, auch nach einem Neustart des Routers."
+
+msgid "A new code confirms this. The one from the login does not work again, so wait for the next one."
+msgstr "Bestätige das mit einem neuen Code. Der Code von der Anmeldung gilt kein zweites Mal, warte also auf den nächsten."
+
+msgid "A new key is being made. This can take a few minutes."
+msgstr "Ein neuer Schlüssel wird erzeugt. Das kann einige Minuten dauern."
+
+msgid "Add profile"
+msgstr "Profil hinzufügen"
+
+msgid "Add profile…"
+msgstr "Profil hinzufügen …"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Address"
+msgstr "Adresse"
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Changes restart the client and end the connection. With a hardware key it comes back by itself."
+msgstr "Änderungen starten den Client neu und beenden die Verbindung. Mit einem Hardware-Schlüssel kommt sie von selbst zurück."
+
+msgid "Choose a file."
+msgstr "Wähle eine Datei."
+
+msgid "Choose the file from the administrator of the VPN server. It ends in .dgconf, or in .conf for a common WireGuard server."
+msgstr "Wähle die Datei vom Administrator des VPN-Servers. Sie endet auf .dgconf, oder auf .conf bei einem gewöhnlichen WireGuard-Server."
+
+msgid "Code"
+msgstr "Code"
+
+msgid "Confirm that this cannot be undone."
+msgstr "Bestätige, dass sich das nicht rückgängig machen lässt."
+
+msgid "Connect %s"
+msgstr "%s verbinden"
+
+msgid "Connect a profile with a code to set up the key for it."
+msgstr "Verbinde ein Profil mit einem Code, um den Schlüssel dafür einzurichten."
+
+msgid "Connect with hardware key"
+msgstr "Mit Hardware-Schlüssel verbinden"
+
+msgid "Connect"
+msgstr "Verbinden"
+
+msgid "Connects this router and the network behind it to a DualGuard server."
+msgstr "Verbindet diesen Router und das Netz dahinter mit einem DualGuard-Server."
+
+msgid "Connect…"
+msgstr "Verbinden …"
+
+msgid "Continue"
+msgstr "Fortfahren"
+
+msgid "Create key"
+msgstr "Schlüssel erzeugen"
+
+msgid "Create key…"
+msgstr "Schlüssel erzeugen …"
+
+msgid "DNS servers of the VPN"
+msgstr "DNS-Server des VPN"
+
+msgid "Delete %s?"
+msgstr "%s löschen?"
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Disconnect"
+msgstr "Trennen"
+
+msgid "Domains in the VPN"
+msgstr "Domains im VPN"
+
+msgid "Enter the code from the authenticator app."
+msgstr "Gib den Code aus der Authenticator-App ein."
+
+msgid "File"
+msgstr "Datei"
+
+msgid "Hardware key"
+msgstr "Hardware-Schlüssel"
+
+msgid "Hardware"
+msgstr "Hardware"
+
+msgid "I understand that this cannot be undone."
+msgstr "Mir ist klar, dass sich das nicht rückgängig machen lässt."
+
+msgid "Last connected"
+msgstr "Zuletzt verbunden"
+
+msgid "Log of the DualGuard client"
+msgstr "Protokoll des DualGuard-Clients"
+
+msgid "Management key"
+msgstr "Management-Key"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Networks through the VPN"
+msgstr "Netze durch das VPN"
+
+msgid "New key in %s"
+msgstr "Neuer Schlüssel in %s"
+
+msgid "No hardware key is plugged in."
+msgstr "Es steckt kein Hardware-Schlüssel."
+
+msgid "Only if you have changed it for the PIV function of this YubiKey, in hexadecimal digits."
+msgstr "Nur nötig, wenn du ihn für die PIV-Funktion dieses YubiKeys geändert hast, in hexadezimaler Schreibweise."
+
+msgid "Profile"
+msgstr "Profil"
+
+msgid "Profiles"
+msgstr "Profile"
+
+msgid "Reason"
+msgstr "Grund"
+
+msgid "Received / sent"
+msgstr "Empfangen / gesendet"
+
+msgid "Replace key…"
+msgstr "Schlüssel ersetzen …"
+
+msgid "Serial number"
+msgstr "Seriennummer"
+
+msgid "Server"
+msgstr "Server"
+
+msgid "Session ends"
+msgstr "Sitzung endet"
+
+msgid "Set up %s"
+msgstr "%s einrichten"
+
+msgid "Set up for the profile…"
+msgstr "Für das Profil einrichten …"
+
+msgid "Set up"
+msgstr "Einrichten"
+
+msgid "Settings of the DualGuard client"
+msgstr "Einstellungen des DualGuard-Clients"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Stays connected"
+msgstr "Bleibt verbunden"
+
+msgid "Steps of the last connections since the start of the client."
+msgstr "Schritte der letzten Verbindungen seit dem Start des Clients."
+
+msgid "The administrator of the server has to allow hardware keys for this user first. Then connect again."
+msgstr "Der Administrator des Servers muss Hardware-Schlüssel für diesen Benutzer erst erlauben. Verbinde danach neu."
+
+msgid "The client is not running. The system log shows why."
+msgstr "Der Client läuft nicht. Den Grund zeigt das Systemprotokoll."
+
+msgid "The client is turned off in the settings."
+msgstr "Der Client ist in den Einstellungen ausgeschaltet."
+
+msgid "The code is in the authenticator app that has scanned the QR code of this user."
+msgstr "Den Code zeigt die Authenticator-App, mit der du den QR-Code dieses Benutzers gescannt hast."
+
+msgid "The key is made inside the hardware and never leaves it. It works without a touch, as long as the hardware is plugged in."
+msgstr "Der Schlüssel entsteht in der Hardware und verlässt sie nie. Er funktioniert ohne Knopfdruck, solange die Hardware steckt."
+
+msgid "The last key was not made: %s"
+msgstr "Der letzte Schlüssel wurde nicht erzeugt: %s"
+
+msgid "The management key must have hexadecimal digits."
+msgstr "Der Management-Key muss aus hexadezimalen Ziffern bestehen."
+
+msgid "The router asks the DNS servers of the VPN for these names. If all traffic goes through the VPN, they answer everything, but only these domains may have private addresses."
+msgstr "Nach diesen Namen fragt der Router die DNS-Server des VPN. Geht der ganze Verkehr durch das VPN, beantworten sie alles, aber nur diese Domains dürfen private Adressen haben."
+
+msgid "There are no profiles yet."
+msgstr "Es gibt noch keine Profile."
+
+msgid "There is a key already. It stops working, and the new one has to be set up again."
+msgstr "Es gibt schon einen Schlüssel. Er funktioniert danach nicht mehr, und der neue muss wieder eingerichtet werden."
+
+msgid "These settings of the profile are ignored: %s"
+msgstr "Diese Einstellungen des Profils werden ignoriert: %s"
+
+msgid "This also deletes its private key. To connect again, you need a new profile from the administrator of the server."
+msgstr "Damit wird auch sein privater Schlüssel gelöscht. Für eine neue Verbindung brauchst du ein neues Profil vom Administrator des Servers."
+
+msgid "Turn off"
+msgstr "Ausschalten"
+
+msgid "Turn on the client"
+msgstr "Client einschalten"
+
+msgid "Which part of the local network may use the VPN is up to the zone dgclient under Network → Firewall. The other side cannot open connections to this network, because it sees only the address of the router."
+msgstr "Welcher Teil des lokalen Netzes das VPN nutzen darf, regelt die Zone dgclient unter Netzwerk → Firewall. Die Gegenseite kann keine Verbindungen in dieses Netz öffnen, weil sie nur die Adresse des Routers sieht."
+
+msgid "With a YubiKey or an ESP32 that stays plugged in, the router logs in by itself. Someone with a copy of the profile alone cannot."
+msgstr "Mit einem YubiKey oder ESP32, der eingesteckt bleibt, meldet sich der Router von selbst an. Wer nur eine Kopie des Profils hat, kann das nicht."
+
+msgid "connected"
+msgstr "verbunden"
+
+msgid "connecting"
+msgstr "verbindet"
+
+msgid "has a key"
+msgstr "hat einen Schlüssel"
+
+msgid "interrupted"
+msgstr "unterbrochen"
+
+msgid "login required"
+msgstr "Anmeldung nötig"
+
+msgid "no key yet"
+msgstr "noch kein Schlüssel"
+
+msgid "not connected"
+msgstr "nicht verbunden"
+
+msgid "not in use, see the settings"
+msgstr "nicht genutzt, siehe Einstellungen"
+
+msgid "paused by Disconnect, until you connect again"
+msgstr "durch „Trennen“ angehalten, bis du wieder verbindest"
