@@ -58,6 +58,8 @@ Once, for the owner of the repository:
 
 From then on, the workflow [openwrt-repository](../../.github/workflows/openwrt-repository.yml) publishes the packages after every release. It can also be started by hand under “Actions”.
 
+Once a day, it also checks whether there is a new version of OpenWrt 25.12. Then it builds and publishes `kmod-dualguard-tpm-crb` with the driver for the new kernel, even without a new release of DualGuard. GitHub turns off such schedules if nothing happens in a repository for 60 days, and sends a mail before that.
+
 ## Testing
 
 ```sh

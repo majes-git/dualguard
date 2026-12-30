@@ -1,10 +1,14 @@
 # Puts the packages of the newest release into the repository for OpenWrt on GitHub Pages.
+# The driver for TPMs has to know the kernel of each OpenWrt release, so it is also
+# published between the releases of DualGuard: this looks for new ones every day.
 # Setup: packaging/openwrt/REPOSITORY.md
 name: openwrt-repository
 on:
   release:
     types: [published]
   workflow_dispatch:
+  schedule:
+    - cron: 23 4 * * *
 permissions: {}
 
 jobs:
@@ -21,8 +25,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
+  # apart from the job with the signing key, because it runs code from other places
+  driver:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.driver.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: driver
+        run: |
+          mkdir driver
+          packaging/openwrt/tpm-crb/update.sh https://majes-git.github.io/dualguard/openwrt/x86_64 driver $MODE
+          ls driver
+          [[ -n $MODE && -z $(ls driver) ]] || echo publish=yes >>"$GITHUB_OUTPUT"
+        env:
+          MODE: ${{ github.event_name == 'schedule' && '--if-newer' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: steps.driver.outputs.publish
+        with:
+          name: driver
+          path: driver
+          if-no-files-found: ignore
+
   publish:
-    if: github.event_name == 'workflow_dispatch'
+    needs: driver
+    if: needs.driver.outputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -41,6 +72,8 @@ jobs:
             { echo "::error::The newest release has no packages for OpenWrt"; exit 1; }
         env:
           GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with: { pattern: driver, path: packages, merge-multiple: true }
       - name: Signed index
         run: packaging/openwrt/repository.sh packages site/openwrt
         env:

@@ -58,6 +58,8 @@ Einmalig, für den Besitzer des Repos:
 
 Danach veröffentlicht der Workflow [openwrt-repository](../../.github/workflows/openwrt-repository.yml) nach jedem Release die Pakete. Unter „Actions“ lässt er sich auch von Hand starten.
 
+Einmal am Tag prüft er außerdem, ob es eine neue Version von OpenWrt 25.12 gibt. Dann baut und veröffentlicht er `kmod-dualguard-tpm-crb` mit dem Treiber für den neuen Kernel, auch ohne neues Release von DualGuard. GitHub schaltet solche Zeitpläne ab, wenn sich im Repo 60 Tage lang nichts tut, und schreibt vorher eine Mail.
+
 ## Testen
 
 ```sh
