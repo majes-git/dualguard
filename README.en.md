@@ -347,6 +347,14 @@ sudo dualguard down
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.
 
+## Backing up and moving profiles
+
+“Export…” in the main window (the symbol with the arrow on macOS) and `sudo dualguard export FILE.zip` save all profiles in a ZIP file. It has their secret keys, too. So an administrator has to confirm the export, and the file is encrypted with AES-256. The password needs at least 12 characters. The names of the profiles stay readable without it.
+
+The client imports this file again, and ZIP files from the WireGuard apps as well. It leaves out what is already there. If another profile has the same name, the new one gets a number. To unpack the file by hand, use 7-Zip for example. The tools that come with Windows and macOS may not know AES in ZIP files.
+
+Touch ID and Windows Hello belong to the device and are not part of the export, and neither is `commands.conf`.
+
 ## Client on Windows and macOS
 
 Install the package and import the profile (`.dualguard` or `.conf`) through the icon. When connecting, the app asks for the code or opens the browser for the passkey. Without a browser, [Touch ID, Windows Hello](#touch-id-and-windows-hello-without-a-browser) or a [security key](#security-keys-without-a-browser) works, too.

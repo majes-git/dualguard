@@ -146,5 +146,14 @@ web 10.98.0.1
 status=$("$client" status); grep -q "State: *connected" <<<"$status"
 "$client" down; sleep 1
 if web 10.98.0.1 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
+
+echo "export and import of the profiles"
+echo "not a good password" | "$client" export "$tmp/export.zip"
+if grep -q PrivateKey "$tmp/export.zip"; then echo "FAILED: not encrypted"; exit 1; fi
+"$client" remove smoke-wg
+if echo wrong | "$client" import "$tmp/export.zip"; then echo "FAILED: wrong password"; exit 1; fi
+echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/imported"
+echo "not a good password" | "$client" import "$tmp/export.zip" | tee "$tmp/again"
+grep -q "Imported: smoke-wg" "$tmp/imported" && grep -q "Already there: 1" "$tmp/again" || { echo "FAILED: import"; exit 1; }
 "$client" remove smoke-wg
 if grep -q "refused.*wrong code" "$tmp/log" && grep -q "session ended (logout)" "$tmp/log"; then echo passed; else echo FAILED; exit 1; fi
