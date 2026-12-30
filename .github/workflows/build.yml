@@ -82,6 +82,21 @@ jobs:
             dist/*.tar.gz
             dist/*.exe
 
+  # A whole OpenWrt with a TPM from swtpm, which logs in again without a person.
+  openwrt:
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: sudo apt-get update && sudo apt-get install -y cpio libarchive-tools qemu-system-x86 swtpm
+      - uses: actions/download-artifact@v4
+        with: { name: linux-and-windows, path: dist }
+      - run: go build -o bin/ ./cmd/dualguard ./cmd/dualguard-server
+      - run: sudo env PATH="$PATH" TPM=tis test/openwrt-client.sh 25.12.7 bin dist
+
   macos:
     strategy:
       fail-fast: false
@@ -162,7 +177,7 @@ jobs:
   # Makes a draft. Add the notes and publish it by hand, which also creates the tag.
   release:
     if: inputs.version
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, openwrt]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
