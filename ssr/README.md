@@ -140,6 +140,7 @@ Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins�
 | Befehl | Wirkung |
 |---|---|
 | `dualguard-check` | Version, Zertifikat, Verbindung zum anderen Node und Probleme, wie `dualguard-server check` |
+| `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code |
 | `dualguard-log` | Letzte Anmeldungen, abgelehnte Versuche und beendete Sitzungen eines Benutzers auf diesem Node |
 | `dualguard-kick` | Beendet die Sitzung. Der Benutzer kann sich neu anmelden |
 | `dualguard-disable`, `dualguard-enable` | Sperrt einen Benutzer und beendet seine Sitzung, oder lässt ihn wieder zu |
@@ -147,6 +148,12 @@ Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins�
 | `dualguard-2fa-remove` | Entfernt einen davon anhand der ID, oder mit `all` alle |
 
 Bei zwei Nodes reicht für Änderungen ein beliebiger, der andere übernimmt sie. Nur `dualguard-log` und `dualguard-check` gelten je Node. Ansehen darf die Zustände, wer für den Router `config-read` hat, für die übrigen Befehle braucht es `config-write`. Neue Befehle erscheinen nach dem Neustart von `128T` auf dem Conductor.
+
+`dualguard-add` gibt alles als Text aus, denn einen Download bieten die Commands nicht:
+
+- **Profil:** Kopiere es in eine Datei mit der Endung `.dgconf`. Es enthält den privaten Schlüssel, den der Server nicht aufbewahrt. Geht die Ausgabe verloren, hilft nur `dualguard-server user reset NAME` auf dem Router.
+- **TOTP:** Das Secret lässt sich in jeder Authenticator-App von Hand eintragen. Der QR-Code muss ganz auf den Bildschirm passen, verkleinere dafür die Ansicht im Browser. Auf dunklem Hintergrund ist er invertiert, das lesen nicht alle Apps.
+- **Weitergabe:** Schicke Profil und TOTP über getrennte Wege.
 
 ## HA-Router
 

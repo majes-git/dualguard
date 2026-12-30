@@ -36,3 +36,16 @@ func TestRandomNetwork(t *testing.T) {
 		t.Errorf("unexpected network %s", p)
 	}
 }
+
+func TestWideQR(t *testing.T) {
+	const border = 4
+	bitmap := make([][]bool, 2+2*border) // a code of two by two modules
+	for i := range bitmap {
+		bitmap[i] = make([]bool, len(bitmap))
+	}
+	bitmap[border][border] = true
+	bitmap[border+1][border+1] = true
+	if got, want := wideQR(bitmap), "\n\n    ██\n      ██\n\n\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
