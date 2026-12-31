@@ -95,7 +95,7 @@ in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | has /etc/tls/key.
 unchanged $one
 
 echo "== users and state"
-in_one sh -c 'cd /tmp && dualguard-server user add alice' >/dev/null
+in_one sh -c 'cd /tmp && dualguard-server user add alice --address auto' >/dev/null
 in_one /etc/128technology/plugins/network-scripts/host/dualguard/state --kni-interface=dualguard --kni-ip=169.254.141.6 |
 	python3 -c 'import json, sys; d = json.load(sys.stdin)["dualguard"]; assert d == {"status": "running", "users": 1, "connected users": {}}, d'
 [[ $(in_one /usr/local/libexec/dualguard-state --summary) == $'Status,Users,Connected\nrunning,1,0' ]] || fail "summary"
@@ -106,7 +106,7 @@ in_one curl -sk -m 5 -H "Authorization: Bearer $token" https://169.254.141.6:844
 echo "== commands for support"
 in_one dualguard-server check | has "No problems found" || { in_one dualguard-server check; fail "problems after the setup"; }
 in_one dualguard-server user log alice | has "no messages" || fail "messages about a new user"
-in_one sh -c 'cd /tmp && dualguard-server user add API' >/dev/null # the messages of the API look like those of this user
+in_one sh -c 'cd /tmp && dualguard-server user add API --address auto' >/dev/null # the messages of the API look like those of this user
 in_one curl -sk -m 5 -X DELETE -H "Authorization: Bearer $token" https://169.254.141.6:8444/v1/users/nobody >/dev/null
 in_one dualguard-server user log API --lines 1 | has "tool: DELETE /v1/users/nobody: 404" || { in_one dualguard-server user log API; fail "the log is wrong"; }
 in_one dualguard-server user remove API >/dev/null
@@ -133,12 +133,15 @@ says "Failed: " 2fa-remove --user-name alice --key-id all
 says "Failed: .*nobody" disable --user-name nobody
 says "Failed: user-name is not valid" log --user-name=--lines
 
-says "Added carol with address" add --user-name carol
+says "Added carol with address" add --user-name carol --address auto
 secret=$(sed -n 's/^Secret: *//p' "$tmp/out")
 [[ $secret ]] && in_one grep -q "$secret" /etc/dualguard/server.conf || fail "wrong TOTP secret"
 grep -q "secret=$secret" "$tmp/out" && grep -q '^PrivateKey = ' "$tmp/out" && grep -q '██████████████' "$tmp/out" || { cat "$tmp/out"; fail "the access is incomplete"; }
 in_one sh -c '! find / -xdev -name "carol*" | grep .' || fail "the profile is still on the router"
-says "Failed: .*carol.*exists" add --user-name carol
+says "Failed: .*carol.*exists" add --user-name carol --address auto
+says "Added dora with address 10.0.0.77" add --user-name dora --address 10.0.0.77/32
+in_one dualguard-server user remove dora >/dev/null
+says "Failed: address is not valid" add --user-name dora --address=--out
 in_one dualguard-server user remove carol >/dev/null
 says "Failed: user-name is not valid" kick --user-name 'a;b'
 
@@ -409,7 +412,7 @@ for box in $one $two; do
 	docker exec $box firewall-cmd --permanent --list-rich-rules | has 'port="8446"' || fail "the firewall of $box is closed"
 done
 in_two dualguard-server user list | has alice || fail "the user is missing on the second node"
-in_two sh -c 'cd /tmp && dualguard-server user add bob' >/dev/null
+in_two sh -c 'cd /tmp && dualguard-server user add bob --address auto' >/dev/null
 in_one dualguard-server user list | has bob || fail "the new user is missing on the first node"
 in_two dualguard-server user disable bob >/dev/null
 in_one dualguard-server user list | has "bob.*disabled" || fail "the first node still lets the user in"

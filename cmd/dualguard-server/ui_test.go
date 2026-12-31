@@ -29,7 +29,7 @@ func TestUI(t *testing.T) {
 	if err := initialize([]string{"--endpoint", "vpn.example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createUser("old", nil, withTOTP, factorRules{}, false); err != nil { // the UI is still off
+	if _, err := createUser("old", []string{"auto"}, withTOTP, factorRules{}, false); err != nil { // the UI is still off
 		t.Fatal(err)
 	}
 	if err := changeConfig(func(data []byte) ([]byte, error) {
@@ -97,7 +97,7 @@ func TestUI(t *testing.T) {
 		t.Errorf("languages: %q, %q", german.Profile, english.Profile)
 	}
 	want(request("GET", "/v1/users/old/profile?language=xx", ""), http.StatusBadRequest)
-	w = request("POST", "/v1/users", `{"name": "new", "language": "de"}`)
+	w = request("POST", "/v1/users", `{"name": "new", "addresses": "auto", "language": "de"}`)
 	want(w, http.StatusCreated)
 	var created struct{ Profile string }
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {

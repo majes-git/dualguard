@@ -22,8 +22,20 @@ msgstr "Die Adresse %s ist schon vergeben."
 msgid "The address %s is outside of the networks of the VPN."
 msgstr "Die Adresse %s liegt außerhalb der Netze des VPN."
 
-msgid "The user also needs an address in the network of %s."
-msgstr "Der Benutzer braucht auch eine Adresse im Netz von %s."
+msgid "The user also needs an %s address to reach the server."
+msgstr "Der Benutzer braucht auch eine %s-Adresse, um den Server zu erreichen."
+
+msgid "Enter an address or auto."
+msgstr "Bitte eine Adresse oder auto eingeben."
+
+msgid "auto is not possible, because the server only has single addresses. Enter an address or a network."
+msgstr "auto geht nicht, weil der Server nur einzelne Adressen hat. Bitte eine Adresse oder ein Netz eingeben."
+
+msgid "The address %s is not possible."
+msgstr "Die Adresse %s ist nicht möglich."
+
+msgid "%s is not a network. The last part of the address must be 0."
+msgstr "%s ist kein Netz. Der hintere Teil der Adresse muss 0 sein."
 
 msgid "%s is not a valid address."
 msgstr "%s ist keine gültige Adresse."
@@ -103,9 +115,6 @@ msgstr "Oder dieses Geheimnis eintippen:"
 msgid "This user has no TOTP and needs a link to add a passkey."
 msgstr "Dieser Benutzer hat kein TOTP und braucht einen Link, um einen Passkey einzurichten."
 
-msgid "next free addresses"
-msgstr "nächste freie Adressen"
-
 msgid "Codes from an authenticator app (TOTP)"
 msgstr "Codes aus einer Authenticator-App (TOTP)"
 
@@ -139,8 +148,8 @@ msgstr "Zweite Faktoren"
 msgid "Addresses"
 msgstr "Adressen"
 
-msgid "Separate several addresses with commas."
-msgstr "Mehrere Adressen mit Komma trennen."
+msgid "An address, a network like 10.10.21.0/24 for the next free address in it, or auto for the next free ones of the server. Separate several with commas."
+msgstr "Eine Adresse, ein Netz wie 10.10.21.0/24 für die nächste freie Adresse darin oder auto für die nächsten freien des Servers. Mehrere mit Komma trennen."
 
 msgid "The name can have letters, digits and _ . @ -"
 msgstr "Im Namen sind Buchstaben, Ziffern und _ . @ - erlaubt."
@@ -349,8 +358,8 @@ msgstr "Die Zeichen # und : sind nicht erlaubt."
 msgid "Networks of the VPN"
 msgstr "Netze des VPN"
 
-msgid "Address of the router in the VPN with the prefix length. The clients get the other addresses. Existing users keep theirs."
-msgstr "Adresse des Routers im VPN mit Präfixlänge. Die übrigen Adressen bekommen die Clients. Vorhandene Benutzer behalten ihre."
+msgid "Address of the router in the VPN with the prefix length. The clients get the other addresses. With a single address like 10.10.20.1/32, each user can have any address. Existing users keep theirs."
+msgstr "Adresse des Routers im VPN mit Präfixlänge. Die übrigen Adressen bekommen die Clients. Mit einer einzelnen Adresse wie 10.10.20.1/32 kann jeder Benutzer eine beliebige Adresse haben. Vorhandene Benutzer behalten ihre."
 
 msgid "Networks for the clients"
 msgstr "Netze für die Clients"

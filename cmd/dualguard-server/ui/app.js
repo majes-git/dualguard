@@ -24,7 +24,7 @@ const texts = {
   traffic: tr("Received / sent", "Empfangen / gesendet"),
   factor: tr("Second factor", "Zweiter Faktor"),
   nameHint: tr("Every device needs its own user. Letters, digits and _ . @ - are allowed.", "Jedes Gerät braucht einen eigenen Benutzer. Erlaubt sind Buchstaben, Ziffern und _ . @ -"),
-  addressHint: tr("Leave this empty for the next free addresses. Separate several with commas.", "Leer lassen für die nächsten freien Adressen. Mehrere mit Komma trennen."),
+  addressHint: tr("An address, a network like 10.10.21.0/24 for the next free address in it, or auto for the next free ones of the server. Separate several with commas.", "Eine Adresse, ein Netz wie 10.10.21.0/24 für die nächste freie Adresse darin oder auto für die nächsten freien des Servers. Mehrere mit Komma trennen."),
   withTOTP: tr("Codes from an authenticator app (otherwise only passkeys)", "Codes aus einer Authenticator-App (sonst nur Passkeys)"),
   withWireGuard: tr("For the common WireGuard app, without a second factor", "Für die normale WireGuard-App, ohne zweiten Faktor"),
   wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
@@ -97,9 +97,13 @@ function explain(e) {
   for (const [pattern, text] of [
     [/address (\S+) is used twice/, "Die Adresse $1 ist schon vergeben."],
     [/address (\S+) is outside of the networks/, "Die Adresse $1 liegt außerhalb der Netze unter „Address“ in der Konfiguration."],
-    [/^the user needs an address in the network of (\S+)/, "Der Benutzer braucht auch eine Adresse im Netz von $1."],
+    [/^the user needs an (IPv\d) address/, "Der Benutzer braucht auch eine $1-Adresse, um den Server zu erreichen."],
+    [/^the user needs an address/, "Bitte eine Adresse oder auto eingeben."],
+    [/^auto needs a network/, "auto geht nicht, weil der Server unter „Address“ nur einzelne Adressen hat. Bitte eine Adresse oder ein Netz eingeben."],
+    [/address (\S+) is not possible/, "Die Adresse $1 ist nicht möglich."],
+    [/^(\S+) is not a network/, "$1 ist kein Netz. Der hintere Teil der Adresse muss 0 sein."],
     [/^no free address/, "Es ist keine Adresse mehr frei."],
-    [/^ParseAddr\("(.*?)"\)/, "„$1“ ist keine gültige Adresse."],
+    [/^"(.*?)" is not a valid address/, "„$1“ ist keine gültige Adresse."],
   ]) {
     const found = e.message.match(pattern);
     if (found) return text.replace("$1", () => found[1]);

@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/biometric"
+	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
@@ -26,6 +28,44 @@ func sh(args ...string) error {
 		return fmt.Errorf("%s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// hostRoutes are the routes to users outside of the networks in Address. They also
+// exist without a session, so that packets for these users never go elsewhere.
+type hostRoutes struct {
+	device string
+	set    map[netip.Prefix]bool
+}
+
+// apply sets the routes for c. A route that somebody else has set stays, and the
+// next call tries again.
+func (h *hostRoutes) apply(c *conf.Server) {
+	wanted := c.HostRoutes()
+	route := func(action string, p netip.Prefix) error {
+		family := "-6"
+		if p.Addr().Is4() {
+			family = "-4"
+		}
+		return sh("ip", family, "route", action, p.String(), "dev", h.device)
+	}
+	for p := range h.set {
+		if !slices.Contains(wanted, p) {
+			if err := route("del", p); err != nil {
+				log.Printf("%v", err)
+			}
+			delete(h.set, p)
+		}
+	}
+	for _, p := range wanted {
+		if h.set[p] {
+			continue
+		}
+		if err := route("add", p); err != nil {
+			log.Printf("no route to a user: %v", err)
+			continue
+		}
+		h.set[p] = true
+	}
 }
 
 func serve() error {
@@ -107,6 +147,9 @@ func serve() error {
 	go s.ServeTunnel(l)
 
 	d := newDaemon(s, c)
+	routes := &hostRoutes{device: c.Interface, set: map[netip.Prefix]bool{}}
+	routes.apply(c)
+	d.routes = routes.apply
 	failed := func(what string, err error) {
 		log.Printf("%s: %v", what, err)
 		d.failures = append(d.failures, fmt.Sprintf("%s: %v. Restart the server when this is solved.", what, err))

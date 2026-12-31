@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,7 +59,7 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, name := range names {
 		wg.Go(func() {
-			if w := request("POST", "/v1/users", `{"name": "`+name+`"}`); w.Code != http.StatusCreated {
+			if w := request("POST", "/v1/users", `{"name": "`+name+`", "addresses": "auto"}`); w.Code != http.StatusCreated {
 				t.Errorf("%s: %d %s", name, w.Code, w.Body)
 			}
 		})
@@ -71,11 +73,11 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		t.Errorf("the server has %d users", len(vpn.users))
 	}
 
-	w := request("POST", "/v1/users", `{"name": "passkey", "totp": false}`)
+	w := request("POST", "/v1/users", `{"name": "passkey", "addresses": "auto", "totp": false}`)
 	if w.Code != http.StatusCreated || strings.Contains(w.Body.String(), "totp_url") {
 		t.Errorf("user without TOTP: %d %s", w.Code, w.Body)
 	}
-	w = request("POST", "/v1/users", `{"name": "phone", "wireguard": true}`)
+	w = request("POST", "/v1/users", `{"name": "phone", "addresses": "auto", "wireguard": true}`)
 	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"profile":"[Interface]`) ||
 		!strings.Contains(w.Body.String(), `"wireguard":true,"totp":false`) || strings.Contains(w.Body.String(), "totp_url") {
 		t.Errorf("WireGuard device: %d %s", w.Code, w.Body)
@@ -153,8 +155,8 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		method, path, body string
 		status             int
 	}{
-		{"POST", "/v1/users", `{"name": "x", "unknown": 1}`, http.StatusBadRequest},
-		{"POST", "/v1/users", `{"name": "x", "wireguard": true, "totp": true}`, http.StatusBadRequest},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "unknown": 1}`, http.StatusBadRequest},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "wireguard": true, "totp": true}`, http.StatusBadRequest},
 		{"POST", "/v1/users/phone/totp", "", http.StatusConflict},
 		{"POST", "/v1/users/a/totp", "", http.StatusOK},
 		{"POST", "/v1/users/nobody/totp", "", http.StatusNotFound},
@@ -173,8 +175,8 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		{"PATCH", "/v1/settings", `{"forbid_2fa": ["passkey"]}`, http.StatusConflict},      // the same
 		{"PATCH", "/v1/settings", `{"forbid_2fa": ["nose"]}`, http.StatusBadRequest},
 		{"PATCH", "/v1/settings", `{}`, http.StatusBadRequest},
-		{"POST", "/v1/users", `{"name": "x", "totp": false, "forbid_2fa": ["passkey"]}`, http.StatusConflict},
-		{"POST", "/v1/users", `{"name": "x", "wireguard": true, "allow_2fa": ["passkey"]}`, http.StatusBadRequest},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "totp": false, "forbid_2fa": ["passkey"]}`, http.StatusConflict},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "wireguard": true, "allow_2fa": ["passkey"]}`, http.StatusBadRequest},
 		{"DELETE", "/v1/users/a/biometric-keys", "", http.StatusNoContent},
 		{"DELETE", "/v1/users/a/biometric-keys/12345678", "", http.StatusNotFound},
 		{"DELETE", "/v1/users/a", "", http.StatusNoContent},
@@ -184,6 +186,55 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		if w := request(test.method, test.path, test.body); w.Code != test.status {
 			t.Errorf("%s %s: %d %s", test.method, test.path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestAPIAddresses(t *testing.T) {
+	dir := t.TempDir()
+	configPath, stateDir, runtimeDir, socketPath = filepath.Join(dir, "server.conf"), dir, dir, filepath.Join(dir, "none")
+	if err := initialize([]string{"--endpoint", "vpn.example.com", "--address", "10.9.0.1/32, fd00::1/64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeConfig(func(data []byte) ([]byte, error) {
+		return append(data, conf.FormatToken("tool", "secret", conf.RoleUsers)...), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDaemon(&fakeVPN{}, c)
+	var routes []netip.Prefix
+	d.routes = func(c *conf.Server) { routes = c.HostRoutes() }
+	handler := d.api()
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{"POST", "/v1/users", `{"name": "a"}`, 400, "addresses is missing"},
+		{"POST", "/v1/users", `{"name": "a", "addresses": []}`, 400, "needs an address"},
+		{"POST", "/v1/users", `{"name": "a", "addresses": "auto"}`, 400, "needs an IPv4 address"},
+		{"POST", "/v1/users", `{"name": "a", "addresses": ["10.9.1.0/24", "auto"]}`, 201, `"addresses":["10.9.1.1","fd00::2"]`},
+		{"POST", "/v1/users", `{"name": "b", "addresses": "10.9.1.0/24"}`, 201, `"addresses":["10.9.1.2"]`},
+		{"POST", "/v1/users", `{"name": "c", "addresses": ["10.9.1.2"]}`, 400, "used twice"},
+		{"PATCH", "/v1/users/a", `{"addresses": ["10.9.2.0/24", "auto"]}`, 200, `"addresses":["10.9.2.1","fd00::2"]`},
+		{"PATCH", "/v1/users/a", `{"addresses": ["10.9.3.1"], "forbid_2fa": ["passkey"], "allow_2fa": ["passkey"]}`, 400, "both"},
+		{"GET", "/v1/users/a", "", 200, `"addresses":["10.9.2.1","fd00::2"]`},
+		{"PATCH", "/v1/users/a", `{"addresses": "10.9.1.2"}`, 400, "used twice"},
+		{"PATCH", "/v1/users/x", `{"addresses": "10.9.1.7"}`, 404, ""},
+	} {
+		r := httptest.NewRequest(step.method, step.path, strings.NewReader(step.body))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != step.status || !strings.Contains(w.Body.String(), step.want) {
+			t.Errorf("%s %s %s: %d %s", step.method, step.path, step.body, w.Code, w.Body)
+		}
+	}
+	if fmt.Sprint(routes) != "[10.9.2.1/32 10.9.1.2/32]" {
+		t.Errorf("routes: %v", routes)
 	}
 }
 
@@ -209,8 +260,8 @@ func TestAPIForbidsFactors(t *testing.T) {
 		want               string
 	}{
 		{"GET", "/v1/settings", "", 200, `{"forbid_2fa":[]}`},
-		{"POST", "/v1/users", `{"name": "anna", "allow_2fa": ["touch_id"]}`, 201, `"forbid_2fa":[],"allow_2fa":["touch_id"],"forbidden_2fa":[]`},
-		{"POST", "/v1/users", `{"name": "ben"}`, 201, `"forbid_2fa":[],"allow_2fa":[],"forbidden_2fa":[]`},
+		{"POST", "/v1/users", `{"name": "anna", "addresses": "auto", "allow_2fa": ["touch_id"]}`, 201, `"forbid_2fa":[],"allow_2fa":["touch_id"],"forbidden_2fa":[]`},
+		{"POST", "/v1/users", `{"name": "ben", "addresses": "auto"}`, 201, `"forbid_2fa":[],"allow_2fa":[],"forbidden_2fa":[]`},
 		{"PATCH", "/v1/settings", `{"forbid_2fa": ["touch_id", "passkey", "passkey"]}`, 200, `{"forbid_2fa":["touch_id","passkey"]}`},
 		{"GET", "/v1/users/anna", "", 200, `"forbidden_2fa":["passkey"]`},
 		{"GET", "/v1/users/ben", "", 200, `"forbidden_2fa":["passkey","touch_id"]`},

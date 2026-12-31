@@ -75,7 +75,7 @@ router sh -c "apk update && apk add $packages" >"$tmp/log" 2>&1 || { cat "$tmp/l
 first=$(version dualguard-server)
 router sh -c "uci set dualguard.server.endpoint=$net.2; uci set dualguard.server.enabled=1; uci commit dualguard; /etc/init.d/dualguard-server restart"
 wait_for router dualguard-server status
-router dualguard-server user add max-laptop >/dev/null
+router dualguard-server user add max-laptop --address auto >/dev/null
 
 step "automatic updates"
 router sh -c '! grep -s dualguard /etc/crontabs/root' || fail "updates are on by default"

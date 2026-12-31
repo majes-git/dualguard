@@ -73,7 +73,7 @@ in_server ip6tables -P FORWARD DROP
 step "server"
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
 sed -i 's/^SessionLifetime = .*/&\nKeyRenewal = 10s\nClientCommands = yes\nClientMetric = 100/; s/^#Post/Post/; s/eth0/s1/g' "$DUALGUARD_CONFIG"
-(cd "$tmp" && "$bin/dualguard-server" user add e2e >/dev/null)
+(cd "$tmp" && "$bin/dualguard-server" user add e2e --address auto >/dev/null)
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=e2e \
 	-addext subjectAltName=IP:203.0.113.1 -keyout "$tmp/api.key" -out "$tmp/api.pem" 2>/dev/null
 cat >"$tmp/local.conf" <<-CONF

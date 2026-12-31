@@ -71,7 +71,7 @@ for name in client phone; do
 done
 "$bin/dualguard-server" init --endpoint 203.0.113.1 --routes 10.99.0.0/24 >/dev/null
 cd "$tmp"
-"$bin/dualguard-server" user add dev-user >/dev/null
+"$bin/dualguard-server" user add dev-user --address auto >/dev/null
 start_server
 ip netns exec dev-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 for i in {1..50}; do grep -q ready "$tmp/client.log" && break; sleep 0.1; done
@@ -81,7 +81,7 @@ reach dev-client || fail "the user is not connected"
 
 step "the first device does not disturb the session"
 grep -q TunnelKey "$DUALGUARD_CONFIG" && fail "the key is stored without a device"
-server user add phone --wireguard | grep "no second factor"
+server user add phone --address auto --wireguard | grep "no second factor"
 grep -q ended "$tmp/server.log" && fail "a session ended"
 reach dev-client 2 || fail "the user lost the connection"
 [[ $(stat -c %a phone.conf) == 600 ]] || fail "others can read the profile"

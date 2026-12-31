@@ -676,7 +676,10 @@ func (c *Server) checkUnique() error {
 				return fmt.Errorf("user %s: address %s is used twice", u.Name, a.Addr())
 			}
 			addrs[a.Addr()] = true
-			if !c.contains(a.Addr()) {
+			if c.Manual(a.Addr().Is4()) && !a.Addr().IsGlobalUnicast() {
+				return fmt.Errorf("user %s: address %s is not possible", u.Name, a.Addr())
+			}
+			if !c.contains(a.Addr()) && !c.Manual(a.Addr().Is4()) {
 				return fmt.Errorf("user %s: address %s is outside of the networks in Address", u.Name, a.Addr())
 			}
 		}
@@ -706,39 +709,122 @@ func (c *Server) contains(a netip.Addr) bool {
 	return false
 }
 
-// FreeAddresses returns an unused address for each IP version in the networks
-// of the server.
-func (c *Server) FreeAddresses() ([]netip.Prefix, error) {
+// Manual reports whether users can have any IPv4 address, or IPv6 address, because
+// the server has a single one like 10.9.0.1/32 instead of a network.
+func (c *Server) Manual(v4 bool) bool {
+	return slices.ContainsFunc(c.Addresses, func(a netip.Prefix) bool { return a.Addr().Is4() == v4 && a.IsSingleIP() })
+}
+
+// Auto stands for the next free addresses in the networks of the server.
+const Auto = "auto"
+
+// Assign returns the addresses that a user gets for a list of addresses, networks
+// and Auto. A network stands for its next free address. Auto adds an address for
+// each IP version that the list does not have, if the server has a network for it.
+// A user who already has a matching address keeps it.
+func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 	used := map[netip.Addr]bool{}
 	for _, n := range c.Addresses {
 		used[n.Addr()] = true
 	}
-	for _, u := range c.Users {
-		for _, a := range u.Addresses {
+	for _, other := range c.Users {
+		if other.Name == u.Name {
+			continue
+		}
+		for _, a := range other.Addresses {
 			used[a.Addr()] = true
 		}
 	}
-	var free []netip.Prefix
+	var wanted []netip.Prefix
+	auto := false
+	for _, s := range items {
+		if s = strings.TrimSpace(s); strings.EqualFold(s, Auto) {
+			auto = true
+			continue
+		}
+		p, err := address(s)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a valid address", s)
+		}
+		if p != p.Masked() {
+			return nil, fmt.Errorf("%s is not a network, that would be %s", p, p.Masked())
+		}
+		if p.IsSingleIP() {
+			if used[p.Addr()] {
+				return nil, fmt.Errorf("address %s is used twice", p.Addr())
+			}
+			used[p.Addr()] = true
+		}
+		wanted = append(wanted, p)
+	}
+	next := func(network netip.Prefix) (netip.Prefix, bool) {
+		for _, a := range u.Addresses {
+			if network.Contains(a.Addr()) && !used[a.Addr()] {
+				used[a.Addr()] = true
+				return a, true
+			}
+		}
+		// The first and the last address of a network have a special meaning.
+		for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
+			if !used[a] {
+				used[a] = true
+				return netip.PrefixFrom(a, a.BitLen()), true
+			}
+		}
+		return netip.Prefix{}, false
+	}
+	var result []netip.Prefix
+	for _, p := range wanted {
+		if !p.IsSingleIP() {
+			var ok bool
+			if p, ok = next(p); !ok {
+				return nil, errNoFreeAddress
+			}
+		}
+		result = append(result, p)
+	}
 	for _, v4 := range []bool{true, false} {
+		if !auto || slices.ContainsFunc(result, func(a netip.Prefix) bool { return a.Addr().Is4() == v4 }) {
+			continue
+		}
 		found, full := false, false
 		for _, network := range c.Addresses {
-			if network.Addr().Is4() != v4 || found {
+			if network.Addr().Is4() != v4 || network.IsSingleIP() || found {
 				continue
 			}
-			// The first and the last address of a network have a special meaning.
-			for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
-				if !used[a] {
-					free, found = append(free, netip.PrefixFrom(a, a.BitLen())), true
-					break
-				}
+			var a netip.Prefix
+			if a, found = next(network); found {
+				result = append(result, a)
 			}
 			full = !found
 		}
 		if full {
-			return nil, errors.New("no free address, specify one")
+			return nil, errNoFreeAddress
 		}
 	}
-	return free, nil
+	if len(result) == 0 {
+		if auto {
+			return nil, errors.New("auto needs a network in Address of the server, not only single addresses")
+		}
+		return nil, errors.New("the user needs an address, or auto for the next free one")
+	}
+	return result, nil
+}
+
+var errNoFreeAddress = errors.New("no free address in the network")
+
+// HostRoutes returns the addresses of users that are outside of the networks of the
+// server. The system needs routes for them.
+func (c *Server) HostRoutes() []netip.Prefix {
+	var routes []netip.Prefix
+	for _, u := range c.Users {
+		for _, a := range u.Addresses {
+			if !c.contains(a.Addr()) {
+				routes = append(routes, a)
+			}
+		}
+	}
+	return routes
 }
 
 // CheckService makes sure that a client reaches the server through the tunnel,
@@ -753,7 +839,11 @@ func (c *Server) CheckService(u *User) error {
 	if u.WireGuard { // has nothing to renew
 		return nil
 	}
-	return fmt.Errorf("the user needs an address in the network of %s", service)
+	version := "IPv6"
+	if service.Is4() {
+		version = "IPv4"
+	}
+	return fmt.Errorf("the user needs an %s address to reach the server at %s", version, service)
 }
 
 func texts[T fmt.Stringer](items []T) []string {

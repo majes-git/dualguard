@@ -14,7 +14,7 @@ if [[ $image == centos:7 ]]; then
 	start_box "$image" sleep infinity
 	in_box sh -c 'rpm -i --nodeps /old/dualguard*.x86_64.rpm' # the repositories are gone
 	in_box dualguard-server init --endpoint vpn.example.com
-	in_box sh -c 'cd /tmp && dualguard-server user add test' >/dev/null
+	in_box sh -c 'cd /tmp && dualguard-server user add test --address auto' >/dev/null
 	in_box dualguard-server user list
 	echo "== $image: passed"
 	exit

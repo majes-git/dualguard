@@ -19,7 +19,7 @@ export DUALGUARD_CONFIG=$tmp/server.conf DUALGUARD_SOCKET=$tmp/none
 trap '"$client" down || true; [[ ! -f $tmp/commands.conf ]] || cat "$tmp/commands.conf" >"$commands"; cat "$tmp/log"; kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 "$cli" init --endpoint "$address" --routes 10.99.0.0/24 --dns 10.99.0.1
-(cd "$tmp" && "$cli" user add smoke >/dev/null)
+(cd "$tmp" && "$cli" user add smoke --address auto >/dev/null)
 sed -i.bak 's/^SessionLifetime = .*/&\
 KeyRenewal = 10s\
 ClientCommands = yes\

@@ -36,7 +36,8 @@ type daemon struct {
 	admin     atomic.Pointer[conf.Admin]  // of the management UI, may be nil
 	config    atomic.Pointer[conf.Server] // what the server works with
 	reloading sync.Mutex
-	changed   func() // waits for the other server of a pair, may be nil
+	changed   func()             // waits for the other server of a pair, may be nil
+	routes    func(*conf.Server) // for the addresses of the users, may be nil
 
 	started  time.Time
 	failures []string          // what did not start
@@ -73,7 +74,11 @@ func (d *daemon) apply() error {
 	if err := d.server.Reload(c); err != nil {
 		return err
 	}
-	d.config.Store(reloaded(d.config.Load(), c))
+	next := reloaded(d.config.Load(), c)
+	if d.routes != nil {
+		d.routes(next)
+	}
+	d.config.Store(next)
 	return nil
 }
 
@@ -88,6 +93,20 @@ func reloaded(running, next *conf.Server) *conf.Server {
 	c.Admin, c.Tokens, c.Users = next.Admin, next.Tokens, next.Users
 	return &c
 }
+
+// addresses is a list in a request. A single one can also be a string.
+type addresses []string
+
+func (a *addresses) UnmarshalJSON(data []byte) error {
+	var one string
+	if json.Unmarshal(data, &one) == nil && one != "" {
+		*a = strings.Split(one, ",")
+		return nil
+	}
+	return json.Unmarshal(data, (*[]string)(a))
+}
+
+var errNoAddress = errors.New("addresses is missing: it needs an address, a network for the next free one in it, or auto")
 
 // apiUser is a user in the API.
 type apiUser struct {
@@ -228,13 +247,13 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 	})
 	handle("POST /v1/users", func(r *http.Request) (int, any, error) {
 		req := struct {
-			Name      string   `json:"name"`
-			Addresses []string `json:"addresses"`
-			TOTP      *bool    `json:"totp"` // true by default
-			WireGuard bool     `json:"wireguard"`
-			Language  string   `json:"language"` // of the comments in the profile
-			Forbid    []string `json:"forbid_2fa"`
-			Allow     []string `json:"allow_2fa"`
+			Name      string    `json:"name"`
+			Addresses addresses `json:"addresses"`
+			TOTP      *bool     `json:"totp"` // true by default
+			WireGuard bool      `json:"wireguard"`
+			Language  string    `json:"language"` // of the comments in the profile
+			Forbid    []string  `json:"forbid_2fa"`
+			Allow     []string  `json:"allow_2fa"`
 		}{}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -244,6 +263,9 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 		german, err := isGerman(req.Language)
 		if err != nil {
 			return 0, nil, err
+		}
+		if req.Addresses == nil {
+			return 0, nil, inputError{errNoAddress}
 		}
 		var rules factorRules
 		if rules.forbid, err = parseFactors(req.Forbid); err != nil {
@@ -275,20 +297,25 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 	})
 	handle("PATCH /v1/users/{name}", func(r *http.Request) (int, any, error) {
 		req := struct {
-			Enabled *bool    `json:"enabled"`
-			Forbid  []string `json:"forbid_2fa"`
-			Allow   []string `json:"allow_2fa"`
+			Enabled   *bool     `json:"enabled"`
+			Addresses addresses `json:"addresses"`
+			Forbid    []string  `json:"forbid_2fa"`
+			Allow     []string  `json:"allow_2fa"`
 		}{}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&req); err != nil {
 			return 0, nil, inputError{err}
 		}
-		if req.Enabled == nil && req.Forbid == nil && req.Allow == nil {
-			return 0, nil, inputError{errors.New("enabled, forbid_2fa or allow_2fa is missing")}
+		if req.Enabled == nil && req.Addresses == nil && req.Forbid == nil && req.Allow == nil {
+			return 0, nil, inputError{errors.New("enabled, addresses, forbid_2fa or allow_2fa is missing")}
 		}
 		name := r.PathValue("name")
-		if req.Forbid != nil || req.Allow != nil { // first, because it can be refused
+		var changes []func([]byte) ([]byte, error)
+		if req.Addresses != nil {
+			changes = append(changes, addressChange(name, req.Addresses))
+		}
+		if req.Forbid != nil || req.Allow != nil {
 			var lists [2][]string
 			for i, names := range [][]string{req.Forbid, req.Allow} {
 				if names == nil {
@@ -299,7 +326,17 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 					return 0, nil, err
 				}
 			}
-			if err := setUserFactors(name, lists[0], lists[1]); err != nil {
+			changes = append(changes, factorChange(name, lists[0], lists[1]))
+		}
+		if len(changes) > 0 { // first, because it can be refused, and then as a whole
+			if err := changeConfig(func(data []byte) (_ []byte, err error) {
+				for _, change := range changes {
+					if data, err = change(data); err != nil {
+						return nil, err
+					}
+				}
+				return data, nil
+			}); err != nil {
 				return 0, nil, err
 			}
 		}

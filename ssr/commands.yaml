@@ -29,6 +29,9 @@ dualguard-add:
     - name: user-name
       brief: Name of the new VPN user
       type: positional
+    - name: address
+      brief: Address, network for the next free address in it, or auto
+      type: positional
   authorize:
     capability: config-write
     resource: 128t:/authority/router/{router}/dualguard

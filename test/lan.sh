@@ -51,7 +51,7 @@ connect() { # PROFILE
 }
 
 "$cli" init --endpoint "$uplink" --routes 0.0.0.0/0 --dns 10.99.0.1
-(cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add lan >/dev/null)
+(cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add lan --address auto >/dev/null)
 "$client" import "$tmp/lan.dgconf"
 echo "== not connected"; check yes yes yes
 echo "== full tunnel"; connect lan; check no no no
@@ -73,7 +73,7 @@ echo "== disconnected"; "$client" down; sleep 1; check yes yes yes
 export DUALGUARD_CONFIG=$tmp/tls.conf
 "$cli" init --endpoint "$uplink" --routes 0.0.0.0/0 --dns 10.99.0.1
 sed -i 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\nWebListen = 127.0.0.1:8443\nKeyRenewal = 10s/' "$DUALGUARD_CONFIG"
-(cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add tls >/dev/null)
+(cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add tls --address auto >/dev/null)
 "$client" import "$tmp/tls.dgconf"
 "$lan" forward "$uplink" 127.0.0.1 "$tmp" & forwarder=$!
 uses() { "$client" status | grep -qF "$1"; }

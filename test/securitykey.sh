@@ -33,7 +33,7 @@ code() { "$bin/server" -config "$DUALGUARD_CONFIG" -code; }
 up() { "$client" up key --security-key <<<"${1:-123456}"; }
 
 "$bin/dualguard-server" init --endpoint 127.0.0.1 --routes 10.99.0.0/24 >/dev/null
-(cd "$tmp" && "$bin/dualguard-server" user add key >/dev/null)
+(cd "$tmp" && "$bin/dualguard-server" user add key --address auto >/dev/null)
 "$bin/server" -config "$DUALGUARD_CONFIG" 2>>"$tmp/log" & pids+=($!)
 "$client" service 2>>"$tmp/log" & pids+=($!)
 sleep 2

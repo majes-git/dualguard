@@ -135,12 +135,12 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ### Commands
 
-Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node und Benutzername sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
+Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node, Benutzername und bei `dualguard-add` die Adresse sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
 
 | Befehl | Wirkung |
 |---|---|
 | `dualguard-check` | Version, Zertifikat, Verbindung zum anderen Node und Probleme, wie `dualguard-server check` |
-| `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code |
+| `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code. Die Adresse ist Pflicht: eine IP, ein Netz oder `auto`, siehe [Adressen der Benutzer](../README.md#adressen-der-benutzer) |
 | `dualguard-log` | Letzte Anmeldungen, abgelehnte Versuche und beendete Sitzungen eines Benutzers auf diesem Node |
 | `dualguard-kick` | Beendet die Sitzung. Der Benutzer kann sich neu anmelden |
 | `dualguard-disable`, `dualguard-enable` | Sperrt einen Benutzer und beendet seine Sitzung, oder lässt ihn wieder zu |

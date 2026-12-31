@@ -60,7 +60,7 @@
         pattern="[a-zA-Z0-9][a-zA-Z0-9_.@\-]*" placeholder="max-laptop" aria-describedby="name-hint"></label>
     <p class="hint" id="name-hint" data-text="nameHint"></p>
     <label><span data-text="address"></span>
-      <input id="new-address" autocomplete="off" aria-describedby="address-hint"></label>
+      <input id="new-address" required value="auto" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="address-hint"></label>
     <p class="hint" id="address-hint" data-text="addressHint"></p>
     <label class="check"><input id="new-wireguard" type="checkbox" aria-describedby="wireguard-hint"> <span data-text="withWireGuard"></span></label>
     <p class="hint" id="wireguard-hint" data-text="wireGuardHint" hidden></p>

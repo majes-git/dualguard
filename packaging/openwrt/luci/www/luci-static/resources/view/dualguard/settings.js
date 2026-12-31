@@ -38,7 +38,7 @@ return view.extend({
 		o.placeholder = 'VPN';
 		o.validate = (section, value) => /[#\n:]/.test(value ?? '') ? _('The characters # and : are not allowed.') : true;
 
-		o = s.taboption('general', form.DynamicList, 'address', _('Networks of the VPN'), _('Address of the router in the VPN with the prefix length. The clients get the other addresses. Existing users keep theirs.'));
+		o = s.taboption('general', form.DynamicList, 'address', _('Networks of the VPN'), _('Address of the router in the VPN with the prefix length. The clients get the other addresses. With a single address like 10.10.20.1/32, each user can have any address. Existing users keep theirs.'));
 		o.validate = networks;
 		o.rmempty = false;
 

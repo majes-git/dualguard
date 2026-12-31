@@ -112,12 +112,12 @@ wait_for router sh -c 'nft list ruleset | grep "ubus:dualguard-server"'
 router nft list ruleset | grep -E 'dualguard|51820|8446' || true
 
 step "user from LuCI"
-answer=$(api POST /v1/users '{"name": "openwrt", "language": "de"}')
+answer=$(api POST /v1/users '{"name": "openwrt", "addresses": "auto", "language": "de"}')
 field 'v["profile"]' <<<"$answer" >"$tmp/openwrt.dgconf"
 url=$(field 'v["totp_url"]' <<<"$answer")
 grep -q "^Fallback = https://$wan.2$" "$tmp/openwrt.dgconf" || { cat "$tmp/openwrt.dgconf"; fail "the profile has the wrong port for TLS"; }
-[[ $(api POST /v1/users '{"name": "openwrt"}' | field 'v["error"]') == *"already exists"* ]] || fail "no error for a second user with the same name"
-[[ $(api POST /v1/users '{"name": "x'"'"'; touch /tmp/hacked"}' | field '"error" in v') == True ]] || fail "a bad name was accepted"
+[[ $(api POST /v1/users '{"name": "openwrt", "addresses": "auto"}' | field 'v["error"]') == *"already exists"* ]] || fail "no error for a second user with the same name"
+[[ $(api POST /v1/users '{"name": "x'"'"'; touch /tmp/hacked", "addresses": "auto"}' | field '"error" in v') == True ]] || fail "a bad name was accepted"
 router test ! -e /tmp/hacked || fail "a request can run commands"
 
 step "login through the firewall"

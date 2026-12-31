@@ -43,11 +43,11 @@ func TestLocalAPI(t *testing.T) {
 	}
 	png := []byte("\x89PNG")
 
-	max := call(http.StatusCreated, "POST", "/v1/users", `{"name": "max", "language": "de"}`)
+	max := call(http.StatusCreated, "POST", "/v1/users", `{"name": "max", "addresses": "auto", "language": "de"}`)
 	if max.File != "max.dgconf" || !strings.Contains(max.Profile, "[Profile]") || !bytes.HasPrefix(max.TOTPQR, png) || max.QR != nil {
 		t.Errorf("new user: %+v", max)
 	}
-	phone := call(http.StatusCreated, "POST", "/v1/users", `{"name": "phone", "wireguard": true}`)
+	phone := call(http.StatusCreated, "POST", "/v1/users", `{"name": "phone", "addresses": "auto", "wireguard": true}`)
 	if phone.File != "phone.conf" || !bytes.HasPrefix(phone.QR, png) || phone.TOTPQR != nil {
 		t.Errorf("new device: %+v", phone)
 	}
@@ -60,7 +60,7 @@ func TestLocalAPI(t *testing.T) {
 	if status := call(http.StatusOK, "GET", "/v1/status", ""); len(status.Users) != 2 || status.Problems == nil {
 		t.Errorf("status: %+v", status)
 	}
-	if e := call(http.StatusConflict, "POST", "/v1/users", `{"name": "max"}`); e.Error == "" {
+	if e := call(http.StatusConflict, "POST", "/v1/users", `{"name": "max", "addresses": "auto"}`); e.Error == "" {
 		t.Error("no message for a name that exists")
 	}
 	call(http.StatusNoContent, "DELETE", "/v1/users/max", "")
