@@ -24,7 +24,7 @@ install -Dm644 /dev/stdin "$root/etc/128technology/plugins/dualguard/generate_co
 install -Dm644 ssr/conductor/dualguard.yang "$root/var/plugins/dualguard/yang/dualguard.yang"
 install -Dm644 -t "$root/var/plugins/dualguard/presentation" ssr/conductor/presentation/*.json
 # The routers get these from the conductor.
-install -Dm644 -t "$plugins/salt/dualguard" ssr/router/init.sls ssr/router/state.py ssr/router/command.py ssr/commands.yaml
+install -Dm644 -t "$plugins/salt/dualguard" ssr/router/init.sls ssr/router/network.sh ssr/router/state.py ssr/router/command.py ssr/commands.yaml
 install -Dm644 ssr/commands.yaml "$root/etc/128technology/plugins/command/128T-dualguard.yaml"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 	-ldflags="-s -w -X github.com/majes-git/dualguard/internal/about.Version=$version" \

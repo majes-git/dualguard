@@ -29,8 +29,6 @@ import textwrap
 import xml.etree.ElementTree as ElementTree
 
 NAME = "dualguard"
-INTERFACE = "dg"
-NAMESPACE = "dualguard"  # of the interface. The server has dg0 in there.
 DATA_DIR = pathlib.Path("/var/lib/128technology/plugins/salt/data") / NAME
 # The addresses that DNS had for each endpoint, for commits while it does not answer.
 ADDRESS_FILE = pathlib.Path("/var/lib/128technology/plugins/dualguard-addresses.json")
@@ -220,13 +218,13 @@ def generate_config(config):
         servers = []
         for number, node in enumerate(s.nodes):
             address, gateway, prefix = s.loopback(number)
-            interface = INTERFACE if number == 0 else "%s-%d" % (INTERFACE, number + 1)
+            interface = NAME if number == 0 else "%s-%d" % (NAME, number + 1)
             servers.append((node["name"], interface, gateway))
-            add("%s/node/%s/device-interface/%s" % (path, node["name"], INTERFACE), {
-                "name": INTERFACE,
+            add("%s/node/%s/device-interface/%s" % (path, node["name"], NAME), {
+                "name": NAME,
                 "description": description,
                 "type": "host",
-                "network-namespace": NAMESPACE,
+                "network-namespace": NAME,  # the server has dg0 in there
                 "network-interface": [{
                     "name": interface,
                     "type": "external",
@@ -417,7 +415,7 @@ def generate_pillar(config):
             data = {}
             if s:
                 data["server"] = server_settings(s)
-                data["namespace"] = NAMESPACE  # changes together with the interface
+                data["namespace"] = NAME  # for routers that still have the files of 1.4.5 to 1.4.14
                 data["tls"] = [s["tls-cert"], s["tls-key"]]
                 if not s.own_certificate:
                     old = json.loads(before).get("certificate") if before else None

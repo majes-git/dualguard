@@ -9,22 +9,18 @@
 {% set tls = config.get("tls") %}
 {% set pair = config.get("pair") %} {#- this node and the other one #}
 
-{% set interface = "dg" %} {#- of the SSR #}
-{#- Before 1.4.5 it was "dg". It stays so until the first commit after the update. #}
-{% set old_namespace = "dg" %}
-{% set namespace = config.get("namespace", old_namespace) %}
+{#- of the SSR, the second one up to 1.4.14 #}
+{% set interfaces = ["dualguard", "dg"] %}
 {% set source = "salt://" ~ sls | replace(".", "/") %}
 {% set binary = "/usr/local/sbin/dualguard-server" %}
 {% set config_dir = "/etc/128technology/dualguard" %}
 {% set state_dir = "/var/lib/128technology/dualguard" %}
 {% set plugins = "/etc/128technology/plugins" %}
-{% set default_scripts = plugins ~ "/network-scripts/default/kni_namespace" %}
-{% set script_dir = plugins ~ "/network-scripts/host/" ~ interface %}
+{% set script_dir = plugins ~ "/network-scripts/host" %}
 {% set state_script = "/usr/local/libexec/dualguard-state" %}
-{% set script = "/usr/local/libexec/dualguard-interface" %}
+{% set script = "/usr/local/libexec/dualguard-network" %}
 {% set command_dir = "/usr/local/libexec/dualguard" %}
 {% set command_file = plugins ~ "/command/128T-dualguard.yaml" %}
-{% set gateway = "/run/dualguard-gateway" %} {#- of the interface #}
 {% set loaded = "/run/dualguard-server.loaded" %} {#- checksums of what the running server started with #}
 {% set exists = salt["file.file_exists"] %}
 {% set conductor = exists("/usr/libexec/128T-dualguard/plugin.py") %}
@@ -197,123 +193,47 @@ dualguard server.conf:
       - service: dualguard-server
 {% endif %}
 
-# The SSR keeps an existing interface on a commit and goes on calling the scripts
-# with the old namespace. So the namespace gets the new name together with all that
-# is in it, and the scripts of the SSR get the new name.
+# The scripts for both names of the interface are there before a commit changes it,
+# because the SSR can be faster than Salt.
 {{ script }}:
   file.managed:
+    - source: {{ source }}/network.sh
     - follow_symlinks: False # a link could lead to the scripts of the SSR
     - mode: "0755"
     - makedirs: True
-    - contents: |
-        #!/bin/sh
-        # Called as init, startup or shutdown by the SSR, by its own name by the server.
-        old={{ old_namespace }} new={{ namespace }} interface={{ interface }}
-        has() { ip netns exec $1 ip link show dev $interface >/dev/null 2>&1; }
-        rename() (
-            [ $old != $new ] && [ -e /run/netns/$old ] || exit 0
-            flock 9
-            if has $new; then
-                ip netns delete $old
-            elif has $old; then
-                [ ! -e /run/netns/$new ] || ip netns delete $new
-                touch /run/netns/$new &&
-                    mount --bind /run/netns/$old /run/netns/$new &&
-                    ip netns delete $old
-            fi
-        ) 9>/run/dualguard-interface.lock
-        rename
-        id=
-        name=$(basename "$0")
-        [ "$name" != dualguard-interface ] || exit 0
-        for argument; do
-            shift
-            case $argument in
-            --namespace=$old | --namespace=$old:*) argument=--namespace=$new${argument#--namespace=$old} ;;
-            esac
-            case $argument in
-            --namespace=$new:*) id=${argument##*:} ;;
-            --kni-gateway=*) echo "${argument#*=}" >{{ gateway }} ;; # for the monitoring
-            esac
-            set -- "$@" "$argument"
-        done
-        # The SSR gives the namespace an ID and seems to look for the interface there.
-        # Its script does not notice a wrong ID, so then it has to make a new namespace.
-        # The server must not keep the present one alive, because it can block the ID.
-        running=
-        if [ "$name" = init ] && [ -n "$id" ] && [ -e /run/netns/$new ] &&
-            ! ip netns list | grep -qx "$new (id: $id)"; then
-            ! systemctl is-active --quiet dualguard-server || running=yes
-            systemctl stop dualguard-server
-            ip -n $new link set $interface netns 1 2>/dev/null
-            has $new || ip netns delete $new
-            for _ in 1 2 3 4 5; do # the kernel frees the ID a little later
-                ip netns list-id | grep -q "^nsid $id " || break
-                sleep 1
-            done
-        fi
-        {{ default_scripts }}/$name "$@"
-        result=$?
-        [ -z "$running" ] || systemctl start --no-block dualguard-server
-        exit $result
 
+{% for interface in interfaces %}
+{#- Older versions have the same as links and files. After a way back to one of
+    them, Salt could not replace a file with a link, and would write through a link. #}
 {% for name in ["init", "startup", "shutdown"] %}
-{{ script_dir }}/{{ name }}:
+{{ script_dir }}/{{ interface }}/{{ name }}:
   file.symlink:
     - target: {{ script }}
     - makedirs: True
     - require:
       - file: {{ script }}
+    - require_in:
+      - service: dualguard-server
 {% endfor %}
 
-# The SSR calls this when the interface has been down for ten seconds. That
-# happens after the first commit, when the interface is older than these
-# scripts.
-{{ script_dir }}/reinit:
+{% for name in ["reinit", "monitoring"] %}
+{{ script_dir }}/{{ interface }}/{{ name }}:
   file.managed:
-    - follow_symlinks: False # a link could lead to the scripts of the SSR
+    - source: {{ source }}/network.sh
+    - follow_symlinks: False
     - mode: "0755"
     - makedirs: True
-    - contents: |
-        #!/bin/sh
-        {{ script_dir }}/init "$@" || exit
-        systemctl is-enabled --quiet dualguard-server || exit 0
-        # A server that waits for the interface goes on by itself. A restart would
-        # make it wait from the beginning, each time the SSR calls this.
-        [ "$(systemctl is-active dualguard-server)" != activating ] || exit 0
-        # The server also survives when only the interface was down.
-        [ "$({{ script_dir }}/monitoring)" != up ] || exit 0
-        exec systemctl restart --no-block dualguard-server
+    - require_in:
+      - service: dualguard-server
+{% endfor %}
 
-# The SSR takes the interface down when this prints "down". With two nodes, the
-# other one then gets the clients.
-{{ script_dir }}/monitoring:
+/var/lib/128technology/kni/host/{{ interface }}.conf:
   file.managed:
-    - follow_symlinks: False # a link could lead to the scripts of the SSR
-    - mode: "0755"
     - makedirs: True
     - contents: |
-        #!/bin/sh
-        # Without the default route, packets arrive, but no answer leaves. The SSR sets
-        # the route only in init, and it is lost when the interface goes down.
-        route() {
-            [ -z "$(ip -n {{ namespace }} route show default 2>/dev/null)" ] || return 0
-            # Before the first init after an update, the gateway is not known. The
-            # conductor gives the SSR the address before that of the server.
-            gateway=$(cat {{ gateway }} 2>/dev/null) ||
-                gateway=$(ip -n {{ namespace }} -o -4 address show dev {{ interface }} |
-                    awk '{ split($4, a, "[./]"); print a[1] "." a[2] "." a[3] "." a[4] - 1; exit }')
-            ip -n {{ namespace }} route replace default via "$gateway" dev {{ interface }} 2>/dev/null
-        }
-        # A restart of the server removes dg0 for a moment, so look again.
-        for delay in 1 1 0; do
-            if ip netns exec {{ namespace }} ip link show dev dg0 >/dev/null 2>&1 && route; then
-                echo up
-                exit
-            fi
-            sleep $delay
-        done
-        echo down
+        routing:
+            - "default dev {kni_interface} via {kni_gateway}"
+{% endfor %}
 
 # For "show device-interface" and "show plugins state".
 {{ state_script }}:
@@ -322,10 +242,12 @@ dualguard server.conf:
     - mode: "0755"
     - makedirs: True
 
-{{ script_dir }}/state:
+{% for interface in interfaces %}
+{{ script_dir }}/{{ interface }}/state:
   file.symlink:
     - target: {{ state_script }}
     - makedirs: True
+{% endfor %}
 
 {{ plugins }}/state/128T-dualguard.yaml:
   file.managed:
@@ -362,13 +284,6 @@ dualguard server.conf:
     - source: {{ source }}/commands.yaml
     - makedirs: True
 {% endif %}
-
-/var/lib/128technology/kni/host/{{ interface }}.conf:
-  file.managed:
-    - makedirs: True
-    - contents: |
-        routing:
-            - "default dev {kni_interface} via {kni_gateway}"
 
 # Image upgrades of the SSR keep only what is listed somewhere. The conductor
 # restores the rest.
@@ -407,8 +322,8 @@ dualguard server.conf:
         ExecStartPre=/bin/sh -c 'sha256sum {{ binary }} {{ config_dir }}/local.conf /etc/systemd/system/dualguard-server.service >{{ loaded }}'
         # No RuntimeDirectory: systemd would delete the sessions in it on every restart.
         # After a commit, the interface can appear later than this service.
-        ExecStartPre=/bin/sh -c 'for i in $(seq 60); do {{ script }}; ip netns exec {{ namespace }} ip link show dev {{ interface }} >/dev/null 2>&1 && exit; sleep 1; done; echo "The interface {{ interface }} is missing."; exit 1'
-        ExecStart=/usr/sbin/ip netns exec {{ namespace }} {{ binary }} run
+        ExecStartPre={{ script }} wait
+        ExecStart={{ script }} run
         ExecReload={{ binary }} reload
         Restart=on-failure
         RestartSec=5
@@ -429,7 +344,6 @@ dualguard-server:
   service.enabled:
     - require:
       - cmd: dualguard daemon-reload
-      - file: {{ script_dir }}/monitoring
       - file: {{ script }}
 
 # Starts the server, or restarts it when it runs with other files. Sessions
@@ -443,6 +357,12 @@ dualguard restart:
       - file: dualguard binary
       - file: {{ config_dir }}/local.conf
 
+# Left over from 1.4.8 to 1.4.14.
+/usr/local/libexec/dualguard-interface:
+  file.absent:
+    - require:
+      - cmd: dualguard restart
+
 {% elif committed and exists("/etc/systemd/system/dualguard-server.service") %}
 # The keys and users stay in {{ config_dir }} and {{ state_dir }}, also after an
 # upgrade.
@@ -454,10 +374,13 @@ dualguard-server:
   binary,
   state_script,
   script,
+  "/usr/local/libexec/dualguard-interface",
   command_dir,
-  script_dir,
+  script_dir ~ "/dualguard",
+  script_dir ~ "/dg",
   plugins ~ "/state/128T-dualguard.yaml",
-  "/var/lib/128technology/kni/host/" ~ interface ~ ".conf",
+  "/var/lib/128technology/kni/host/dualguard.conf",
+  "/var/lib/128technology/kni/host/dg.conf",
   "/etc/systemd/system/dualguard-server.service",
 ] + ([] if conductor else [command_file]) %}
 {{ path }}:

@@ -98,10 +98,19 @@ class PluginTest(unittest.TestCase):
             passkey="true", endpoint="203.0.113.10", advanced={"web-url": "https://vpn.example.com"}), [])
         self.assertEqual(self.problems(enabled=False, login_port=51820), [])
 
+    def test_interface_names(self):
+        operations = plugin.generate_config(config(nodes=("node0", "node1")))
+        devices = [o["value"] for o in operations if "/device-interface/" in o["path"]]
+        self.assertEqual([(d["name"], d["network-namespace"], d["network-interface"][0]["name"]) for d in devices],
+                         [("dualguard", "dualguard", "dualguard"), ("dualguard", "dualguard", "dualguard-2")])
+        hops = [o["value"]["next-hop"][0] for o in operations if "/service-route/" in o["path"]]
+        self.assertEqual([(h["node-name"], h["interface"]) for h in hops],
+                         [("node0", "dualguard"), ("node1", "dualguard-2")])
+
     def test_generate(self):
         operations = plugin.generate_config(config())
         self.assertEqual([o["path"] for o in operations], [
-            "config/authority/router/r1/node/node0/device-interface/dg",
+            "config/authority/router/r1/node/node0/device-interface/dualguard",
             "config/authority/service/dualguard-r1",
             "config/authority/router/r1/service-route/dualguard-r1",
         ])
@@ -127,7 +136,7 @@ class PluginTest(unittest.TestCase):
     def test_two_nodes(self):
         operations = plugin.generate_config(config(("node1", "node0")))
         self.assertEqual([o["path"].rsplit("/r1/")[-1] for o in operations], [
-            "node/node0/device-interface/dg", "node/node1/device-interface/dg",
+            "node/node0/device-interface/dualguard", "node/node1/device-interface/dualguard",
             "config/authority/service/dualguard-r1",
             "service-route/dualguard-r1-node0", "service-route/dualguard-r1-node1",
         ])
