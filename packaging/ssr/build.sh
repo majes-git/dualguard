@@ -2,11 +2,13 @@
 # Builds the plugin for the conductor of Session Smart Routers:
 # packaging/ssr/build.sh VERSION. DIST is the output directory. Needs rpmbuild.
 # The number of the run on GitHub is the release, so a later build replaces an earlier one.
+# A test has it as a fourth number: 1.4.0.24 becomes the package 1.4.0-24.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$1
 # With anything else, the page of the plugins in the conductor fails.
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The version needs three numbers, like 1.4.0: $version" >&2; exit 1; }
+[[ $version =~ ^([0-9]+\.[0-9]+\.[0-9]+)(\.([0-9]+))?$ ]] || { echo "The version needs three numbers, like 1.4.0: $version" >&2; exit 1; }
+package_version=${BASH_REMATCH[1]} release=${BASH_REMATCH[3]:-${GITHUB_RUN_NUMBER:-1}}
 dist=${DIST:-dist}
 mkdir -p "$dist"
 root=$(mktemp -d) top=$(mktemp -d)
@@ -56,8 +58,8 @@ cat >"$top/plugin.spec" <<-SPEC
 	%global __os_install_post %{nil}
 	%global _build_id_links none
 	Name: 128T-dualguard
-	Version: $version
-	Release: ${GITHUB_RUN_NUMBER:-1}
+	Version: $package_version
+	Release: $release
 	Summary: DualGuard VPN server for Session Smart Routers
 	License: MIT
 	URL: https://github.com/majes-git/dualguard
