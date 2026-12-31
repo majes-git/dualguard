@@ -8,7 +8,7 @@ set -euo pipefail
 image=$1 rpm=$(realpath "$2")
 [[ -z ${SSR_PACKAGES:-} ]] || SSR_PACKAGES=$(realpath "$SSR_PACKAGES")
 cd "$(dirname "$0")"
-tmp=$(mktemp -d) net=dualguard-ssr
+tmp=$(mktemp -d) net=dualguard-ssr${SSR_PACKAGES:+-packages}
 one=$net-1 two=$net-2
 cleanup() { docker rm -f $one $two >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true; }
 trap 'cleanup; rm -rf "$tmp"' EXIT
@@ -91,12 +91,12 @@ in_one ssr-interface /tmp/generated.json node0
 wait_for in_one ip netns exec dualguard ip link show dg0
 wait_for in_one dualguard-server status
 in_one cat /etc/ssr-upgrade/data-transfer.d/90-dualguard.yml | has /etc/tls/key.pem || fail "an upgrade would lose the certificate"
-[[ $(in_one /etc/128technology/plugins/network-scripts/host/dg/monitoring) == up ]] || fail "monitoring does not say up"
+[[ $(in_one /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "monitoring does not say up"
 unchanged $one
 
 echo "== users and state"
 in_one sh -c 'cd /tmp && dualguard-server user add alice' >/dev/null
-in_one /etc/128technology/plugins/network-scripts/host/dg/state --kni-interface=dg --kni-ip=169.254.141.6 |
+in_one /etc/128technology/plugins/network-scripts/host/dualguard/state --kni-interface=dualguard --kni-ip=169.254.141.6 |
 	python3 -c 'import json, sys; d = json.load(sys.stdin)["dualguard"]; assert d == {"status": "running", "users": 1, "connected users": {}}, d'
 [[ $(in_one /usr/local/libexec/dualguard-state --summary) == $'Status,Users,Connected\nrunning,1,0' ]] || fail "summary"
 in_one /usr/local/libexec/dualguard-state --detail | has -x 'alice,10.0.0.2,disconnected,-,-,-,-' || fail "detail"
@@ -172,38 +172,128 @@ wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "the old version is still running"
 unchanged $one
 
+scripts=/etc/128technology/plugins/network-scripts
+# script NAME [INTERFACE NAMESPACE ID]: how the SSR calls the scripts
+script() {
+	local name=$1 interface=${2:-dualguard} namespace=${3:-dualguard} id=${4:-7}
+	in_one $scripts/host/$interface/$name --kni-interface=$interface --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=$namespace:$id
+}
+# appear and vanish INTERFACE: the SSR makes and removes the interface
+appear() {
+	in_one sh -c "ip link add ssr-$1 type veth peer name $1 && ip address replace 169.254.141.5/30 dev ssr-$1 && ip link set ssr-$1 up"
+}
+vanish() { in_one sh -c 'ip link delete ssr-'$1' 2>/dev/null || ip link delete ssr'; }
+works() { # [INTERFACE NAMESPACE ID]
+	local interface=${1:-dualguard} namespace=${2:-dualguard} id=${3:-7}
+	wait_for in_one ip netns exec $namespace ip link show dg0
+	wait_for in_one dualguard-server status
+	[[ $(in_one $scripts/host/$interface/monitoring) == up ]] || fail "monitoring says down"
+	in_one ip -n $namespace route | has "^default via 169.254.141.5 dev $interface" || fail "no default route"
+	in_one ip netns ls | has "^$namespace (id: $id)" || { in_one ip netns ls; fail "the namespace has a wrong ID"; }
+	in_one curl -sk -m 5 -o /dev/null https://169.254.141.6:8444/v1/users || fail "the interface does not work"
+	in_one dualguard-server user list | has alice || fail "the user is gone"
+}
+invocation() { in_one systemctl show -p InvocationID dualguard-server; }
+
 echo "== the namespace is replaced"
 in_one ssr-interface /tmp/generated.json node0
-in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7
-wait_for in_one ip netns exec dualguard ip link show dg0
+script reinit
+works
 
-echo "== a version with the old name of the namespace is updated"
-old_version() {
-	in_one sed -i '/"namespace"/d' $data # like before a commit with the new version
-	apply $one
-	in_one ssr-interface /tmp/generated.json node0 dg
-	in_one ip netns delete dualguard
+echo "== scripts for a working interface leave the server alone"
+before=$(pid)
+script init
+script reinit
+works
+[[ $(pid) == "$before" ]] || fail "the server was restarted"
+in_one systemctl stop dualguard-server
+script reinit
+works
+
+echo "== the server waits for the interface"
+in_one systemctl stop dualguard-server
+script shutdown
+in_one ip netns ls | has . && fail "the namespace is still there"
+in_one systemctl start --no-block dualguard-server
+sleep 2
+before=$(invocation)
+script startup
+in_one ip netns add dg # an empty one must not get in the way
+in_one ssr-interface /tmp/generated.json node0
+script reinit
+works
+[[ $(invocation) == "$before" ]] || fail "reinit interrupts a server that waits for the interface"
+in_one ip netns delete dg
+
+echo "== a namespace with a wrong ID is replaced"
+in_one sh -c 'systemctl stop dualguard-server
+	ip -n dualguard link set dualguard netns 1 && ip netns delete dualguard
+	ip netns add dualguard && ip netns set dualguard 5 && ip link set dualguard netns dualguard
+	systemctl start dualguard-server'
+wait_for in_one ip netns exec dualguard ip link show dg0
+script reinit
+works
+
+echo "== a lost default route comes back"
+in_one ip -n dualguard route del default
+works
+in_one rm /run/dualguard-gateway.dualguard # like after an update
+in_one ip -n dualguard route del default
+works
+in_one ip -n dualguard link set dualguard down # takes the route with it
+[[ $(in_one $scripts/host/dualguard/monitoring) == down ]] || fail "monitoring does not notice that the interface is down"
+script reinit
+works
+
+# Before 1.4.15 the interface was dg, before 1.4.5 also the namespace.
+old_names() { # NAMESPACE
+	in_one systemctl stop dualguard-server
+	in_one ip link delete ssr-dualguard 2>/dev/null || true
+	script shutdown dualguard dualguard 2>/dev/null || true
+	in_one ssr-interface /tmp/generated.json node0 dg $1
+	script reinit dg $1
 	in_one systemctl restart dualguard-server
-	wait_for in_one ip netns exec dg ip link show dg0
-	unchanged $one
+	works dg $1
 }
-new_version() { wait_for in_one ip netns exec dualguard ip link show dg0 && ! in_one ip netns exec dg true 2>/dev/null; }
-data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
-reinit() { in_one /etc/128technology/plugins/network-scripts/host/dg/reinit --kni-interface=dg --kni-ip=169.254.141.6 --kni-prefix-length=30 --kni-gateway=169.254.141.5 --namespace=dualguard:7; }
-settings=$(config "$(advanced Other)")
-old_version
-commit $one "$settings" >/dev/null
-apply $one
-in_one ssr-interface /tmp/generated.json node0 # the SSR makes the interface anew
-new_version || fail "the server is not in the new namespace"
-old_version
-commit $one "$settings" >/dev/null
-apply $one
-reinit # the SSR keeps the interface
-new_version || fail "the interface is still in the old namespace"
-in_one dualguard-server user list | has alice || fail "the user is gone"
+for namespace in dg dualguard; do
+	for id in 7 8; do # the new interface can get another ID
+		echo "== the names change, namespace $namespace, ID $id, first the new interface"
+		old_names $namespace
+		script init dg $namespace # the SSR can still call the old scripts
+		script reinit dg dualguard # with both names
+		works dg dualguard
+		old_names $namespace
+		appear dualguard
+		script init dualguard dualguard $id
+		script reinit dg $namespace
+		script shutdown dg $namespace
+		vanish dg
+		in_one $scripts/host/dg/monitoring | has down || fail "the old interface is up"
+		script reinit dg $namespace
+		script reinit dualguard dualguard $id
+		works dualguard dualguard $id
+		echo "== the same, first the old interface goes"
+		old_names $namespace
+		script shutdown dg $namespace
+		vanish dg
+		appear dualguard
+		script startup dualguard dualguard $id
+		script init dualguard dualguard $id
+		script reinit dualguard dualguard $id
+		works dualguard dualguard $id
+	done
+done
 unchanged $one
 
+echo "== links do not lead to the scripts of the SSR"
+in_one sh -c 'cd '$scripts'/host/dualguard && ln -sf ../../default/kni_namespace/init reinit && ln -sf shutdown monitoring
+	sha256sum ../../default/kni_namespace/* /usr/local/libexec/dualguard-network >/tmp/sums'
+apply $one
+in_one sh -c 'cd '$scripts'/host/dualguard && ! [ -L reinit ] && ! [ -L monitoring ] && sha256sum -c --quiet /tmp/sums' ||
+	fail "a script of the SSR was overwritten"
+unchanged $one
+
+data=/var/lib/128technology/plugins/salt/data/dualguard/router.sls
 echo "== without data, the server stays"
 in_one mv $data /tmp/data
 unchanged $one
@@ -333,13 +423,13 @@ docker stop -t 1 $one >/dev/null
 in_two dualguard-server user list | has alice || fail "the users are gone"
 lost() { { in_two dualguard-server check || true; } | has "no connection to the other server"; }
 wait_for lost
-[[ $(in_two /etc/128technology/plugins/network-scripts/host/dg/monitoring) == up ]] || fail "the second node is down"
+[[ $(in_two /etc/128technology/plugins/network-scripts/host/dualguard/monitoring) == up ]] || fail "the second node is down"
 
 echo "== remove"
 commit $two "$none" >/dev/null
 apply $two
 in_two systemctl is-active --quiet dualguard-server && fail "the server still runs"
-in_two test ! -e /usr/local/sbin/dualguard-server -a ! -e /usr/local/libexec/dualguard -a -e /etc/128technology/plugins/command/128T-dualguard.yaml -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
+in_two test ! -e /usr/local/sbin/dualguard-server -a ! -e /usr/local/libexec/dualguard-network -a ! -e $scripts/host/dualguard -a ! -e $scripts/host/dg -a ! -e /usr/local/libexec/dualguard -a -e /etc/128technology/plugins/command/128T-dualguard.yaml -a -e /etc/128technology/dualguard/server.conf || fail "leftovers, or the keys are gone"
 unchanged $two
 
 echo "== remove the package"

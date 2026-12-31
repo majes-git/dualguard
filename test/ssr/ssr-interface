@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Creates the generated host interface of a node anew, like the SSR does after a
-commit: ssr-interface GENERATED_JSON NODE [NAMESPACE]"""
+commit: ssr-interface GENERATED_JSON NODE [NAME NAMESPACE]"""
 
 import json
 import subprocess
@@ -10,8 +10,9 @@ value = next(o["value"] for o in json.load(open(sys.argv[1])) if "/node/%s/devic
 address = value["network-interface"][0]["address"][0]
 name, space = value["name"], value["network-namespace"]
 if len(sys.argv) > 3:
-    space = sys.argv[3]
-subprocess.run(["ip", "netns", "delete", space], stderr=subprocess.DEVNULL)
+    name, space = sys.argv[3:]
+# The namespace and its ID stay in use as long as a program runs in it.
+subprocess.run("ip netns pids %s 2>/dev/null | xargs -r kill -9; ip netns delete %s 2>/dev/null; sleep 1" % (space, space), shell=True)
 subprocess.run(["ip", "link", "delete", "ssr"], stderr=subprocess.DEVNULL)
 subprocess.run(["ip", "link", "add", "ssr", "type", "veth", "peer", "name", name], check=True)
 subprocess.run(["ip", "address", "add", "%s/%d" % (address["ip-address"], address["prefix-length"]), "dev", "ssr"], check=True)

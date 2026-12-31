@@ -11,5 +11,6 @@ COPY init /etc/128technology/plugins/network-scripts/default/kni_namespace/init
 COPY ssr-interface /usr/local/bin/
 COPY 128T.service /etc/systemd/system/
 RUN chmod +x /usr/local/bin/ssr-interface /etc/128technology/plugins/network-scripts/default/kni_namespace/init && \
+    cd /etc/128technology/plugins/network-scripts/default/kni_namespace && ln -s init startup && ln -s init shutdown && \
     printf '#!/bin/sh\nexit 0\n' >/usr/local/sbin/modinfo && chmod +x /usr/local/sbin/modinfo && systemctl enable -q 128T firewalld
 CMD ["/usr/sbin/init"]
