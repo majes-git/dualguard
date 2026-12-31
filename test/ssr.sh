@@ -242,6 +242,11 @@ in_one curl -sk -m 5 -o /dev/null https://169.254.141.6:8444/v1/users || fail "t
 echo "== a lost default route comes back"
 monitoring() { in_one /etc/128technology/plugins/network-scripts/host/dg/monitoring; }
 lost_route() {
+	in_one rm /run/dualguard-gateway # like after an update
+	in_one ip -n $1 route del default
+	[[ $(monitoring) == up ]] || fail "monitoring says down after an update"
+	in_one ip -n $1 route | has "default via 169.254.141.5 dev dg" || fail "the default route is missing after an update"
+	script init $1
 	in_one ip -n $1 route del default
 	[[ $(monitoring) == up ]] || fail "monitoring says down"
 	in_one ip -n $1 route | has "default via 169.254.141.5 dev dg" || fail "the default route is still missing"

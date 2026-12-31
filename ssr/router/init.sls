@@ -297,9 +297,13 @@ dualguard server.conf:
         # Without the default route, packets arrive, but no answer leaves. The SSR sets
         # the route only in init, and it is lost when the interface goes down.
         route() {
-            read -r gateway 2>/dev/null <{{ gateway }} || return 0 # init has not run yet
-            ip -n {{ namespace }} route show default 2>/dev/null | grep -q . ||
-                ip -n {{ namespace }} route replace default via "$gateway" dev {{ interface }} 2>/dev/null
+            [ -z "$(ip -n {{ namespace }} route show default 2>/dev/null)" ] || return 0
+            # Before the first init after an update, the gateway is not known. The
+            # conductor gives the SSR the address before that of the server.
+            gateway=$(cat {{ gateway }} 2>/dev/null) ||
+                gateway=$(ip -n {{ namespace }} -o -4 address show dev {{ interface }} |
+                    awk '{ split($4, a, "[./]"); print a[1] "." a[2] "." a[3] "." a[4] - 1; exit }')
+            ip -n {{ namespace }} route replace default via "$gateway" dev {{ interface }} 2>/dev/null
         }
         # A restart of the server removes dg0 for a moment, so look again.
         for delay in 1 1 0; do
