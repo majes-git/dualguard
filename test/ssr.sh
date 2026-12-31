@@ -239,6 +239,27 @@ wait_for in_one ip netns exec dualguard ip link show dg0
 in_one ip netns ls | has -x "dualguard (id: 7)" || { in_one ip netns ls; fail "the ID is still wrong"; }
 in_one curl -sk -m 5 -o /dev/null https://169.254.141.6:8444/v1/users || fail "the interface does not work"
 
+echo "== a lost default route comes back"
+monitoring() { in_one /etc/128technology/plugins/network-scripts/host/dg/monitoring; }
+lost_route() {
+	in_one ip -n $1 route del default
+	[[ $(monitoring) == up ]] || fail "monitoring says down"
+	in_one ip -n $1 route | has "default via 169.254.141.5 dev dg" || fail "the default route is still missing"
+	in_one ip -n $1 link set dg down # takes the route with it
+	[[ $(monitoring) == down ]] || fail "monitoring does not notice that the interface is down"
+	script reinit $1
+	in_one ip -n $1 route | has "default via 169.254.141.5 dev dg" || fail "no default route after reinit"
+	[[ $(monitoring) == up ]] || fail "monitoring still says down"
+}
+lost_route dualguard
+old_version
+script init dg
+lost_route dg
+commit $one "$settings" >/dev/null
+apply $one
+new_version || fail "the server is not in the new namespace"
+lost_route dualguard
+
 echo "== links do not lead to the scripts of the SSR"
 in_one sh -c 'cd /etc/128technology/plugins/network-scripts/host/dg && ln -sf init reinit && ln -sf shutdown monitoring
 	sha256sum ../../default/kni_namespace/* /usr/local/libexec/dualguard-interface >/tmp/sums'

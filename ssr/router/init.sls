@@ -24,6 +24,7 @@
 {% set script = "/usr/local/libexec/dualguard-interface" %}
 {% set command_dir = "/usr/local/libexec/dualguard" %}
 {% set command_file = plugins ~ "/command/128T-dualguard.yaml" %}
+{% set gateway = "/run/dualguard-gateway" %} {#- of the interface #}
 {% set loaded = "/run/dualguard-server.loaded" %} {#- checksums of what the running server started with #}
 {% set exists = salt["file.file_exists"] %}
 {% set conductor = exists("/usr/libexec/128T-dualguard/plugin.py") %}
@@ -232,6 +233,7 @@ dualguard server.conf:
             esac
             case $argument in
             --namespace=$new:*) id=${argument##*:} ;;
+            --kni-gateway=*) echo "${argument#*=}" >{{ gateway }} ;; # for the monitoring
             esac
             set -- "$@" "$argument"
         done
@@ -292,9 +294,16 @@ dualguard server.conf:
     - makedirs: True
     - contents: |
         #!/bin/sh
+        # Without the default route, packets arrive, but no answer leaves. The SSR sets
+        # the route only in init, and it is lost when the interface goes down.
+        route() {
+            read -r gateway 2>/dev/null <{{ gateway }} || return 0 # init has not run yet
+            ip -n {{ namespace }} route show default 2>/dev/null | grep -q . ||
+                ip -n {{ namespace }} route replace default via "$gateway" dev {{ interface }} 2>/dev/null
+        }
         # A restart of the server removes dg0 for a moment, so look again.
         for delay in 1 1 0; do
-            if ip netns exec {{ namespace }} ip link show dev dg0 >/dev/null 2>&1; then
+            if ip netns exec {{ namespace }} ip link show dev dg0 >/dev/null 2>&1 && route; then
                 echo up
                 exit
             fi
