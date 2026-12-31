@@ -218,15 +218,14 @@ def generate_config(config):
         servers = []
         for number, node in enumerate(s.nodes):
             address, gateway, prefix = s.loopback(number)
-            interface = NAME if number == 0 else "%s-%d" % (NAME, number + 1)
-            servers.append((node["name"], interface, gateway))
+            servers.append((node["name"], gateway))
             add("%s/node/%s/device-interface/%s" % (path, node["name"], NAME), {
                 "name": NAME,
                 "description": description,
                 "type": "host",
                 "network-namespace": NAME,  # the server has dg0 in there
                 "network-interface": [{
-                    "name": interface,
+                    "name": NAME,
                     "type": "external",
                     "address": [{"ip-address": address, "prefix-length": prefix, "gateway": gateway}],
                     "tenant-prefixes": [{"tenant": s["tunnel-tenant"], "source-address": [str(s.subnet)]}],
@@ -253,13 +252,13 @@ def generate_config(config):
                 "applies-to": [{"type": "router", "router-name": [router["name"]]}],
             })
             # The servers on both nodes know all sessions, so each can take over.
-            for node, interface, gateway in servers:
+            for node, gateway in servers:
                 route = name if len(servers) == 1 else "%s-%s" % (name, node)
                 value = {
                     "name": route,
                     "service-name": name,
                     "nat-target": gateway,
-                    "next-hop": [{"node-name": node, "interface": interface, "gateway-ip": gateway}],
+                    "next-hop": [{"node-name": node, "interface": NAME, "gateway-ip": gateway}],
                 }
                 if len(servers) > 1:
                     value["enable-failover"] = True

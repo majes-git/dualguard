@@ -102,10 +102,10 @@ class PluginTest(unittest.TestCase):
         operations = plugin.generate_config(config(nodes=("node0", "node1")))
         devices = [o["value"] for o in operations if "/device-interface/" in o["path"]]
         self.assertEqual([(d["name"], d["network-namespace"], d["network-interface"][0]["name"]) for d in devices],
-                         [("dualguard", "dualguard", "dualguard"), ("dualguard", "dualguard", "dualguard-2")])
+                         [("dualguard", "dualguard", "dualguard")] * 2)
         hops = [o["value"]["next-hop"][0] for o in operations if "/service-route/" in o["path"]]
         self.assertEqual([(h["node-name"], h["interface"]) for h in hops],
-                         [("node0", "dualguard"), ("node1", "dualguard-2")])
+                         [("node0", "dualguard"), ("node1", "dualguard")])
 
     def test_generate(self):
         operations = plugin.generate_config(config())
