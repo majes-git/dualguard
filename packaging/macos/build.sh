@@ -41,9 +41,11 @@ sign=(codesign --force --options runtime --sign "${APP_IDENTITY:--}")
 "${sign[@]}" --identifier $id "$helper"
 "${sign[@]}" "$app"
 
-# Without this, the installer may update a copy of the app elsewhere.
+# Without the first, the installer may update a copy of the app elsewhere. Without the
+# second, it keeps an app with a higher version, but replaces the service.
 pkgbuild --analyze --root "$root" dist/macos/obj/components.plist
 plutil -replace 0.BundleIsRelocatable -bool NO dist/macos/obj/components.plist
+plutil -replace 0.BundleIsVersionChecked -bool NO dist/macos/obj/components.plist
 pkgbuild --root "$root" --component-plist dist/macos/obj/components.plist --scripts packaging/macos/scripts \
 	--identifier $id --version "$version" --ownership recommended \
 	${PKG_IDENTITY:+--sign "$PKG_IDENTITY"} "dist/dualguard_${version}_macos.pkg"
