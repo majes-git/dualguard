@@ -33,6 +33,22 @@
       ]
     },
     {
+      "id": "dualguard-advanced.tenant-mapping",
+      "title": null,
+      "type": "list-section",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.tenant-mapping",
+          "link": "dualguard-tenant-mapping",
+          "label": "Tenants by Subnet",
+          "columns": [
+            "subnet",
+            "tenant"
+          ]
+        }
+      ]
+    },
+    {
       "id": "dualguard.service-address",
       "title": null,
       "type": "list-table",

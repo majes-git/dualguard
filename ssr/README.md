@@ -70,8 +70,8 @@ Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 84
 | `enabled` | `true` | `false` entfernt den Server vom Router. Schlüssel und Benutzer bleiben |
 | `endpoint` | erforderlich | Öffentlicher Name oder Adresse des Servers, für die Profile und die [Service-Adressen](#service-adressen) |
 | `port`, `login-port` | `51820`, `51821` | UDP-Ports |
-| `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN |
-| `tunnel-tenant` | erforderlich | Tenant der Benutzer |
+| `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN. Mit einer einzelnen Adresse wie `10.0.0.1/32` kommen die Benutzer aus den Netzen in `tenant-mapping` |
+| `tunnel-tenant` | | Tenant der Benutzer in `tunnel-subnet`. Ohne `tenant-mapping` erforderlich |
 | `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server. Der zweite Node benutzt das nächste Netz gleicher Größe |
 | `passkey` | `false` | [Passkeys](../README.md#passkeys) erlauben. Öffnet TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router. Fehlen sie, gilt ohne Passkeys das [Zertifikat vom Conductor](#zertifikat-der-rest-api) |
@@ -86,6 +86,7 @@ Unter `advanced`:
 
 | Einstellung | Standard | Bedeutung |
 | --- | --- | --- |
+| `tenant-mapping` | | [Tenants für einzelne Netze der Benutzer](#tenants-pro-abteilung) |
 | `additional-route` | | Weitere Netze, die die Clients durch das VPN erreichen. `0.0.0.0/0` leitet den gesamten Verkehr hinein |
 | `dns-server` | | DNS-Server für die Clients |
 | `api-access` | | Tenants, die die REST-API erreichen dürfen. Ohne Eintrag erreicht sie niemand |
@@ -109,6 +110,34 @@ Der Conductor ermittelt bei jedem Commit die IPv4-Adressen von `endpoint`, bei e
 - **DNS antwortet nicht:** Der Conductor nimmt die Adressen vom letzten Commit und schreibt eine Warnung in sein Log. Kennt er noch keine und fehlt `service-address`, lehnt er den Commit mit einer Meldung ab.
 - **Der Conductor sieht im DNS andere Adressen als die Clients**, zum Beispiel interne: Trage die öffentlichen in `service-address` ein.
 - **IPv6:** AAAA-Einträge benutzt das Plugin nicht, weil das Netz zwischen SSR und Server nur IPv4 kann.
+
+## Tenants pro Abteilung
+
+`tenant-mapping` ordnet Netzen der Benutzer eigene Tenants zu. So gelten im SSR für jede Abteilung eigene Regeln:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.1/32
+
+    advanced
+        tenant-mapping  10.10.21.0/24
+            tenant  sales.corp
+        exit
+
+        tenant-mapping  10.10.22.0/24
+            tenant  tech.corp
+        exit
+    exit
+exit
+```
+
+- **Einzelne Adresse in `tunnel-subnet`**, wie hier: Sie gehört nur dem Server. Beim Anlegen bekommt jeder Benutzer eine Adresse oder ein Netz, zum Beispiel `10.10.21.0/24` für die nächste freie Adresse daraus. `auto` ist nicht möglich. Trage hier jedes Netz ein, das du vergibst. Ein Benutzer mit einer anderen Adresse kann sich anmelden, der SSR kennt aber keinen Tenant für ihn. Mehr dazu unter [Adressen der Benutzer](../README.md#adressen-der-benutzer).
+- **Netz in `tunnel-subnet`**, zum Beispiel `10.10.0.0/16`: Die Einträge müssen darin liegen. Alle übrigen Adressen gehören zu `tunnel-tenant`. Fehlt er, haben Benutzer mit diesen Adressen keinen Tenant.
+- **Netze ineinander:** Es gilt der Tenant des kleineren Netzes. Das Plugin rechnet es aus dem größeren heraus, deshalb stehen im erzeugten `network-interface` oft mehrere kleine Netze.
+- **Verkehr zwischen den Benutzern:** Die Clients schicken nur `tunnel-subnet` und `additional-route` durch das VPN. Sollen sie andere Abteilungen erreichen, gehören deren Netze auch in `additional-route`.
+
+Vorhandene Benutzer bleiben gültig. Vor dem Wechsel von einem Netz zu einer einzelnen Adresse brauchen ihre Netze einen Eintrag. Bleibt die Adresse des Servers gleich, etwa von `10.0.0.0/24` zu `10.0.0.1/32`, müssen sie sich nicht neu anmelden. Für den Weg zurück müssen alle Benutzer wieder Adressen aus `tunnel-subnet` haben, sonst startet der Server nicht.
 
 ## Zertifikat der REST-API
 

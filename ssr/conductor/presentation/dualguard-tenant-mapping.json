@@ -1,0 +1,20 @@
+{
+  "id": "dualguard-tenant-mapping",
+  "title": "Tenant for a Subnet",
+  "sections": [
+    {
+      "id": "dualguard-tenant-mapping.main",
+      "title": "Basic Information",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.tenant-mapping.subnet",
+          "label": "Subnet"
+        },
+        {
+          "id": "authority.router.dualguard.advanced.tenant-mapping.tenant",
+          "label": "Tenant"
+        }
+      ]
+    }
+  ]
+}

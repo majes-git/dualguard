@@ -70,8 +70,8 @@ Everything else is then done through the [REST API](../README.en.md#rest-api) on
 | `enabled` | `true` | `false` removes the server from the router. Keys and users stay |
 | `endpoint` | required | Public name or address of the server, for the profiles and the [service addresses](#service-addresses) |
 | `port`, `login-port` | `51820`, `51821` | UDP ports |
-| `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN |
-| `tunnel-tenant` | required | Tenant of the users |
+| `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN. With a single address like `10.0.0.1/32`, the users come from the networks in `tenant-mapping` |
+| `tunnel-tenant` | | Tenant of the users in `tunnel-subnet`. Required without `tenant-mapping` |
 | `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server. The second node uses the next network of the same size |
 | `passkey` | `false` | Allow [passkeys](../README.en.md#passkeys). Opens TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router. If they are missing and passkeys are off, the [certificate from the conductor](#certificate-of-the-rest-api) is used |
@@ -86,6 +86,7 @@ Below `advanced`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
+| `tenant-mapping` | | [Tenants for networks of the users](#tenants-by-department) |
 | `additional-route` | | More networks that the clients reach through the VPN. `0.0.0.0/0` sends all traffic there |
 | `dns-server` | | DNS servers for the clients |
 | `api-access` | | Tenants that may reach the REST API. Without an entry, nobody can |
@@ -109,6 +110,34 @@ On every commit, the conductor determines the IPv4 addresses of `endpoint`, with
 - **DNS does not answer:** The conductor uses the addresses from the last commit and writes a warning to its log. If it does not know any yet and `service-address` is missing, it rejects the commit with a message.
 - **The conductor sees other addresses in DNS than the clients**, for example internal ones: Enter the public ones in `service-address`.
 - **IPv6:** The plugin does not use AAAA records, because the network between the SSR and the server only supports IPv4.
+
+## Tenants by department
+
+`tenant-mapping` gives networks of the users their own tenants. This way, the SSR can have different rules for each department:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.1/32
+
+    advanced
+        tenant-mapping  10.10.21.0/24
+            tenant  sales.corp
+        exit
+
+        tenant-mapping  10.10.22.0/24
+            tenant  tech.corp
+        exit
+    exit
+exit
+```
+
+- **Single address in `tunnel-subnet`**, as here: It only belongs to the server. Each new user gets an address or a network, for example `10.10.21.0/24` for the next free address in it. `auto` is not possible. Enter every network that you use here. A user with another address can log in, but the SSR has no tenant for them. See [Addresses of the users](../README.en.md#addresses-of-the-users).
+- **Network in `tunnel-subnet`**, for example `10.10.0.0/16`: The entries must be inside of it. All other addresses belong to `tunnel-tenant`. Without it, users with these addresses have no tenant.
+- **Networks inside of each other:** The tenant of the smaller network applies. The plugin takes it out of the larger one, so the generated `network-interface` often has several small networks.
+- **Traffic between users:** The clients only send `tunnel-subnet` and `additional-route` through the VPN. If they should reach other departments, add those networks to `additional-route`, too.
+
+Existing users stay valid. Before you change from a network to a single address, their networks need an entry. If the address of the server stays the same, as from `10.0.0.0/24` to `10.0.0.1/32`, they do not have to log in again. For the way back, all users must have addresses from `tunnel-subnet` again, otherwise the server does not start.
 
 ## Certificate of the REST API
 

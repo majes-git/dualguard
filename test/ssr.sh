@@ -161,6 +161,22 @@ wait_for in_one dualguard-server status
 [[ $(pid) != "$before" ]] || fail "no restart"
 in_one dualguard-server user list | has alice || fail "the user is gone"
 
+echo "== networks and tenants for the departments"
+before=$(pid)
+commit $one "$(config ', "tunnel-subnet": "10.0.0.1/32", "advanced": {"tenant-mapping": [{"subnet": "10.1.21.0/24", "tenant": "sales"}, {"subnet": "10.1.22.0/24", "tenant": "tech"}]}')" >/dev/null
+in_one grep -q '"source-address": \["10.1.21.0/24"\]' /tmp/generated.json || fail "no tenant for the department"
+apply $one
+wait_for in_one dualguard-server status
+[[ $(pid) != "$before" ]] || fail "no restart"
+says "Added erik with address 10.1.21.1" add --user-name erik --address 10.1.21.0/24
+says "Failed: auto needs a network" add --user-name frida --address auto
+in_one ip -n dualguard route show dev dg0 | has "^10.1.21.1 " || fail "no route to the user"
+in_one ip -n dualguard route show dev dg0 | has "^10.0.0.2 " || fail "no route to a user from before"
+in_one dualguard-server user remove erik >/dev/null # does not fit into the next network
+commit $one "$(config "$(advanced Other)")" >/dev/null
+apply $one
+wait_for in_one dualguard-server status
+
 echo "== an interrupted update restarts the server later"
 unchanged $one
 before=$(pid)

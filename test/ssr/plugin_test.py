@@ -98,6 +98,46 @@ class PluginTest(unittest.TestCase):
             passkey="true", endpoint="203.0.113.10", advanced={"web-url": "https://vpn.example.com"}), [])
         self.assertEqual(self.problems(enabled=False, login_port=51820), [])
 
+    def test_tenants(self):
+        def mapping(*pairs):
+            return {"tenant-mapping": [{"subnet": s, "tenant": t} for s, t in pairs]}
+
+        def prefixes(**changes):
+            for nodes in ("node0",), ("node0", "node1"):
+                interfaces = [o["value"]["network-interface"][0] for o in plugin.generate_config(config(nodes, **changes))
+                              if "/device-interface/" in o["path"]]
+                self.assertEqual(len(interfaces), len(nodes))
+                self.assertEqual(interfaces[0]["tenant-prefixes"], interfaces[-1]["tenant-prefixes"])
+            return {p["tenant"]: p["source-address"] for p in interfaces[0]["tenant-prefixes"]}
+
+        # Networks of their own for the departments.
+        two = mapping(("10.1.21.0/24", "sales"), ("10.1.22.0/24", "tech"), ("10.1.30.0/24", "sales"))
+        manual = {"tunnel_subnet": "10.0.0.1/32", "tunnel_tenant": None, "advanced": two}
+        self.assertEqual(prefixes(**manual), {"sales": ["10.1.21.0/24", "10.1.30.0/24"], "tech": ["10.1.22.0/24"]})
+        self.assertEqual(self.problems(**manual), [])
+        server = settings(**manual)
+        self.assertEqual((server["Address"], server["Routes"]), ("10.0.0.1/32", "10.0.0.1/32"))
+        self.assertEqual(prefixes(**dict(manual, tunnel_tenant="vpn"))["vpn"], ["10.0.0.1/32"])
+        self.assertEqual(self.problems(tunnel_subnet="10.0.0.1/32"), ["advanced/tenant-mapping"])
+
+        # Parts of tunnel-subnet. The tenants must not overlap.
+        part = mapping(("10.0.0.128/25", "sales"), ("10.0.0.192/26", "tech"))
+        self.assertEqual(prefixes(advanced=part), {
+            "vpn": ["10.0.0.0/25"], "sales": ["10.0.0.128/26"], "tech": ["10.0.0.192/26"]})
+        self.assertEqual(self.problems(advanced=part), [])
+        self.assertEqual(self.problems(advanced=part, tunnel_tenant=None), [])
+        self.assertEqual(prefixes(advanced=mapping(("10.0.0.0/24", "sales"))), {"sales": ["10.0.0.0/24"]})
+        self.assertEqual(prefixes(advanced=mapping(("10.0.0.0/25", "sales"), ("10.0.0.128/25", "tech"))),
+                         {"sales": ["10.0.0.0/25"], "tech": ["10.0.0.128/25"]})
+        self.assertEqual(prefixes(advanced=mapping(("10.0.0.0/25", "vpn"))), {"vpn": ["10.0.0.0/24"]})
+        self.assertEqual(settings(advanced=part)["Address"], "10.0.0.1/24")
+
+        self.assertEqual(self.problems(tunnel_tenant=None), ["tunnel-tenant"])
+        for bad in [("10.1.0.0/24", "a")], [("fd00::/64", "a")], [("10.0.0.0/25", "a"), ("10.0.0.1/25", "b")]:
+            self.assertEqual(self.problems(advanced=mapping(*bad)), ["advanced/tenant-mapping"])
+        self.assertEqual(self.problems(tunnel_subnet="10.0.0.1/32", advanced=mapping(("169.254.0.0/16", "a"))),
+                         ["loopback-address"])
+
     def test_interface_names(self):
         operations = plugin.generate_config(config(nodes=("node0", "node1")))
         devices = [o["value"] for o in operations if "/device-interface/" in o["path"]]
