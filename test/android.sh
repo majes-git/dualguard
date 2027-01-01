@@ -259,7 +259,7 @@ for _ in {1..30}; do
 	sleep 1
 done
 adb logcat -c || true
-phone input tap $(at phone-b | awk '{print 200, $2}')
+open phone-b
 tap "On demand"
 logged ": connected phone-b"
 logged "on demand: connecting phone-b"
