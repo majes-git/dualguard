@@ -382,6 +382,12 @@ new_code "$url"
 phone input text "$code"
 tap "Continue"
 logged "opening http://localhost:18080/register/"
+for _ in {1..20}; do # the app would not get the next order while the browser starts over it
+	phone dumpsys activity activities >"$tmp/activities"
+	grep -qi "ResumedActivity.*$app" "$tmp/activities" || break
+	sleep 1
+done
+sleep 2
 start --es disconnect phone-s
 logged ": disconnected phone-s" 5
 exec 8>&-
