@@ -385,7 +385,7 @@ expect "b sees 10.99.0.3" web 10.2.0.53
 shot after-browser
 phone dumpsys activity activities >"$tmp/activities"
 grep -qi "ResumedActivity.*$app" "$tmp/activities" || fail "the browser is still in front"
-phone input tap $(at phone-s | awk '{print 200, $2}')
+open phone-s
 tap "Add a passkey"
 tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
 new_code "$url"
