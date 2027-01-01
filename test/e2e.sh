@@ -132,7 +132,7 @@ step "the running configuration"
 in_server "$bin/dualguard-server" config | tee "$tmp/shown"
 grep -qx "APIListen = 203.0.113.1:8444" "$tmp/shown" || fail "the local settings are missing"
 grep -E "^(PrivateKey|PresharedKey|TOTP|Hash) = " "$tmp/shown" | grep -v "(hidden)$" && fail "a secret is not hidden"
-in_server "$bin/dualguard-server" config --secrets | grep -qxF "$(grep -m1 ^PrivateKey "$DUALGUARD_CONFIG")" || fail "the key is missing"
+grep -qxF "$(grep -m1 ^PrivateKey "$DUALGUARD_CONFIG")" <<<"$(in_server "$bin/dualguard-server" config --secrets)" || fail "the key is missing"
 
 step "German texts"
 german() { LC_ALL=de_DE.UTF-8 "$bin/dualguard" "$@" 2>&1 | tee "$tmp/german"; }
@@ -145,9 +145,9 @@ grep -q "# Diese Zeilen ersetzen" "$tmp/german" || fail "the comments are not Ge
 "$bin/dualguard" status | grep "State: *connected" || fail "the status is not English"
 
 step "everything goes through the tunnel, except for the tunnel itself"
-in_client ip route get 8.8.8.8 | grep -q "dev dg1" || fail "default route"
-in_client ip route get 2606:4700::1 | grep -q "dev dg1" || fail "default route for IPv6"
-in_client ip route get 203.0.113.1 mark 0x77673266 | grep -q "dev c0" || fail "endpoint route"
+grep -q "dev dg1" <<<"$(in_client ip route get 8.8.8.8)" || fail "default route"
+grep -q "dev dg1" <<<"$(in_client ip route get 2606:4700::1)" || fail "default route for IPv6"
+grep -q "dev c0" <<<"$(in_client ip route get 203.0.113.1 mark 0x77673266)" || fail "endpoint route"
 
 step "only standard WireGuard messages on the wire"
 sleep 1
@@ -175,9 +175,9 @@ step "a code works only once"
 reach && fail "lan is reachable after disconnecting"
 ran "PreUp PostUp dg1 PreDown PostDown"
 cat "$tmp/commands.conf" >/etc/dualguard/commands.conf
-in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
+grep -q 0x77673266 <<<"$(in_client ip rule)" && fail "routing rules are left over"
 sleep 1
-in_server "$bin/dualguard-server" status | grep -q "e2e .*-  *-" || fail "session is left over"
+grep -q "e2e .*-  *-" <<<"$(in_server "$bin/dualguard-server" status)" || fail "session is left over"
 refused "$used" "already used"
 
 step "keys are renewed and traffic continues"
@@ -205,16 +205,16 @@ for signal in TERM KILL; do
 	received=$(sed -n 's/.* \([0-9]*\) received.*/\1/p' "$tmp/ping.log")
 	tail -2 "$tmp/ping.log" | head -1
 	((received > 100)) || fail "the connection was interrupted for too long after $signal"
-	"$bin/dualguard" status | grep -q "State: *connected" || fail "the client noticed the restart"
+	grep -q "State: *connected" <<<"$("$bin/dualguard" status)" || fail "the client noticed the restart"
 done
-grep -c "resumed 1 sessions" "$tmp/server.log" | grep -qx 2 || fail "no session was resumed"
+grep -qx 2 <<<"$(grep -c "resumed 1 sessions" "$tmp/server.log")" || fail "no session was resumed"
 sleep 11 # the client renews its key with the new server
 reach || fail "lan is not reachable after a renewal with the new server"
 grep "renewing the key" "$tmp/client.log" && echo "(a renewal had to be repeated)"
 
 noticed() { # SECONDS MESSAGE
 	local start=$SECONDS
-	until "$bin/dualguard" status | tee "$tmp/status" | grep -q "State: *login required"; do
+	until "$bin/dualguard" status >"$tmp/status"; grep -q "State: *login required" "$tmp/status"; do
 		((SECONDS - start < $1)) || { cat "$tmp/status"; fail "the client did not notice the end of its session in $1 seconds"; }
 		sleep 0.2
 	done
@@ -223,7 +223,7 @@ noticed() { # SECONDS MESSAGE
 }
 
 step "kicked users are out, and their client knows at once"
-in_server "$bin/dualguard-server" kick e2e | grep -q "Ended the session of e2e" || fail "no confirmation"
+grep -q "Ended the session of e2e" <<<"$(in_server "$bin/dualguard-server" kick e2e)" || fail "no confirmation"
 noticed 3 "the administrator has ended the session"
 reach && fail "lan is reachable after kick"
 
@@ -282,7 +282,7 @@ reach || fail "lan is not reachable with the new profile"
 before=$(cat "$DUALGUARD_CONFIG")
 (cd "$tmp" && "$bin/dualguard-server" user reset e2e >/dev/null 2>&1) && fail "an existing profile was replaced"
 [[ $(cat "$DUALGUARD_CONFIG") == "$before" ]] || fail "a refused reset has changed something"
-"$bin/dualguard-server" user reset e2e --out "$tmp/cli.dgconf" | grep -q otpauth: || fail "no new secret"
+grep -q otpauth: <<<"$("$bin/dualguard-server" user reset e2e --out "$tmp/cli.dgconf")" || fail "no new secret"
 reach && fail "lan is reachable after the reset on the command line"
 "$bin/dualguard" remove e2e
 "$bin/dualguard" import "$tmp/cli.dgconf"
