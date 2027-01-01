@@ -283,6 +283,9 @@ msgstr "gesperrt"
 msgid "connected"
 msgstr "verbunden"
 
+msgid "logged in, not reachable"
+msgstr "angemeldet, nicht erreichbar"
+
 msgid "not connected"
 msgstr "nicht verbunden"
 
