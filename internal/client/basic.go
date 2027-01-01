@@ -1,10 +1,13 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/mlkem"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/proto"
@@ -26,6 +29,56 @@ func FetchSettings(ctx context.Context, p *conf.Profile) (*Session, error) {
 		return nil, err
 	}
 	s.PresharedKey = p.PresharedKey
+	s.stored = &storedSettings{Settings: *resp.Session, Server: way.LoginEndpoint.Addr()}
+	return s, nil
+}
+
+// storedSettings let a device connect while the login port does not answer.
+type storedSettings struct {
+	Settings proto.Session `json:"settings"` // as the server has sent them
+	Server   netip.Addr    `json:"server"`   // the address that worked
+}
+
+func (s *storedSettings) text() string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// same ignores the address, because a tunnel looks it up again anyway.
+func (s *storedSettings) same(other *storedSettings) bool {
+	a, err := json.Marshal(s.Settings)
+	b, err2 := json.Marshal(other.Settings)
+	return err == nil && err2 == nil && bytes.Equal(a, b)
+}
+
+func parseSettings(text string) *storedSettings {
+	s := &storedSettings{}
+	if json.Unmarshal([]byte(text), s) != nil || !s.Settings.ValidSettings() {
+		return nil
+	}
+	return s
+}
+
+// useSettings is FetchSettings without asking the server.
+func useSettings(ctx context.Context, p *conf.Profile, stored *storedSettings) (*Session, error) {
+	lookup, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	servers, err := resolve(lookup, p.Endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	way := &path{
+		LoginKey: p.PrivateKey, LoginPSK: p.PresharedKey, ServerKey: p.ServerKey, FallbackURL: p.Fallback,
+		LoginEndpoint: sameFamily(servers, stored.Server),
+	}
+	s, err := newSession(ctx, p, &stored.Settings, way, p.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	s.PresharedKey, s.stored = p.PresharedKey, stored
 	return s, nil
 }
 

@@ -19,6 +19,7 @@ import android.os.ParcelFileDescriptor;
 import android.system.OsConstants;
 import android.util.Log;
 
+import java.io.IOException;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -27,6 +28,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.majesgit.dualguard.core.mobile.Listener;
@@ -385,8 +387,8 @@ public class TunnelService extends VpnService implements Listener {
             if (connect) {
                 Profiles profiles = new Profiles(this);
                 Signed s = signed.remove(name);
-                String updated = s == null ? vpn.connect(profiles.read(name), code)
-                        : vpn.connectSigned(profiles.read(name), s.login, s.signature);
+                String updated = s == null && code.isEmpty() ? vpn.connectStored(profiles.read(name), profiles.settings(name))
+                        : s == null ? vpn.connect(profiles.read(name), code) : vpn.connectSigned(profiles.read(name), s.login, s.signature);
                 if (!updated.isEmpty()) {
                     profiles.write(name, updated);
                 }
@@ -446,6 +448,42 @@ public class TunnelService extends VpnService implements Listener {
                 .setSmallIcon(R.drawable.icon).setColor(getColor(R.color.accent))
                 .setContentTitle(getString(R.string.notify_login, name)).setContentText(translate(reason))
                 .setContentIntent(open).setAutoCancel(true).build());
+        changed();
+    }
+
+    /** From Go, for a Basic profile. */
+    @Override
+    public void settingsChanged(String name, String settings, boolean apply) {
+        Log.i(TAG, "settings from the server of " + name + (apply ? ", changed" : ""));
+        Profiles profiles = new Profiles(this);
+        try {
+            profiles.writeSettings(name, settings);
+        } catch (IOException e) {
+            Log.e(TAG, "settings of " + name, e);
+        }
+        try {
+            if (apply) {
+                worker.execute(() -> applySettings(profiles, name, settings));
+            }
+        } catch (RejectedExecutionException e) { // the service ends right now
+            Log.i(TAG, "new settings for " + name + " come too late");
+        }
+    }
+
+    private void applySettings(Profiles profiles, String name, String settings) {
+        try {
+            if (vpn == null) {
+                return;
+            }
+            String updated = vpn.apply(profiles.read(name), settings);
+            if (!updated.isEmpty()) {
+                profiles.write(name, updated);
+            }
+            update();
+            Log.i(TAG, "new settings for " + name);
+        } catch (Exception e) { // like a tunnel that has ended meanwhile
+            Log.e(TAG, "new settings for " + name, e);
+        }
         changed();
     }
 

@@ -329,12 +329,21 @@ func strong(t *testing.T, name string, port uint16, route string) (*server.Serve
 			Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")},
 		}},
 	}
+	p := &conf.Profile{Name: name, PrivateKey: user, PresharedKey: psk, ServerKey: private.PublicKey(), Endpoint: fmt.Sprintf("127.0.0.1:%d", port+1)}
+	return serve(t, c), string(p.Format()), func() string { // the server accepts one from the future, but none twice
+		defer func() { step += 30 * time.Second }()
+		return totp.Code(secret, time.Now().Add(step))
+	}
+}
+
+func serve(t *testing.T, c *conf.Server) *server.Server {
+	t.Helper()
 	data, err := wg.NewNetstack([]netip.Addr{netip.MustParseAddr("10.99.0.1")}, 1420, newKey(t), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(data.Close)
-	keys, err := biometric.New(filepath.Join(t.TempDir(), "keys"), private)
+	keys, err := biometric.New(filepath.Join(t.TempDir(), "keys"), c.PrivateKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,16 +357,97 @@ func strong(t *testing.T, name string, port uint16, route string) (*server.Serve
 		t.Fatal(err)
 	}
 	go s.ServeTunnel(l)
-	p := &conf.Profile{Name: name, PrivateKey: user, PresharedKey: psk, ServerKey: private.PublicKey(), Endpoint: fmt.Sprintf("127.0.0.1:%d", port+1)}
-	return s, string(p.Format()), func() string { // the server accepts one from the future, but none twice
-		defer func() { step += 30 * time.Second }()
-		return totp.Code(secret, time.Now().Add(step))
-	}
+	return s
 }
 
 type listener chan string
 
 func (l listener) LoginRequired(name, reason string) { l <- name + ": " + reason }
+
+func (l listener) SettingsChanged(name, settings string, apply bool) {
+	l <- settings
+	l <- fmt.Sprint(name, " ", apply)
+}
+
+// A device connects with the settings from the last time, also if the login port does not
+// answer, and notices new ones.
+func TestStoredSettings(t *testing.T) {
+	private, phone, psk := newKey(t), newKey(t), newKey(t)
+	c := conf.Server{
+		PrivateKey: private, Port: 42430, LoginPort: 42431, MTU: 1420, Lifetime: time.Hour, KeyRenewal: time.Minute,
+		Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}, Routes: []netip.Prefix{netip.MustParsePrefix("10.1.0.0/24")},
+		Users: []*conf.User{{
+			Name: "a", Basic: true, PublicKey: phone.PublicKey(), PresharedKey: psk,
+			Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")},
+		}},
+	}
+	s := serve(t, &c)
+	profile := func(port int) string {
+		p := &conf.Profile{Name: "a", Basic: true, PrivateKey: phone, PresharedKey: psk, ServerKey: private.PublicKey(), Endpoint: fmt.Sprintf("127.0.0.1:%d", port)}
+		return string(p.Format())
+	}
+	told := make(listener, 4)
+	v, err := NewVPN(system{}, told)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	next := func() string {
+		t.Helper()
+		select {
+		case text := <-told:
+			return text
+		case <-time.After(10 * time.Second):
+			t.Fatal("no new settings")
+			return ""
+		}
+	}
+	if _, err := v.ConnectStored(profile(42431), "damaged"); err != nil {
+		t.Fatal(err)
+	}
+	stored := next()
+	if got := next(); got != "a false" {
+		t.Error(got)
+	}
+	v.Disconnect("a")
+
+	if _, err := v.ConnectStored(profile(42439), stored); err != nil { // nobody is there
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		if text, _ := v.Status(); strings.Contains(text, `"state":"connected"`) {
+			break
+		} else if i == 100 {
+			t.Fatal("no connection without the login port: " + text)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	v.Disconnect("a")
+
+	changed, user := c, *c.Users[0]
+	user.Addresses = []netip.Prefix{netip.MustParsePrefix("10.99.0.7/32")}
+	changed.Users = []*conf.User{&user}
+	if err := s.Reload(&changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.ConnectStored(profile(42431), stored); err != nil {
+		t.Fatal(err)
+	}
+	stored = next()
+	if got := next(); got != "a true" {
+		t.Error(got)
+	}
+	if _, err := v.Apply(profile(42431), stored); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := v.Status(); !strings.Contains(text, "10.99.0.7") || strings.Contains(text, "10.99.0.2") {
+		t.Errorf("status: %s", text)
+	}
+	v.Disconnect("a")
+	if _, err := v.Apply(profile(42431), stored); err == nil {
+		t.Error("new settings have connected the profile again")
+	}
+}
 
 func TestStrong(t *testing.T) {
 	first, a, codeA := strong(t, "a", 42410, "10.1.0.0/24")
