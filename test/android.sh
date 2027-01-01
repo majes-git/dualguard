@@ -111,17 +111,24 @@ new_code() {
 finger() { adb emu finger touch "${1:-1}" >/dev/null; sleep 0.3; adb emu finger remove >/dev/null; }
 # enroll: a fingerprint in the settings of Android, whose pages differ between the versions
 enroll() {
-	local where b
+	local where
 	phone locksettings set-pin 1234 >/dev/null
 	phone am start -a android.settings.FINGERPRINT_ENROLL >/dev/null
 	for _ in {1..60}; do
 		phone dumpsys fingerprint >"$tmp/fingerprint"
-		where=
-		for b in "I agree" Agree Next More Start Continue Done Skip "No thanks"; do
-			where=$(at "$b" 2>/dev/null || true)
-			[[ $where ]] && break
-		done
-		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $b == Done || $b == Skip ]]; then
+		phone "uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" >"$tmp/ui.xml" || true
+		where=$(python3 -I - "$tmp/ui.xml" <<-'PY_' || true
+			import re, sys, xml.etree.ElementTree as tree
+			for n in tree.parse(sys.argv[1]).iter("node"):
+			    if n.get("text").lower() in ("i agree", "agree", "next", "more", "start", "continue", "done", "skip", "no thanks"):
+			        if n.get("enabled") == n.get("clickable") == "true":
+			            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
+			            print((a + c) // 2, (b + d) // 2, n.get("text").lower())
+			            break
+			PY_
+		)
+		echo "   ${where:-no button}: $(grep -o ' text="[^"]\+' "$tmp/ui.xml" | head -1 | cut -c8-60)"
+		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $where == *[0-9]\ [ds]* ]]; then # done, skip
 			phone input keyevent HOME
 			return
 		elif grep -q 'password="true"' "$tmp/ui.xml"; then
@@ -129,7 +136,7 @@ enroll() {
 			phone input keyevent ENTER
 			sleep 2
 		elif [[ $where ]]; then
-			phone input tap $where
+			phone input tap ${where%% [a-z]*}
 			sleep 1
 		else
 			finger

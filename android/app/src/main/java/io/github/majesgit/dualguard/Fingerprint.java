@@ -47,7 +47,11 @@ final class Fingerprint {
     /** The public key for a profile, or null if there is none. */
     static byte[] publicKey(Profiles.Info profile) {
         try {
-            Certificate c = store().getCertificate(alias(profile));
+            KeyStore s = store();
+            if (!s.containsAlias(alias(profile))) { // Android 10 reports it as an error below
+                return null;
+            }
+            Certificate c = s.getCertificate(alias(profile));
             return c == null ? null : c.getPublicKey().getEncoded();
         } catch (GeneralSecurityException e) {
             Log.e(TAG, "fingerprint", e);
