@@ -28,6 +28,7 @@ abstract class TunnelActivity extends Activity {
 
     final Handler handler = new Handler(Looper.getMainLooper());
     Profiles profiles;
+    private static final String ON_DEMAND = "\n"; // in wanted, no profile has this name
     private String wanted; // until the user has allowed the VPN
     private String asked; // the profile for which this page has sent a code
     private AlertDialog dialog;
@@ -69,6 +70,20 @@ abstract class TunnelActivity extends Activity {
             return;
         }
         askForCode(name, null);
+    }
+
+    /** Calls onDemandAllowed, maybe after a question of Android. */
+    void allowOnDemand() {
+        Intent ask = VpnService.prepare(this);
+        if (ask == null) {
+            onDemandAllowed();
+            return;
+        }
+        wanted = ON_DEMAND;
+        startActivityForResult(ask, ALLOW_VPN);
+    }
+
+    void onDemandAllowed() {
     }
 
     void disconnect(String name) {
@@ -139,7 +154,9 @@ abstract class TunnelActivity extends Activity {
         }
         String name = wanted;
         wanted = null;
-        if (result == RESULT_OK && name != null) {
+        if (result == RESULT_OK && ON_DEMAND.equals(name)) {
+            onDemandAllowed();
+        } else if (result == RESULT_OK && name != null) {
             connect(name);
         } else {
             message(R.string.vpn_denied, "");

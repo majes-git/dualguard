@@ -15,7 +15,10 @@ import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
+
+import java.util.function.Consumer;
 
 /** The parts from which all pages are made. */
 final class Ui {
@@ -107,6 +110,19 @@ final class Ui {
         b.setStateListAnimator(null);
         b.setOnClickListener(listener);
         return b;
+    }
+
+    /** A line with a switch. The whole line reacts to a tap, and listener gets the wish. */
+    static Switch option(LinearLayout to, int text, int top, Consumer<Boolean> listener) {
+        Context c = to.getContext();
+        Switch s = new Switch(c);
+        s.setText(text);
+        s.setTextSize(16);
+        s.setTextColor(c.getColor(R.color.text));
+        s.setMinHeight(dp(c, 48));
+        s.setOnClickListener(v -> listener.accept(s.isChecked()));
+        to.addView(s, wide(c, top));
+        return s;
     }
 
     static View dot(Context c, int color) {

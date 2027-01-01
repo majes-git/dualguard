@@ -5,6 +5,8 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 - **Hinzufügen:** QR-Code mit der Kamera scannen, eine Datei oder ein Bild des QR-Codes öffnen oder den Text einfügen. Das gilt für Einmal-Codes, `.dgconf` und die `.conf` von WireGuard.
 - **Strong:** Die App fragt beim Verbinden nach dem Code aus der Authenticator-App. Endet die Sitzung, kommt eine Benachrichtigung. Bis zur neuen Anmeldung bleiben die Netze dahinter gesperrt, andere Tunnel laufen weiter.
 - **Mehrere Tunnel:** Wollen zwei Tunnel genau dasselbe Netz oder dieselbe DNS-Domain, verbindet sich der zweite nicht, und die Meldung nennt beide. Sonst gewinnt der genauere Eintrag.
+- **On-Demand:** Profile für WireGuard und Basic verbinden sich auf Wunsch von selbst, getrennt einstellbar für mobile Daten und WLANs: in allen, in allen außer den genannten oder nur in den genannten. Das gilt pro Profil und auch nach einem Neustart.
+- **Durchgehend aktives VPN:** Ist DualGuard in den Einstellungen von Android so eingetragen, kommen nach einem Neustart auch die Tunnel ohne On-Demand zurück, die vorher liefen. Strong braucht dafür eine neue Anmeldung.
 - **Netzwechsel und gesperrtes UDP:** Die Tunnel überstehen einen Wechsel zwischen WLAN und Mobilfunk. Ist UDP gesperrt, nutzt die App TLS, wenn der Server es anbietet.
 
 ## Aufbau
@@ -15,6 +17,15 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 - Der DNS-Verteiler hat die Adresse `198.18.53.2`. Er schickt jeden Namen an den DNS-Server des Tunnels mit der längsten passenden Domain. Alle anderen Namen beantwortet Android mit den Servern des Netzes, auch mit „Privates DNS“.
 - Die App selbst bleibt außerhalb ihres VPN. Anfragen an den Server durch den Tunnel, zum Beispiel für neue Schlüssel, stellt deshalb `internal/mux` selbst.
 - Die Oberfläche ist Java ohne weitere Bibliotheken, nur die QR-Codes liest ZXing.
+
+## On-Demand
+
+- Wann sich ein Profil verbindet, entscheidet `mobile/ondemand.go`. `TunnelService` beobachtet die Netze und führt es aus.
+- On-Demand trennt nur Verbindungen, die es selbst gestartet hat. Wer von Hand trennt, hat bis zum nächsten Netz Ruhe. Klappt das Verbinden nicht, versucht es die App nach 15 Sekunden wieder, danach in wachsenden Abständen bis 5 Minuten.
+- Android verrät den Namen eines WLANs nur mit „Standort immer zulassen“ und eingeschaltetem Standort. Die App fragt danach erst, wenn eine Regel Namen braucht. Ohne Namen gilt ein WLAN als fremd: „In allen außer diesen“ verbindet dann, „Nur in diesen“ nicht. Namen kann jeder nachahmen.
+- Solange ein Profil On-Demand nutzt, läuft der Dienst mit einer stillen Benachrichtigung, weil Android ihn sonst beendet.
+- Ist eine andere App das VPN, verdrängt On-Demand sie nicht. Übernimmt eine andere App, ruht On-Demand, bis der Benutzer DualGuard öffnet.
+- „Verbindungen ohne VPN blockieren“ ist nicht getestet.
 
 ## Bauen und testen
 
@@ -27,7 +38,6 @@ test/android.sh android/app/build/outputs/apk/debug/app-debug.apk bin    # mit l
 
 ## Was noch fehlt
 
-- On-Demand für WireGuard und Basic, „Durchgehend aktives VPN“ und der Start nach einem Neustart
 - Fingerabdruck, Passkey und YubiKey als zweiter Faktor
 - Gespeicherte Einstellungen bei Basic. Zum Verbinden muss der Login-Port erreichbar sein
 - Signatur und Verteilung über Google Play oder als APK
