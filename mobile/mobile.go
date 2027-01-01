@@ -230,14 +230,80 @@ func (v *VPN) ConnectSigned(profile string, login *Login, signature []byte) (str
 	return v.connect(profile, client.Credential{Biometric: login.start, Signature: slices.Clone(signature)}, "", false)
 }
 
+// Passkey is a login on a page of the server in the browser.
+type Passkey struct {
+	URL        string // the page to open
+	login      *client.BrowserLogin
+	credential client.Credential
+	ctx        context.Context
+	cancel     context.CancelFunc
+}
+
+// StartPasskey prepares a login with a passkey.
+func StartPasskey(profile string) (*Passkey, error) {
+	p, err := conf.ParseProfile([]byte(profile))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	b, err := client.StartBrowserLogin(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	k := &Passkey{URL: b.URL, login: b}
+	k.ctx, k.cancel = context.WithCancel(context.Background())
+	return k, nil
+}
+
+// Await returns after the user has confirmed the login in the browser, with an error if
+// that did not work, or false after Cancel. Call it once.
+func (k *Passkey) Await() (bool, error) {
+	defer k.cancel()
+	var err error
+	k.credential, err = k.login.Wait(k.ctx)
+	if errors.Is(err, context.Canceled) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Cancel ends Await.
+func (k *Passkey) Cancel() { k.cancel() }
+
+// ConnectPasskey is Connect after Await instead of with a code.
+func (v *VPN) ConnectPasskey(profile string, passkey *Passkey) (string, error) {
+	return v.connect(profile, passkey.credential, "", false)
+}
+
+// PasskeyPage returns the address of a page that adds a passkey to a connected profile.
+// It needs a new code.
+func (v *VPN) PasskeyPage(name, code string) (string, error) {
+	t, err := v.running(name)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return t.PasskeyPage(ctx, strings.ReplaceAll(code, " ", ""))
+}
+
+func (v *VPN) running(name string) (*tunnel, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	t := v.find(name)
+	if t == nil {
+		return nil, fmt.Errorf("%s is not connected", name)
+	}
+	return t, nil
+}
+
 // Register adds a key of this device for later logins to the profile, which has to be
 // connected. It needs a new code. device is the name that the administrator sees.
 func (v *VPN) Register(name, code string, key []byte, device string) error {
-	v.mu.Lock()
-	t := v.find(name)
-	v.mu.Unlock()
-	if t == nil {
-		return fmt.Errorf("%s is not connected", name)
+	t, err := v.running(name)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -539,6 +605,8 @@ type status struct {
 	DNS       []string `json:"dns"`
 	Domains   []string `json:"domains"`
 	CanAddKey bool     `json:"can_add_key"` // see Register
+	// CanAddPasskey is for PasskeyPage.
+	CanAddPasskey bool `json:"can_add_passkey"`
 }
 
 // Status returns a list of all tunnels.
@@ -551,7 +619,7 @@ func (v *VPN) Status() (string, error) {
 		s := status{
 			Name: t.name, State: "connected", Received: stats.Rx, Sent: stats.Tx, TLS: t.UsesTLS(stats),
 			Servers: t.Endpoints(), Addresses: texts(t.addresses), Routes: texts(t.Routes), DNS: texts(t.DNS),
-			Domains: append([]string{}, t.DNSDomains...), CanAddKey: t.CanRegister(conf.Android),
+			Domains: append([]string{}, t.DNSDomains...), CanAddKey: t.CanRegister(conf.Android), CanAddPasskey: t.CanAddPasskey(),
 		}
 		if !stats.LastHandshake.IsZero() {
 			s.Handshake = stats.LastHandshake.Unix()

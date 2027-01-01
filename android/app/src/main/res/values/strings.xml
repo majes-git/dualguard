@@ -86,4 +86,8 @@
     <string name="finger_new_code">Confirm with a new code from the authenticator app. The one from the login does not work again.</string>
     <string name="finger_add">Set up</string>
     <string name="finger_changed">the fingerprints of this phone have changed. Log in with a code and set this up again</string>
+    <string name="passkey_use">Use a passkey</string>
+    <string name="passkey_add">Add a passkey</string>
+    <string name="passkey_waits">Waiting for the browser</string>
+    <string name="no_browser">there is no browser on this phone</string>
 </resources>

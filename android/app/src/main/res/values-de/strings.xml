@@ -85,4 +85,8 @@
     <string name="finger_new_code">Bestätige mit einem neuen Code aus der Authenticator-App. Der vom Anmelden gilt nicht noch einmal.</string>
     <string name="finger_add">Einrichten</string>
     <string name="finger_changed">die Fingerabdrücke dieses Smartphones haben sich geändert. Melde dich mit einem Code an und richte das neu ein</string>
+    <string name="passkey_use">Passkey verwenden</string>
+    <string name="passkey_add">Passkey hinzufügen</string>
+    <string name="passkey_waits">Warte auf den Browser</string>
+    <string name="no_browser">auf diesem Smartphone ist kein Browser</string>
 </resources>

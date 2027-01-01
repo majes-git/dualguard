@@ -7,6 +7,7 @@ set -euo pipefail
 apk=$1 bin=$(realpath "${2:-bin}") shots=${3:-} here=$(dirname "$(realpath "$0")")
 app=io.github.majesgit.dualguard activity=io.github.majesgit.dualguard.MainActivity
 tmp=$(mktemp -d)
+helpers=()
 cleanup() {
 	status=$?
 	adb logcat -d -v time >"$tmp/logcat" || true
@@ -22,6 +23,7 @@ cleanup() {
 		sudo ip netns pids an-$s 2>/dev/null | xargs -r sudo kill || true
 		sudo ip netns del an-$s || true
 	done
+	[[ ${helpers[*]} ]] && kill "${helpers[@]}" || true
 	sudo rm -rf "$tmp"
 	exit $status
 }
@@ -162,6 +164,8 @@ for s in a b; do
 	sudo ip -n an-$s route add default via 203.0.113.$((n * 8 + 1))
 	server $s init --endpoint 203.0.113.$((n * 8 + 2)) --address 10.99.0.1/24 --routes 10.$n.0.0/24 >/dev/null
 	sudo sed -i "s|^\[Server\]$|&\nBasicDNS = 10.$n.0.53\nBasicDNSDomains = $s.example|" "$tmp/$s/conf"
+	# A browser accepts passkeys without TLS only on localhost.
+	[[ $s == b ]] && sudo sed -i "s|^\[Server\]$|&\nWebURL = http://localhost:18080\nWebListen = 203.0.113.18:18080\nWebTLS = off|" "$tmp/b/conf"
 	server $s run 2>"$tmp/$s/log" &
 	sudo ip netns exec an-$s python3 -I "$here/android.py" $s 10.$n.0.53 >"$tmp/$s/dns" 2>&1 &
 	for _ in {1..50}; do sudo test -S "$tmp/$s/sock" && break; sleep 0.1; done
@@ -337,6 +341,50 @@ logged ": disconnected phone-s" 4
 phone input keyevent BACK
 phone input keyevent BACK
 start
+
+step "a passkey in the browser instead of the code"
+python3 -I "$here/forward.py" 18080 203.0.113.18 & helpers+=($!)
+adb reverse tcp:18080 tcp:18080 >/dev/null
+mkfifo "$tmp/pages"
+node "$here/android-passkey.js" <"$tmp/pages" >"$tmp/browser" 2>&1 & helpers+=($!)
+exec 8>"$tmp/pages"
+confirm() { # PAGE NUMBER: with the passkey in a browser on this computer
+	echo "$1" >&8
+	for _ in {1..30}; do (($(grep -c "^done" "$tmp/browser") >= $2)) && return; sleep 1; done
+	cat "$tmp/browser"
+	fail "the page does not accept the passkey"
+}
+page() { grep -o "opening http[^ ]*/$1/[^ ]*" "$tmp/app.log" | tail -1 | cut -d" " -f2; }
+start --es connect phone-s
+tap "Use a passkey"
+tap "Use a passkey" # again, because the server has none yet
+sleep 2
+shot no-passkey
+tap "Cancel"
+confirm "$(server b user passkey phone-s | grep -o 'http[^ ]*')" 1
+start --es connect phone-s
+tap "Use a passkey"
+logged "opening http://localhost:18080/login/"
+sleep 2
+shot browser
+confirm "$(page login)" 2
+logged ": connected phone-s" 5
+expect "b sees 10.99.0.3" web 10.2.0.53
+sleep 1
+shot after-browser
+start
+phone input tap $(at phone-s | awk '{print 200, $2}')
+tap "Add a passkey"
+tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
+new_code "$url"
+phone input text "$code"
+tap "Continue"
+logged "opening http://localhost:18080/register/"
+start --es disconnect phone-s
+logged ": disconnected phone-s" 5
+exec 8>&-
+start
+for _ in 1 2; do [[ $(at phone-a 2>/dev/null) ]] || phone input keyevent BACK; done
 
 step "details and camera"
 for _ in 1; do phone input tap $(at phone-a | awk '{print 200, $2}'); done
