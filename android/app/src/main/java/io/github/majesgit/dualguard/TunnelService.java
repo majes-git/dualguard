@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Handler;
 import android.os.Looper;
@@ -108,25 +110,35 @@ public class TunnelService extends VpnService implements Listener {
         super.onCreate();
         notifications().createNotificationChannel(new NotificationChannel(
                 LOGIN, getString(R.string.channel_login), NotificationManager.IMPORTANCE_HIGH));
-        // This app is outside of its own VPN, so it sees the network below.
+        // The callback for the default network would also tell about the VPN itself.
         network = new ConnectivityManager.NetworkCallback() {
-            private Network last;
-
             @Override
             public void onAvailable(Network n) {
-                if (last != null && !last.equals(n)) {
-                    worker.execute(() -> {
-                        if (vpn != null) {
-                            Log.i(TAG, "the network has changed: " + n);
-                            vpn.networkChanged();
-                        }
-                    });
-                }
-                last = n;
+                networkChanged();
+            }
+
+            @Override
+            public void onLost(Network n) {
+                networkChanged();
             }
         };
-        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network, main);
+        getSystemService(ConnectivityManager.class).registerNetworkCallback(new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), network, main);
     }
+
+    /** Runs on the main thread. One change can cause several calls. */
+    private void networkChanged() {
+        main.removeCallbacks(tellServers);
+        main.postDelayed(tellServers, 500);
+    }
+
+    private final Runnable tellServers = () -> worker.execute(() -> {
+        if (own != null) {
+            Log.i(TAG, "the network has changed");
+            own.networkChanged();
+        }
+    });
 
     private NotificationManager notifications() {
         return getSystemService(NotificationManager.class);
@@ -263,6 +275,7 @@ public class TunnelService extends VpnService implements Listener {
     @Override
     public void onDestroy() {
         getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
+        main.removeCallbacks(tellServers);
         worker.execute(this::end);
         worker.shutdown();
         super.onDestroy();
