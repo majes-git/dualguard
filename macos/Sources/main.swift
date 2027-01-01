@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
-        NSApp.mainMenu = editMenu()
+        NSApp.mainMenu = mainMenu()
         subscription = model.$status.receive(on: RunLoop.main).sink { [weak self] in self?.update($0) }
         model.start()
         if !CommandLine.arguments.contains("--background") { showWindow() }
@@ -80,18 +80,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(quit)
     }
 
-    /// Without a menu, paste and undo have no keyboard shortcuts.
-    private func editMenu() -> NSMenu {
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    /// The menu bar shows it while the window is open. Without it, paste and undo also
+    /// have no keyboard shortcuts.
+    private func mainMenu() -> NSMenu {
         let main = NSMenu()
-        let entry = NSMenuItem()
-        entry.submenu = edit
-        main.addItem(entry)
+        func add(_ title: String) -> NSMenu {
+            let menu = NSMenu(title: title)
+            let entry = NSMenuItem()
+            entry.submenu = menu
+            main.addItem(entry)
+            return menu
+        }
+        let app = add(appTitle)
+        app.addItem(withTitle: tr("About DualGuard", "Über DualGuard"), action: #selector(showAbout), keyEquivalent: "").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: tr("Hide DualGuard", "DualGuard ausblenden"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: tr("Hide Others", "Andere ausblenden"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: tr("Show All", "Alle einblenden"), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: tr("Quit DualGuard", "DualGuard beenden"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = add(tr("Edit", "Bearbeiten"))
+        edit.addItem(withTitle: tr("Undo", "Widerrufen"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Redo", "Wiederholen"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: tr("Cut", "Ausschneiden"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Copy", "Kopieren"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Paste", "Einsetzen"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Select All", "Alles auswählen"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let window = add(tr("Window", "Fenster"))
+        window.addItem(withTitle: tr("Close", "Schließen"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: tr("Minimize", "Im Dock ablegen"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: tr("Zoom", "Zoomen"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
         return main
     }
 
@@ -126,17 +149,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let new = NSWindow(contentViewController: NSHostingController(rootView: ProfilesView(model: model)))
             new.title = appTitle
             new.isReleasedWhenClosed = false
+            new.delegate = self
             new.setContentSize(NSSize(width: 800, height: UserDefaults.standard.bool(forKey: "showLog") ? 490 + LogView.height : 490))
             new.center()
             window = new
         }
+        NSApp.setActivationPolicy(.regular) // in the Dock and for Cmd-Tab, like any window
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory) // menu bar only, no icon in the Dock
+app.setActivationPolicy(.accessory) // no icon in the Dock until the window opens
 app.run()
