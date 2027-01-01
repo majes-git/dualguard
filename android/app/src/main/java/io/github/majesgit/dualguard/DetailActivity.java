@@ -18,6 +18,9 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import io.github.majesgit.dualguard.core.mobile.KeyAnswer;
+import io.github.majesgit.dualguard.core.mobile.KnownKeys;
+
 /** Everything about one profile. */
 public class DetailActivity extends TunnelActivity {
     static final String NAME = "name";
@@ -198,7 +201,53 @@ public class DetailActivity extends TunnelActivity {
                     }
                 });
             }
-        }).start(), null);
+        }).start(), null, null);
+    }
+
+    /** The key comes before the code, which would be too old afterwards. */
+    void addKey() {
+        new Thread(() -> {
+            try {
+                KnownKeys known = TunnelService.knownKeys(name);
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) {
+                        askForKey(R.string.key_add, (key, pin) -> key.create(known, pin), answer -> registerKey(answer, null), this::keyFailed);
+                    }
+                });
+            } catch (Exception e) {
+                Log.e("DualGuard", "security key", e);
+                runOnUiThread(() -> keyFailed(TunnelService.translate(e.getMessage())));
+            }
+        }).start();
+    }
+
+    private void keyFailed(String error) {
+        if (!isDestroyed()) {
+            message(R.string.key_add, MainActivity.sentence(error));
+        }
+    }
+
+    private void registerKey(KeyAnswer key, String problem) {
+        askForCode(getString(R.string.key_add), R.string.finger_new_code, R.string.finger_add, problem, code -> new Thread(() -> {
+            String error = null;
+            try {
+                TunnelService.addSecurityKey(name, code, key);
+            } catch (Exception e) {
+                Log.e("DualGuard", "security key", e);
+                error = TunnelService.translate(e.getMessage());
+            }
+            String why = error;
+            runOnUiThread(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                if (why != null) {
+                    registerKey(key, why);
+                } else {
+                    message(R.string.key_add, getString(R.string.key_added));
+                }
+            });
+        }).start(), null, null);
     }
 
     private void addFingerprint(String problem) {
@@ -227,7 +276,7 @@ public class DetailActivity extends TunnelActivity {
                     refreshNow();
                 });
             }).start();
-        }, null);
+        }, null, null);
     }
 
     private String time(long seconds) {

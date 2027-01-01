@@ -2,6 +2,7 @@
 # The app for Android with two tunnels at once in a running emulator, against two real
 # servers that both give it the same address, a login with a code in the user interface, and
 # connections on demand, also after a restart. Restarts the emulator twice.
+# BINDIR has dualguard-server and androidkey (from test/androidkey).
 # Usage: test/android.sh APK [BINDIR [DIRECTORY_FOR_SCREENSHOTS]]. Needs adb and sudo.
 set -euo pipefail
 apk=$1 bin=$(realpath "${2:-bin}") shots=${3:-} here=$(dirname "$(realpath "$0")")
@@ -385,6 +386,54 @@ logged "opening http://localhost:18080/register/"
 start --es disconnect phone-s
 logged ": disconnected phone-s" 5
 exec 8>&-
+start
+for _ in 1 2; do [[ $(at phone-a 2>/dev/null) ]] || phone input keyevent BACK; done
+
+step "a security key instead of the code"
+"$bin/androidkey" 127.0.0.1:18090 & helpers+=($!)
+adb reverse tcp:18090 tcp:18090 >/dev/null
+# hold PIN TIMES: the key in software to the phone, which is the waiting number TIMES
+hold() {
+	tap "PIN of the security key"
+	phone input text "$1"
+	tap "Continue"
+	logged "waiting for a security key" "$2"
+	shot "key-$2"
+	phone am broadcast -n $app/.TestKey --es port 18090 >/dev/null
+}
+start --es connect phone-s
+tap "Use a security key"
+sleep 3
+shot no-key # the server has none yet, so the question for the code is back
+tap "Code from the authenticator app"
+new_code "$url"
+phone input text "$code"
+tap "Log in"
+logged ": connected phone-s" 6
+phone input tap $(at phone-s | awk '{print 200, $2}')
+tap "Add a security key"
+hold 654321 1
+sleep 2
+shot key-wrong-pin
+hold 123456 2
+tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
+new_code "$url"
+phone input text "$code"
+tap "Set up"
+logged "added a security key for phone-s"
+shot key-added
+tap "OK"
+server b user biometrics phone-s >"$tmp/keys"
+grep -q security_key "$tmp/keys" || fail "the server has no security key"
+tap "Disconnect"
+logged ": disconnected phone-s" 6
+tap "Connect"
+tap "Use a security key"
+hold 123456 3
+logged ": connected phone-s" 7
+expect "b sees 10.99.0.3" web 10.2.0.53
+start --es disconnect phone-s
+logged ": disconnected phone-s" 7
 start
 for _ in 1 2; do [[ $(at phone-a 2>/dev/null) ]] || phone input keyevent BACK; done
 

@@ -23,6 +23,7 @@ import (
 
 	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/fido"
 	"github.com/majes-git/dualguard/internal/mux"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/server"
@@ -566,4 +567,105 @@ func TestStrong(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait("login with a key", func() bool { return strings.Count(states(), " connected") == 2 })
+}
+
+// port connects the app with a security key in software.
+type port struct {
+	send    func([]byte)
+	reports chan []byte
+	touches int
+}
+
+func (p *port) Write(report []byte) error { p.send(report); return nil }
+func (p *port) Touch()                    { p.touches++ }
+
+func (p *port) Read(timeout int) ([]byte, error) {
+	select {
+	case r := <-p.reports:
+		return r, nil
+	case <-time.After(time.Duration(timeout) * time.Millisecond):
+		return nil, nil
+	}
+}
+
+func TestSecurityKey(t *testing.T) {
+	p := &port{reports: make(chan []byte, 100)}
+	p.send = fido.Plug(func(r []byte) { p.reports <- r })
+	plugged, err := OpenUSB(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("USB", func(t *testing.T) { testSecurityKey(t, 42440, plugged) })
+	if p.touches == 0 {
+		t.Error("nobody says that the key needs a touch")
+	}
+	near, err := OpenNFC(fido.NewVirtualCard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("NFC", func(t *testing.T) { testSecurityKey(t, 42450, near) })
+}
+
+func testSecurityKey(t *testing.T, number uint16, k *SecurityKey) {
+	_, profile, code := strong(t, "a", number, "10.1.0.0/24")
+	v, err := NewVPN(system{}, make(listener, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if l, err := StartKeyLogin(profile); err != nil || l.Refused == "" {
+		t.Errorf("login without a security key: %+v, %v", l, err)
+	}
+	if _, err := v.Connect(profile, code()); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := v.Status(); !strings.Contains(text, `"can_add_security_key":true`) {
+		t.Errorf("the app cannot add a security key: %s", text)
+	}
+	// The server takes one request of a user at a time, and the new tunnel sends one, too.
+	known, err := v.KnownKeys("a")
+	for i := 0; err != nil && i < 20; i++ {
+		time.Sleep(50 * time.Millisecond)
+		known, err = v.KnownKeys("a")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pin = "123456"
+	if answer, err := k.Create(known, "654321"); err != nil || answer.WrongPIN != "the PIN is wrong, tries left: 7" {
+		t.Errorf("wrong PIN: %+v, %v", answer, err)
+	}
+	answer, err := k.Create(known, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.RegisterKey("a", "000000", answer, "Phone"); err == nil || err.Error() != "the code is wrong" {
+		t.Errorf("a security key with a wrong code: %v", err)
+	}
+	if err := v.RegisterKey("a", code(), answer, "Phone"); err != nil {
+		t.Fatal(err)
+	}
+	if known, err = v.KnownKeys("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Create(known, pin); !errors.Is(err, fido.ErrAlreadyExists) {
+		t.Errorf("the same key again: %v", err)
+	}
+	if err := v.Disconnect("a"); err != nil {
+		t.Fatal(err)
+	}
+	login, err := StartKeyLogin(profile)
+	if err != nil || login.Refused != "" {
+		t.Fatalf("login with a security key: %+v, %v", login, err)
+	}
+	if answer, err = k.Sign(login, pin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.ConnectKey(profile, login, answer); err != nil {
+		t.Fatal(err)
+	}
+	k.Cancel()
+	if _, err := k.Sign(login, pin); !errors.Is(err, fido.ErrCancelled) {
+		t.Errorf("after the cancel: %v", err)
+	}
 }

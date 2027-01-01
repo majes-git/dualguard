@@ -26,6 +26,7 @@ import java.security.GeneralSecurityException;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import io.github.majesgit.dualguard.core.mobile.KeyAnswer;
 import io.github.majesgit.dualguard.core.mobile.Login;
 import io.github.majesgit.dualguard.core.mobile.Mobile;
 import io.github.majesgit.dualguard.core.mobile.Passkey;
@@ -41,6 +42,7 @@ abstract class TunnelActivity extends Activity {
     private String wanted; // until the user has allowed the VPN
     private String asked; // the profile for which this page has sent a code
     private AlertDialog dialog;
+    private KeyDialog securityKey; // the last one, or null
     private volatile boolean inFront;
     private final CancellationSignal leaving = new CancellationSignal();
 
@@ -88,15 +90,22 @@ abstract class TunnelActivity extends Activity {
         }
     }
 
-    /** The server sends what the key has to sign. */
     private void askForFinger(Profiles.Info info, byte[] key) {
-        String name = info.name();
+        startLogin(info.name(), profile -> Mobile.startLogin(profile, key), login -> sign(info, login));
+    }
+
+    private interface Start {
+        Login login(String profile) throws Exception;
+    }
+
+    /** The server sends what the key has to sign. */
+    private void startLogin(String name, Start start, Consumer<Login> then) {
         TunnelService.prepares(name, true);
         new Thread(() -> {
             Login login = null;
             String error = null;
             try {
-                login = Mobile.startLogin(profiles.read(name), key);
+                login = start.login(profiles.read(name));
             } catch (Exception e) {
                 Log.e("DualGuard", "connecting " + name, e);
                 error = TunnelService.translate(e.getMessage());
@@ -109,7 +118,7 @@ abstract class TunnelActivity extends Activity {
             Login started = login;
             runOnUiThread(() -> {
                 if (!isDestroyed()) {
-                    sign(info, started);
+                    then.accept(started);
                 }
             });
         }).start();
@@ -167,7 +176,39 @@ abstract class TunnelActivity extends Activity {
 
     private void askForCode(String name, String error) {
         askForCode(getString(R.string.code_title, name), R.string.code_text, R.string.login_again, error, code -> login(name, code),
-                () -> usePasskey(name));
+                () -> usePasskey(name), () -> useKey(name));
+    }
+
+    /** Asks for a FIDO2 key like a YubiKey. */
+    private void useKey(String name) {
+        startLogin(name, Mobile::startKeyLogin, login -> {
+            if (!login.getRefused().isEmpty()) {
+                askForCode(name, TunnelService.translate(login.getRefused()));
+                return;
+            }
+            askForKey(R.string.key_use, (key, pin) -> key.sign(login, pin), answer -> {
+                asked = name;
+                TunnelService.connect(this, name, (vpn, profile) -> vpn.connectKey(profile, login, answer));
+            }, error -> askForCode(name, error));
+        });
+    }
+
+    void askForKey(int title, KeyDialog.Use use, Consumer<KeyAnswer> then, Consumer<String> failed) {
+        if (securityKey != null) {
+            securityKey.stop();
+        }
+        securityKey = new KeyDialog(this, title, use, new KeyDialog.Result() {
+            @Override
+            public void answer(KeyAnswer answer) {
+                then.accept(answer);
+            }
+
+            @Override
+            public void failed(String error) {
+                failed.accept(error);
+            }
+        });
+        securityKey.askForPin(null);
     }
 
     /** The server confirms the login on a page in the browser. */
@@ -213,8 +254,8 @@ abstract class TunnelActivity extends Activity {
         }).start();
     }
 
-    /** passkey is null if there is no other way. */
-    void askForCode(String title, int text, int button, String error, Consumer<String> then, Runnable passkey) {
+    /** passkey and key are null if there is no other way. */
+    void askForCode(String title, int text, int button, String error, Consumer<String> then, Runnable passkey, Runnable key) {
         if (dialog != null && dialog.isShowing()) {
             return;
         }
@@ -232,6 +273,15 @@ abstract class TunnelActivity extends Activity {
         if (error != null) {
             TextView problem = Ui.text(this, MainActivity.sentence(error), 14, R.color.bad);
             box.addView(problem, Ui.wide(this, 4));
+        }
+        if (key != null) {
+            Button other = Ui.button(this, R.string.key_use, false, v -> {
+                dialog.dismiss();
+                key.run();
+            });
+            other.setBackground(null);
+            other.setPadding(0, 0, 0, 0);
+            box.addView(other, new LinearLayout.LayoutParams(-2, -2));
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(box)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -335,6 +385,9 @@ abstract class TunnelActivity extends Activity {
     protected void onDestroy() {
         if (dialog != null) {
             dialog.dismiss();
+        }
+        if (securityKey != null) {
+            securityKey.stop();
         }
         leaving.cancel();
         super.onDestroy();
