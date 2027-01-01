@@ -15,6 +15,7 @@ cleanup() {
 	adb shell svc wifi enable || true
 	if ((status)); then shot failed || true; fi
 	if ((status)); then
+		grep -aE -A 30 "FATAL EXCEPTION|WATCHDOG|F/libc|F/DEBUG" "$tmp/everything" | head -200 || true
 		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
 		adb shell "ip addr; ip rule; ip route show table all" | tail -100 || true
 		for s in a b; do echo "--- server $s"; sudo cat "$tmp/$s/log" "$tmp/$s/dns" || true; done
@@ -29,9 +30,14 @@ cleanup() {
 	exit $status
 }
 trap cleanup EXIT
+# Android loses its own log when it crashes as a whole.
+(
+	trap 'kill $!; exit' TERM
+	while :; do adb logcat -v time -T 1 & wait $! || true; sleep 1; done
+) >"$tmp/everything" 2>&1 & log=$!
 
 step() { echo "== $*"; }
-phone_log='DualGuard|Fingerprint|Biometric|GoLog|AndroidRuntime: |Vpn|Destroyed .* sockets on'
+phone_log='DualGuard|Fingerprint|Biometric|GoLog|AndroidRuntime|Vpn|Destroyed .* sockets on'
 fail() { echo "FAILED: $*"; exit 1; }
 server() { # NAME COMMAND...
 	local d=$tmp/$1 ns=an-$1
