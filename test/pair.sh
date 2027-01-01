@@ -46,8 +46,8 @@ crash() { stop $1 KILL; ip -n pair-$1 link del dg0 2>/dev/null || true; }
 has() { grep -q "$2" "$tmp/$1.log"; }
 reach() { client ping -c 1 -W 1 10.77.0.1; }
 use() { client ip route replace 203.0.113.1 dev c$1 src 203.0.113.9; }
-connected() { [[ $(manage $1 status --json) == *'"Name":"'$2'"'*'"Connected":true'* ]]; }
-disconnected() { ! connected $1 $2; }
+logged_in() { [[ $(manage $1 status --json) == *'"Name":"'$2'"'*'"LoggedIn":true'* ]]; }
+logged_out() { ! logged_in $1 $2; }
 known() { [[ $'\n'$(manage $1 user list) == *$'\n'$2$'\t'* ]]; }
 unknown() { ! known $1 $2; }
 code() {
@@ -128,7 +128,7 @@ wait_for 5 "client" grep -q ready "$tmp/client.log"
 used=$(code)
 "$bin/dualguard" up pair --code "$used" >/dev/null
 reach >/dev/null || fail "not reachable"
-wait_for 5 "the other server does not know the session" connected 2 pair
+wait_for 5 "the other server does not know the session" logged_in 2 pair
 wait_for 12 "the other server does not know the traffic" bash -c "$(declare -f on manage); tmp=$tmp bin=$bin; [[ \$(manage 2 status) == *203.0.113.9:* ]]"
 
 step "the client reaches the other server, but both run"
@@ -160,7 +160,7 @@ start 1
 wait_for 10 "it does not start again" has 1 ready
 known 1 alone || fail "a new user is missing after the restart"
 unknown 1 api || fail "a removed user came back"
-wait_for 5 "the session is missing after the restart" connected 1 pair
+wait_for 5 "the session is missing after the restart" logged_in 1 pair
 use 1
 wait_for 90 "no way back" reach
 
@@ -184,27 +184,27 @@ wait_for 90 "no way back" reach
 
 step "a code works on one server only, and a session ends on both"
 "$bin/dualguard" down
-wait_for 5 "the session does not end" disconnected 2 pair
+wait_for 5 "the session does not end" logged_out 2 pair
 use 2
 if out=$("$bin/dualguard" up pair --code "$used" 2>&1); then fail "a used code works on the other server"; fi
 sleep $((31 - $(date +%s) % 30))
 "$bin/dualguard" up pair --code "$(code 1)" >/dev/null
-wait_for 5 "the session is missing" connected 1 pair
+wait_for 5 "the session is missing" logged_in 1 pair
 
 step "biometrics, added on one server and used on the other"
 register() { "$bin/biometric" "$tmp/biometric" register "$(code)"; }
 wait_for 70 "the key is refused" register # the first new code
 for n in 1 2; do wait_for 5 "the key is missing on server $n" grep -q public_key "$tmp/$n/state/biometrics.json"; done
 manage 1 kick pair
-wait_for 5 "the session does not end on the other server" disconnected 2 pair
+wait_for 5 "the session does not end on the other server" logged_out 2 pair
 ended() { "$bin/dualguard" status | grep "State: *login required"; }
 wait_for 5 "the client on the other server does not notice" ended
 use 1
 "$bin/biometric" "$tmp/biometric" up pair
-wait_for 5 "the session is missing" connected 2 pair
+wait_for 5 "the session is missing" logged_in 2 pair
 [[ $(manage 1 user biometrics pair) == *touch_id*"Test Mac"* ]] || fail "the key is not in the list"
 "$bin/dualguard" down
-wait_for 5 "the session does not end" disconnected 2 pair
+wait_for 5 "the session does not end" logged_out 2 pair
 use 2
 
 if [[ -n ${NODE_PATH:-} ]]; then
@@ -230,10 +230,10 @@ step "a reset on one server makes everything invalid on both"
 "$bin/dualguard" down || true
 "$bin/biometric" "$tmp/biometric" up pair
 reach >/dev/null || fail "not reachable"
-wait_for 5 "the session is missing" connected 1 pair
+wait_for 5 "the session is missing" logged_in 1 pair
 manage 1 user reset pair --out reset.dgconf >/dev/null
 for n in 1 2; do
-	disconnected $n pair || fail "the session continues on server $n"
+	logged_out $n pair || fail "the session continues on server $n"
 	! grep -q public_key "$tmp/$n/state/biometrics.json" || fail "server $n still has the biometric key"
 	! grep -qs publicKey "$tmp/$n/state/passkeys.json" || fail "server $n still has the passkey"
 done

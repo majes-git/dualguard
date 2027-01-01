@@ -765,16 +765,17 @@ type UserStatus struct {
 	TOTP          bool
 	Passkeys      int
 	Biometrics    []biometric.Info // keys that can log in without a browser
-	Connected     bool             // of a device: it was there a moment ago
+	LoggedIn      bool             // has a session, never true for a device
+	Connected     bool             // was there a moment ago, by the last handshake
 	Expires       time.Time
 	Endpoint      string
 	LastHandshake time.Time
 	Rx, Tx        uint64
 }
 
-// WireGuard renews the handshake every two minutes while there is traffic, and
-// gives up on old keys after three.
-const deviceTimeout = 200 * time.Second
+// WireGuard renews the handshake every two minutes while there is traffic, which
+// includes the keepalives of the client, and gives up on old keys after three.
+const connectedTimeout = 200 * time.Second
 
 func statusOf(u *conf.User) UserStatus {
 	return UserStatus{
@@ -801,7 +802,7 @@ func (s *Server) Status() ([]UserStatus, error) {
 		}
 		if u.session != nil {
 			peer := stats[u.session.publicKey]
-			st.Connected, st.Expires = true, u.session.expires
+			st.LoggedIn, st.Expires = !u.Device(), u.session.expires
 			st.LastHandshake, st.Rx, st.Tx = peer.LastHandshake, peer.Rx, peer.Tx
 			if other, ok := s.peerStats[u.PublicKey]; ok && time.Since(s.peerSeen) < peerTimeout {
 				st.Rx, st.Tx = st.Rx+other.Rx, st.Tx+other.Tx
@@ -809,9 +810,7 @@ func (s *Server) Status() ([]UserStatus, error) {
 					st.LastHandshake, st.Endpoint, peer = other.LastHandshake, other.Endpoint, wg.Stats{}
 				}
 			}
-			if u.Device() {
-				st.Connected = time.Since(st.LastHandshake) < deviceTimeout
-			}
+			st.Connected = time.Since(st.LastHandshake) < connectedTimeout
 			if peer.Endpoint.IsValid() {
 				st.Endpoint = peer.Endpoint.String()
 				if s.Relay != nil {
