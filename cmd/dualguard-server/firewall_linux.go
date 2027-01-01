@@ -70,13 +70,13 @@ func basicRules(device string, c *conf.Server) string {
 	if len(c.Basic.Allow) == 0 {
 		return ""
 	}
-	_, servers, _ := c.ForBasic()
+	_, servers, _ := c.ForDevices()
 	var dns, sources []netip.Prefix
 	for _, a := range servers {
 		dns = append(dns, netip.PrefixFrom(a, a.BitLen()))
 	}
 	for _, u := range c.Users {
-		if u.Basic {
+		if u.Device() {
 			sources = append(sources, u.Addresses...)
 		}
 	}

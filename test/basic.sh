@@ -1,6 +1,6 @@
 #!/bin/bash
 # Devices in the mode Basic: import with a one-time code, connection without a login,
-# settings from the server, and the restriction with BasicAllow.
+# settings from the server, and the restriction with BasicAllow, also for WireGuard.
 # Run as root: test/basic.sh [BINDIR]. DUALGUARD_USERSPACE=1 selects wireguard-go.
 set -euo pipefail
 export LC_ALL=C # the texts of the client depend on the language
@@ -16,7 +16,7 @@ cleanup() {
 		echo "--- client"; cat "$tmp/client.log" || true
 		ip netns exec ba-server nft list ruleset || true
 	fi
-	for name in ba-phone ba-file ba-strong; do "$bin/dualguard" remove $name &>/dev/null || true; done
+	for name in ba-phone ba-file ba-strong ba-app; do "$bin/dualguard" remove $name &>/dev/null || true; done
 	for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
 	wait || true
 	for ns in ba-client ba-server ba-lan; do ip netns del $ns 2>/dev/null || true; done
@@ -117,6 +117,17 @@ in_client ip route get 10.20.0.16 | grep -q "dev dg1" || fail "the routes of the
 [[ -z $(web 10.20.0.53 80) ]] || fail "the DNS server is reachable on another port"
 [[ -z $(web 10.99.0.1 8000) ]] || fail "the VPN server is reachable"
 reach 10.20.0.16 && fail "another server answers to ping"
+
+step "a device with the WireGuard app gets the same address range and limits"
+server user add ba-app --address auto --wireguard --out app.conf >/dev/null
+grep -q "^Address = 10.99.1.3/32$" app.conf || fail "$(cat app.conf)"
+grep -q "^AllowedIPs = 10.20.0.15/32, 10.20.0.53/32$" app.conf || fail "$(cat app.conf)"
+sed -i 's|^AllowedIPs = .*|AllowedIPs = 10.0.0.0/8|; s|^\[Interface\]$|&\nName = ba-app|' app.conf
+client down
+client import app.conf
+client up ba-app
+[[ $(web 10.20.0.15 80) == 10.20.0.15 ]] || fail "the allowed server is not reachable"
+[[ -z $(web 10.20.0.16 80) ]] || fail "another server is reachable"
 
 step "others are not limited"
 server user add ba-strong --address auto --out strong.dgconf >/dev/null

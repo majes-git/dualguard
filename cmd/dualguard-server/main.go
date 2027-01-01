@@ -341,7 +341,7 @@ SessionLifetime = 12h
 # The clients ask the servers in DNS only for names in these domains, and their own
 # ones for the others. With a full tunnel it has no effect.
 #DNSDomains = corp.example.com, lan
-# For devices in the mode Basic, which have no second factor: a network for their
+# For devices without a second factor (modes Basic and WireGuard): a network for their
 # addresses, the only addresses and networks that they reach through the VPN, and what
 # they get instead of Routes, DNS and DNSDomains. Without BasicAllow, only a firewall
 # can restrict them.
