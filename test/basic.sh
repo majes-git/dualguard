@@ -98,9 +98,9 @@ client import again.dgconf
 step "it connects without a login and has the settings of Basic"
 client up ba-phone
 client status
-client status | grep -q "10.99.1.1" || fail "the address is wrong"
-client status | grep -q "10.20.0.53" || fail "the DNS server is wrong"
-in_client ip route get 10.20.0.15 | grep -q "dev dg1" || fail "no route to the allowed server"
+grep -q "10.99.1.1" <<<"$(client status)" || fail "the address is wrong"
+grep -q "10.20.0.53" <<<"$(client status)" || fail "the DNS server is wrong"
+grep -q "dev dg1" <<<"$(in_client ip route get 10.20.0.15)" || fail "no route to the allowed server"
 server status | grep "^ba-phone .*never (Basic)" || fail "$(server status)"
 
 step "BasicAllow limits it, also if the client has other routes"
@@ -111,7 +111,7 @@ server user add ba-file --address auto --basic --out file.dgconf >/dev/null
 sed -i 's|^#Routes = .*|Routes = 10.0.0.0/8|' file.dgconf
 client import file.dgconf
 client up ba-file
-in_client ip route get 10.20.0.16 | grep -q "dev dg1" || fail "the routes of the profile are not in use"
+grep -q "dev dg1" <<<"$(in_client ip route get 10.20.0.16)" || fail "the routes of the profile are not in use"
 [[ $(web 10.20.0.15 80) == 10.20.0.15 ]] || fail "the allowed server is not reachable"
 [[ -z $(web 10.20.0.16 80) ]] || fail "another server is reachable"
 [[ -z $(web 10.20.0.53 80) ]] || fail "the DNS server is reachable on another port"
