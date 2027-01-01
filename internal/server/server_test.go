@@ -202,26 +202,50 @@ func TestLoginNeedsProfile(t *testing.T) {
 func TestSessionEnds(t *testing.T) {
 	t.Parallel()
 	e := start(t, 42030)
-	connected := func() bool {
+	loggedIn := func() bool {
 		users, err := e.server.Status()
 		if err != nil || len(users) != 1 {
 			t.Fatalf("status: %v, %v", users, err)
 		}
-		return users[0].Connected
+		return users[0].LoggedIn
 	}
 	e.login()
 	e.server.Expire(time.Now().Add(59 * time.Minute))
-	if !connected() {
+	if !loggedIn() {
 		t.Error("session ended too early")
 	}
 	e.server.Expire(time.Now().Add(61 * time.Minute))
-	if connected() {
+	if loggedIn() {
 		t.Error("session did not expire")
 	}
 	var refused *client.ServerError
 	if _, err := client.Login(context.Background(), &e.profile, client.Credential{Code: totp.Code(secret, time.Now().Add(-30*time.Second))}); !errors.As(err, &refused) {
 		t.Errorf("used or older code: %v", err)
 	}
+}
+
+// A session is no proof that the client is still there, only a handshake is.
+func TestConnected(t *testing.T) {
+	t.Parallel()
+	e := start(t, 42230)
+	check := func(when string, loggedIn, connected bool) {
+		t.Helper()
+		users := must(e.server.Status())
+		if u := users[0]; u.LoggedIn != loggedIn || u.Connected != connected {
+			t.Errorf("%s: %+v", when, u)
+		}
+	}
+	check("before the login", false, false)
+	s := e.login()
+	check("after the login", true, false)
+	if _, err := request(e.tunnel(s, s.PresharedKey), s.Service, &proto.Request{Type: proto.TypeRenew}); err != nil {
+		t.Fatal(err)
+	}
+	check("with traffic", true, true)
+	if err := e.server.Kick("alice"); err != nil {
+		t.Fatal(err)
+	}
+	check("after the end", false, false)
 }
 
 func TestSessionsSurviveRestart(t *testing.T) {
@@ -243,7 +267,7 @@ func TestSessionsSurviveRestart(t *testing.T) {
 		if err != nil || len(users) != 1 {
 			t.Fatalf("status: %v, %v", users, err)
 		}
-		return users[0].Connected
+		return users[0].LoggedIn
 	}
 	restart := func() bool {
 		t.Helper()
@@ -694,7 +718,7 @@ func TestForbiddenFactors(t *testing.T) {
 		t.Errorf("passkey: %v", err)
 	}
 	users, err := e.server.Status()
-	if err != nil || len(users[0].Biometrics) != 1 || !users[0].Connected {
+	if err != nil || len(users[0].Biometrics) != 1 || !users[0].LoggedIn {
 		t.Errorf("the key or the session is gone: %+v, %v", users, err)
 	}
 
@@ -839,7 +863,7 @@ func TestReset(t *testing.T) {
 		t.Fatalf("code: %q", got.Error)
 	}
 	keys("after the code", 0)
-	if users := must(e.server.Status()); !users[0].Connected {
+	if users := must(e.server.Status()); !users[0].LoggedIn {
 		t.Error("the session has ended")
 	}
 }
@@ -921,7 +945,7 @@ func TestDisabledUser(t *testing.T) {
 		t.Errorf("login of a disabled user: %v", err)
 	}
 	users, err := e.server.Status()
-	if err != nil || len(users) != 2 || !users[0].Disabled || users[0].Connected || !users[1].Disabled {
+	if err != nil || len(users) != 2 || !users[0].Disabled || users[0].LoggedIn || !users[1].Disabled {
 		t.Errorf("status: %+v, %v", users, err)
 	}
 	if err := e.server.Kick("alice"); !errors.Is(err, server.ErrNotConnected) {
@@ -979,11 +1003,11 @@ func TestWireGuardDevice(t *testing.T) {
 		}
 		return statuses
 	}
-	if st := status(); !st["alice"].Connected || st["phone"].Connected {
+	if st := status(); !st["alice"].LoggedIn || st["phone"].Connected {
 		t.Errorf("after adding the device: %+v", st)
 	}
 	e.server.Expire(time.Now().Add(1000 * time.Hour)) // ends only sessions
-	if status()["alice"].Connected {
+	if status()["alice"].LoggedIn {
 		t.Error("the session of the user continues")
 	}
 
