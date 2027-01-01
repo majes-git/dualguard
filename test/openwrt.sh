@@ -55,7 +55,9 @@ step "OpenWrt from $image"
 remove
 docker network create --subnet $lan.0/24 $box-lan >/dev/null
 docker network create --subnet $wan.0/24 $box-wan >/dev/null
-docker create --name $box --privileged --network $box-lan --ip $lan.2 "$image" /sbin/init >/dev/null
+# with an empty log of the kernel, see openwrt-updates.sh
+docker create --name $box --privileged --network $box-lan --ip $lan.2 "$image" \
+	sh -c 'mkfifo /root/kmsg; exec 9<>/root/kmsg; mount --bind /root/kmsg /proc/kmsg; exec /sbin/init' >/dev/null
 docker network connect --ip $wan.2 $box-wan $box
 docker start $box >/dev/null
 wait_for router ubus call service list '{"name": "uhttpd"}'
