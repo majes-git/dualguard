@@ -28,8 +28,7 @@ cleanup() {
 	exit $status
 }
 trap cleanup EXIT
-# On GitHub, procd sometimes stops to answer, and then even logread waits for ever. This looks
-# from outside what every process of the router is waiting for.
+# What every process of the router is waiting for, seen from outside, in case none of them answers.
 processes() {
 	local pid
 	docker top $box -eo pid,ppid,stat,etime,args
@@ -52,8 +51,10 @@ version() { router apk query --installed --fields version --format json "$1" | p
 serve() { rm -rf "$tmp/web/dualguard/openwrt"; cp -r "$tmp/$1" "$tmp/web/dualguard/openwrt"; }
 start() { # [BACKUP]: a router with the original image, like after sysupgrade
 	docker rm -f $box >/dev/null 2>&1 || true
+	# There is only one log of the kernel for all containers and the computer itself. If two programs
+	# read it, logd can wait for ever, and then every program that logs something, so it gets an empty one.
 	docker create --name $box --privileged --network $box --ip $net.2 "$image" \
-		sh -c 'umount /etc/hosts; [ ! -e /root/backup.tgz ] || tar -C / -xzf /root/backup.tgz; echo '$web/base/packages.adb' >/etc/apk/repositories.d/distfeeds.list; exec /sbin/init' >/dev/null
+		sh -c 'mkfifo /root/kmsg; exec 9<>/root/kmsg; mount --bind /root/kmsg /proc/kmsg; umount /etc/hosts; [ ! -e /root/backup.tgz ] || tar -C / -xzf /root/backup.tgz; echo '$web/base/packages.adb' >/etc/apk/repositories.d/distfeeds.list; exec /sbin/init' >/dev/null
 	docker cp -q "$tmp/base.pem" $box:/etc/apk/keys/openwrt-test.pem
 	[[ -z ${1:-} ]] || docker cp -q "$1" $box:/root/backup.tgz
 	docker start $box >/dev/null
