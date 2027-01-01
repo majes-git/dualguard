@@ -101,7 +101,7 @@ router sh -c '! grep -s dualguard /etc/crontabs/root' || fail "updates are on by
 router reload_config # the first call only notes the state
 router sh -c 'echo "7 7 * * * other" >>/etc/crontabs/root; uci set dualguard-updates.updates.auto=1; uci set dualguard-updates.updates.time=03:05; uci commit dualguard-updates; reload_config'
 wait_for router grep -qx '5 3 \* \* \* /usr/libexec/dualguard-updates update' /etc/crontabs/root
-router pgrep crond >/dev/null || fail "cron does not run"
+wait_for router pgrep crond # the restart comes after the new line
 router grep -q "7 7" /etc/crontabs/root || fail "other lines of the crontab are gone"
 router /usr/libexec/dualguard-updates update
 grep -q "no newer version" <<<"$(router logread)" || fail "an update without a new version"
