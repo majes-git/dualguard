@@ -10,7 +10,7 @@ cleanup() {
 	status=$?
 	adb logcat -d -v time >"$tmp/logcat" || true
 	if ((status)); then
-		grep -E "DualGuard|GoLog|AndroidRuntime|Vpn|$app" "$tmp/logcat" | tail -150 || true
+		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
 		adb shell "ip addr; ip rule; ip route show table all" | tail -100 || true
 		for s in a b; do echo "--- server $s"; sudo cat "$tmp/$s/log" "$tmp/$s/dns" || true; done
 	fi
@@ -25,6 +25,7 @@ cleanup() {
 trap cleanup EXIT
 
 step() { echo "== $*"; }
+phone_log='DualGuard|GoLog|AndroidRuntime: |Vpn'
 fail() { echo "FAILED: $*"; exit 1; }
 server() { # NAME COMMAND...
 	local d=$tmp/$1 ns=an-$1
@@ -59,12 +60,12 @@ for s in a b; do
 	n=$((n + 1))
 	mkdir "$tmp/$s"
 	sudo ip netns add an-$s
-	sudo ip link add an-$s type veth peer name up netns an-$s
+	sudo ip link add an-$s type veth peer name w0 netns an-$s
 	sudo ip addr add 203.0.113.$((n * 8 + 1))/29 dev an-$s
 	sudo ip link set an-$s up
-	sudo ip -n an-$s addr add 203.0.113.$((n * 8 + 2))/29 dev up
+	sudo ip -n an-$s addr add 203.0.113.$((n * 8 + 2))/29 dev w0
 	sudo ip -n an-$s addr add 10.$n.0.53/32 dev lo
-	for d in lo up; do sudo ip -n an-$s link set $d up; done
+	for d in lo w0; do sudo ip -n an-$s link set $d up; done
 	sudo ip -n an-$s route add default via 203.0.113.$((n * 8 + 1))
 	server $s init --endpoint 203.0.113.$((n * 8 + 2)) --address 10.99.0.1/24 --routes 10.$n.0.0/24 >/dev/null
 	sudo sed -i "s|^\[Server\]$|&\nBasicDNS = 10.$n.0.53\nBasicDNSDomains = $s.example|" "$tmp/$s/conf"
@@ -74,6 +75,10 @@ for s in a b; do
 done
 server a user add phone-a --address auto --basic --code --out "$tmp/a/phone" >/dev/null
 server b user add phone-b --address auto --basic --out "$tmp/b/phone" >/dev/null
+
+step "the phone has a network"
+for _ in {1..60}; do phone "ping -c 1 -W 1 203.0.113.10" | grep -q "1 received" && break; sleep 1; done
+phone "ping -c 1 -W 1 203.0.113.10" | grep -q "1 received" || fail "the phone does not reach server a"
 
 step "install the app, import a one-time code and a profile"
 adb logcat -c || true
