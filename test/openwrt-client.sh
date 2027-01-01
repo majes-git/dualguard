@@ -201,7 +201,7 @@ step "a key in the hardware"
 wait_for 20 status 'len(v["hardware"]["devices"] or [])' 1
 rpc status | field 'v["hardware"]'
 key=$(rpc status | field 'v["hardware"]["devices"][0]["id"]')
-request "{\"command\": \"generate_hardware\", \"hardware\": \"$key\"}" | field 'v.get("error")' | grep -qx None || fail "no key"
+grep -qx None <<<"$(request "{\"command\": \"generate_hardware\", \"hardware\": \"$key\"}" | field 'v.get("error")')" || fail "no key"
 wait_for 30 status 'v["hardware"]["devices"][0].get("ready")'
 rpc status | field 'v["hardware"]'
 router dualguard hardware-key

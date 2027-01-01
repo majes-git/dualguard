@@ -36,8 +36,8 @@ move() { # MAC of the router
 	ip -n od-client link set w0 up
 	ip -n od-client route replace default via 203.0.113.1
 }
-connected() { client status | grep -q "od-phone" && ip netns exec od-client ping -c 1 -W 2 10.99.0.1 >/dev/null; }
-disconnected() { client status | grep -q "State: *disconnected"; }
+connected() { grep -q "od-phone" <<<"$(client status)" && ip netns exec od-client ping -c 1 -W 2 10.99.0.1 >/dev/null; }
+disconnected() { grep -q "State: *disconnected" <<<"$(client status)"; }
 within() { # SECONDS COMMAND...
 	local end=$((SECONDS + $1)); shift
 	until "$@"; do ((SECONDS < end)) || return 1; sleep 1; done
@@ -66,7 +66,7 @@ client on-demand od-user && fail "accepted"
 step "nothing happens in the network where the user turns it on, or trusts it"
 client on-demand od-phone | tee on; grep -q "203.0.113.1 (not trusted)" on || fail "wrong network"
 sleep 12; connected && fail "connected too early"
-client trust office | grep -q "Trusted: office (router 203.0.113.1 $office)" || fail "not trusted"
+grep -q "Trusted: office (router 203.0.113.1 $office)" <<<"$(client trust office)" || fail "not trusted"
 
 step "connects in another network, and disconnects in the office"
 move $hotel
@@ -100,8 +100,8 @@ within 40 connected || fail "not connected at the station"
 
 step "connects only in selected networks"
 client down
-client on-demand od-phone --selected | grep -q "(not selected)" || fail "wrong mode"
-client select station | grep -q "Selected: station (router 203.0.113.1 $station)" || fail "not selected"
+grep -q "(not selected)" <<<"$(client on-demand od-phone --selected)" || fail "wrong mode"
+grep -q "Selected: station (router 203.0.113.1 $station)" <<<"$(client select station)" || fail "not selected"
 move $hotel; sleep 8; connected && fail "connected in a network that was not selected"
 move $station
 within 40 connected || fail "not connected in the selected network"
@@ -110,7 +110,7 @@ within 20 disconnected || fail "still connected outside of the selected network"
 client forget station >/dev/null
 
 step "on demand is off"
-client on-demand off | grep -q "On demand: off" || fail "not off"
+grep -q "On demand: off" <<<"$(client on-demand off)" || fail "not off"
 client down
 move $hotel; sleep 8; connected && fail "connected although it is off"
 step "passed"
