@@ -140,7 +140,7 @@ func command(name string, args []string) error {
 	case "init":
 		return initialize(args)
 	case "run":
-		return serve()
+		return run()
 	case "user":
 		if len(args) == 1 && args[0] == "list" {
 			c, err := load()

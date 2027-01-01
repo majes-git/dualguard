@@ -416,6 +416,15 @@ in_two test ! -e /etc/dualguard/server.conf || fail "the second node has made ne
 in_two dualguard-server check >"$tmp/check" 2>&1 && fail "check passed while the server waits"
 grep -q "waiting for the other server" "$tmp/check" || { cat "$tmp/check"; fail "check does not show why it waits"; }
 unchanged $two
+waiting=$(in_two systemctl show -p MainPID --value dualguard-server)
+# The SSR does this every few seconds while monitoring says down.
+in_two $scripts/host/dualguard/reinit --kni-interface=dualguard --kni-ip=169.254.141.10 --kni-prefix-length=30 --kni-gateway=169.254.141.9 --namespace=dualguard:7
+sleep 1
+[[ $(in_two systemctl show -p MainPID --value dualguard-server) == "$waiting" ]] || fail "the SSR restarts a server that waits"
+for _ in {1..40}; do in_two dualguard-server status >/dev/null 2>&1 && break; sleep 1; done
+in_two dualguard-server status >/dev/null || fail "the second node does not start alone"
+[[ $(in_two $scripts/host/dualguard/monitoring) == up ]] || fail "the second node is down without the first one"
+unchanged $two
 # The first node has the addresses from its installation.
 in_one sh -c 'cat >/etc/128technology/global.init' <<<'{"init": {"control": {"node0": {"host": "'$(address $one)'"}, "node1": {"host": "'$(address $two)'"}}}}'
 commit $one "$(config "$(advanced Other)" "$(node node0 router), $(node node1 other)")" >/dev/null

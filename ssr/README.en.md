@@ -4,7 +4,7 @@
 
 The plugin `128T-dualguard` runs the DualGuard server on Session Smart Routers (SSR). You configure it on the conductor like any other part of the router. The conductor then creates the interface, services and service routes, and installs the server on the router.
 
-**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, the failure of a node and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. The plugin has not run on a real HA router yet.
+**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, the failure of a node and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. It also runs on a real HA router.
 
 ## Setup
 
@@ -190,7 +190,8 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 - Your own files for `tls-cert` and `tls-key` must be the same on both nodes. The servers recognize each other by the key of the certificate. So replace the key on both shortly after one another.
 - The nodes reach each other through the interface that they also use otherwise (`forwarding false`, type `fabric` or `shared`), on TCP port 8446. The plugin opens the port in firewalld for the other node.
-- At the first setup, each node waits for the other one before there are new keys. The state is `starting` until then.
+- At its first start, a node without a configuration waits up to 30 seconds for the other one, which may already have keys and users. The state is `starting` until then. If the other one cannot be reached, the node starts alone with new keys. With a configuration, it always starts at once.
+- If both nodes have started alone, they synchronize as soon as they reach each other. The keys come from the node that already has users, and the other one restarts once for that. So add users on one node only until then. If both already have their own users, they go on separately, and `dualguard-check` explains how to take over one of them.
 - A new or replaced node gets everything from the other one.
 - After `user reset`, the old credentials stop working on both nodes at once. If the nodes are disconnected, the other one still accepts them until the connection is back.
 

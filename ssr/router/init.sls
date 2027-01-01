@@ -167,7 +167,7 @@ dualguard settings:
 
 {% if pair %}
 # The nodes exchange all changes. Without server.conf, a node gets it from the
-# other one, or both agree on new keys.
+# other one. If that does not answer, it makes new keys.
 {% set other = addresses[1] | string %}
 {% set rule = 'rule family="ipv%d" source address="%s" port port="%d" protocol="tcp" accept' % (6 if ":" in other else 4, other, peer_port) %}
 dualguard firewall:

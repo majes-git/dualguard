@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -22,6 +23,21 @@ import (
 	"github.com/majes-git/dualguard/internal/server"
 	"github.com/majes-git/dualguard/internal/wg"
 )
+
+// errRestart means that the program has to start again with its new keys.
+var errRestart = errors.New("the server has new keys")
+
+func run() error {
+	err := serve()
+	if !errors.Is(err, errRestart) {
+		return err
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, os.Args, os.Environ())
+}
 
 func sh(args ...string) error {
 	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
@@ -178,6 +194,7 @@ func serve() error {
 		s.OnChange(pair.notice)
 		d.changed, d.peer = pair.changed, pair.state
 		pair.running.Store(&running{d, s, passkeys, biometrics})
+		pair.otherKeys(c) // the other server may have sent them since load
 		pair.notice()
 		go pair.run()
 	}
@@ -224,6 +241,10 @@ func serve() error {
 		}
 	}()
 
+	var restart chan struct{}
+	if pair != nil {
+		restart = pair.restart
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	tick := time.NewTicker(time.Second)
@@ -232,6 +253,11 @@ func serve() error {
 		select {
 		case now := <-tick.C:
 			s.Expire(now)
+		case <-restart:
+			log.Print("starting again with the keys of the other server")
+			pair.exchanging.Lock()             // until the result is stored
+			time.Sleep(200 * time.Millisecond) // until the answer is on its way
+			return errRestart
 		case sig := <-signals:
 			if sig != syscall.SIGHUP {
 				log.Print("stopping")

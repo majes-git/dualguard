@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,6 +40,8 @@ type link struct {
 	tls    *tls.Config // for both directions
 	client *http.Client
 	wake   chan struct{}
+	// The running server has to start again, because it has got other keys.
+	restart chan struct{}
 
 	exchanging sync.Mutex
 	up         atomic.Bool
@@ -59,6 +62,7 @@ type running struct {
 const (
 	exchangeInterval = 5 * time.Second
 	peerTimeout      = 3 * time.Second
+	aloneAfter       = 30 * time.Second // without an answer at the first start
 )
 
 // pairFiles is what both servers have on disk.
@@ -84,6 +88,14 @@ type redeemRequest struct {
 
 func basePath() string { return filepath.Join(stateDir, "pair.json") }
 
+// alonePath is a file that exists while this server has keys that it has made
+// without the other one. What the other one remembers as the base then does not
+// belong to this configuration.
+func alonePath() string { return filepath.Join(stateDir, "alone") }
+
+// waitingPath has the process ID of a server that waits for the other one.
+func waitingPath() string { return filepath.Join(runtimeDir, "waiting") }
+
 // startLink returns nil without a [Peer] section in local.conf.
 func startLink() (*link, error) {
 	local, err := os.ReadFile(localPath())
@@ -99,7 +111,7 @@ func startLink() (*link, error) {
 	if peer == nil {
 		return nil, nil
 	}
-	l := &link{peer: peer, leader: peer.Listen.Compare(peer.Address) < 0, wake: make(chan struct{}, 1)}
+	l := &link{peer: peer, leader: peer.Listen.Compare(peer.Address) < 0, wake: make(chan struct{}, 1), restart: make(chan struct{}, 1)}
 	files := &certificateFiles{certificate: peer.TLS[0], key: peer.TLS[1]}
 	if _, err := files.get(nil); err != nil {
 		return nil, err
@@ -246,7 +258,7 @@ func (l *link) report(err error) {
 
 func (l *link) state() *peerState {
 	s := &peerState{Address: l.peer.Address.String(), Up: l.up.Load()}
-	if text := l.reported.Load(); text != nil && !s.Up {
+	if text := l.reported.Load(); text != nil {
 		s.Error = *text
 	}
 	return s
@@ -386,7 +398,7 @@ func (l *link) exchange() error {
 	if answer.Files.Config == "" {
 		return nil
 	}
-	if _, err := l.apply(mine, &answer); err != nil {
+	if _, err := l.apply(mine, &answer, base == nil); err != nil {
 		return err
 	}
 	data, err := json.Marshal(answer.Files)
@@ -402,7 +414,7 @@ func (l *link) receive(req *exchange) (*exchange, error) {
 	if l.leader {
 		return nil, errors.New("both servers have the same role")
 	}
-	files, err := l.apply(req.Base, req)
+	files, err := l.apply(req.Base, req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -451,16 +463,25 @@ func compactAll(values map[string]json.RawMessage, err error) error {
 	return err
 }
 
-// apply merges what the other server has changed since base.
-func (l *link) apply(base *pairFiles, other *exchange) (*pairFiles, error) {
+// apply merges what the other server has changed since base. In the first exchange,
+// this server can get the keys of the other one.
+func (l *link) apply(base *pairFiles, other *exchange, first bool) (*pairFiles, error) {
 	if base == nil {
 		base = &pairFiles{}
 	}
+	alone := exists(alonePath())
+	if alone && !l.leader { // the leader has no base then
+		base = &pairFiles{}
+	}
+	first = first || base.Config == ""
 	files, changed, err := l.applyFiles(base, &other.Files)
 	if err != nil {
 		return nil, err
 	}
 	if run := l.running.Load(); run != nil {
+		if first && changed && l.otherKeys(run.daemon.config.Load()) {
+			return files, nil
+		}
 		if changed {
 			if err := run.daemon.apply(); err != nil {
 				return nil, err
@@ -472,6 +493,26 @@ func (l *link) apply(base *pairFiles, other *exchange) (*pairFiles, error) {
 		l.traffic.Store(&other.Stats)
 	}
 	return files, nil
+}
+
+// otherKeys reports whether the configuration has other keys than the running
+// server c, and starts the server again in this case. Nobody can have a session
+// with the old keys, because only a server without users takes over others.
+func (l *link) otherKeys(c *conf.Server) bool {
+	next, err := load()
+	if err != nil || next.PrivateKey == c.PrivateKey && next.TunnelKey == c.TunnelKey {
+		return false
+	}
+	select {
+	case l.restart <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func (l *link) applyFiles(base, other *pairFiles) (files *pairFiles, changed bool, err error) {
@@ -525,6 +566,9 @@ func (l *link) applyFiles(base, other *pairFiles) (files *pairFiles, changed boo
 	} else {
 		err = writeMap(biometricsPath(), mergeBiometrics(files.Biometrics))
 	}
+	if err == nil {
+		os.Remove(alonePath()) // from now on, the base fits
+	}
 	return files, changed, err
 }
 
@@ -539,20 +583,41 @@ func writeMap(path string, values map[string]json.RawMessage) error {
 	return err
 }
 
+// create makes new keys. alone means that the other server does not know about it.
+func (l *link) create(alone bool) error {
+	if l.peer.Endpoint == "" {
+		return errors.New("Endpoint is missing in the local settings")
+	}
+	unlock, err := lockConfig() // the other server can appear at this moment
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if exists(configPath) {
+		return nil
+	}
+	if alone {
+		if err := os.Remove(basePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, err := replace(alonePath(), nil); err != nil {
+			return err
+		}
+	}
+	return initialize([]string{"--endpoint", l.peer.Endpoint})
+}
+
 // prepare makes sure that there is a configuration before the server starts,
 // and that both have the same one.
 func (l *link) prepare() error {
-	exists := func() bool { _, err := os.Stat(configPath); return err == nil }
-	for first := true; !exists(); first = false {
+	answered := time.Now()
+	for first := true; !exists(configPath); first = false {
 		err := error(nil)
 		if l.leader {
 			// Without an answer, the other server may have keys that the
 			// profiles of the users need.
-			if err = l.exchange(); err == nil && !exists() {
-				if l.peer.Endpoint == "" {
-					return errors.New("Endpoint is missing in the local settings")
-				}
-				if err := initialize([]string{"--endpoint", l.peer.Endpoint}); err != nil {
+			if err = l.exchange(); err == nil && !exists(configPath) {
+				if err := l.create(false); err != nil {
 					return err
 				}
 				break
@@ -561,12 +626,31 @@ func (l *link) prepare() error {
 			err = l.call("/v1/notify", struct{}{}, &struct{}{})
 		}
 		l.report(err)
-		if first && !exists() {
-			log.Print("waiting for the other server, because there is no configuration here yet")
+		if exists(configPath) {
+			break
 		}
-		if !exists() {
-			time.Sleep(time.Second)
+		if first {
+			log.Printf("waiting for the other server for up to %.0f seconds, because there is no configuration here yet", aloneAfter.Seconds())
+			if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(waitingPath(), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+				return err
+			}
+			defer os.Remove(waitingPath())
 		}
+		// A server that answers will send its configuration, or needs the right
+		// certificate. Clients are better off with that one.
+		if l.up.Load() || errors.Is(err, errDifferentKey) {
+			answered = time.Now()
+		} else if time.Since(answered) >= aloneAfter {
+			log.Print("the other server does not answer, so this one starts alone with new keys")
+			if err := l.create(true); err != nil {
+				return err
+			}
+			break
+		}
+		time.Sleep(time.Second)
 	}
 	// Clients continue with the other server, so both need the same key.
 	if err := changeConfig(func(data []byte) ([]byte, error) {

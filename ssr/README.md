@@ -4,7 +4,7 @@
 
 Das Plugin `128T-dualguard` betreibt den DualGuard-Server auf Session Smart Routern (SSR). Du konfigurierst ihn auf dem Conductor wie jeden anderen Teil des Routers. Der Conductor legt dann Interface, Services und Service-Routen an und installiert den Server auf dem Router.
 
-**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, der Ausfall eines Nodes und das Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten HA-Router lief das Plugin noch nicht.
+**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, der Ausfall eines Nodes und das Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten HA-Router läuft das Plugin ebenfalls.
 
 ## Einrichtung
 
@@ -190,7 +190,8 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 
 - Eigene Dateien für `tls-cert` und `tls-key` müssen auf beiden Nodes gleich sein. Die Server erkennen einander am Schlüssel des Zertifikats. Tausche den Schlüssel deshalb auf beiden kurz nacheinander.
 - Die Nodes erreichen sich über das Interface, über das sie auch sonst miteinander sprechen (`forwarding false`, Typ `fabric` oder `shared`), auf TCP-Port 8446. In firewalld gibt das Plugin den Port für den anderen Node frei.
-- Bei der ersten Einrichtung wartet jeder Node auf den anderen, bevor es neue Schlüssel gibt. So lange ist der Zustand `starting`.
+- Ein Node ohne Konfiguration wartet beim ersten Start bis zu 30 Sekunden auf den anderen, weil dieser schon Schlüssel und Benutzer haben kann. So lange ist der Zustand `starting`. Ist der andere nicht erreichbar, startet der Node allein mit neuen Schlüsseln. Mit einer Konfiguration startet er immer sofort.
+- Sind beide Nodes allein gestartet, gleichen sie sich ab, sobald sie sich erreichen. Die Schlüssel kommen von dem Node, der schon Benutzer hat, der andere startet dafür einmal neu. Lege Benutzer deshalb zuerst nur auf einem Node an. Haben beide schon eigene Benutzer, laufen sie getrennt weiter, und `dualguard-check` erklärt, wie du einen davon übernimmst.
 - Ein neuer oder ausgetauschter Node bekommt alles vom anderen.
 - Nach `user reset` gelten die alten Zugangsdaten auf beiden Nodes sofort nicht mehr. Haben die Nodes gerade keine Verbindung, nimmt der andere sie noch an, bis die Verbindung wieder steht.
 

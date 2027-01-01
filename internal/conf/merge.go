@@ -101,10 +101,15 @@ func Merge(base, mine, theirs []byte) ([]byte, error) {
 	}
 	if b[server] == nil && m[server].keys["privatekey"] != t[server].keys["privatekey"] {
 		// They have never met. Profiles only work with the key they were made for.
-		switch mineUsed, theirsUsed := hasUsers(m), hasUsers(t); {
-		case mineUsed && theirsUsed:
+		mineUsed, theirsUsed := hasUsers(m), hasUsers(t)
+		if mineUsed && theirsUsed {
 			return nil, ErrDifferentServers
-		case theirsUsed || !mineUsed && m[server].order(t[server]) < 0:
+		}
+		// Without users, the one with tokens or a password for the management UI.
+		if mineUsed == theirsUsed {
+			mineUsed, theirsUsed = len(m) > 1, len(t) > 1
+		}
+		if theirsUsed && !mineUsed || mineUsed == theirsUsed && m[server].order(t[server]) < 0 {
 			return theirs, nil
 		}
 		return mine, nil
