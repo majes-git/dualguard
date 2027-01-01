@@ -76,7 +76,7 @@ sed -i 's/^#Fallback.*/Fallback = yes/; s/^SessionLifetime.*/&\nWebListen = 127.
 (cd "$tmp" && DUALGUARD_SOCKET=$tmp/none "$cli" user add tls --address auto >/dev/null)
 "$client" import "$tmp/tls.dgconf"
 "$lan" forward "$uplink" 127.0.0.1 "$tmp" & forwarder=$!
-uses() { "$client" status | grep -qF "$1"; }
+uses() { grep -qF "$1" <<<"$("$client" status)"; }
 wait_for() { # SECONDS COMMAND...
 	local end=$((SECONDS + $1))
 	shift

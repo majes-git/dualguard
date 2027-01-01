@@ -189,8 +189,8 @@ server a user add phone-a --address auto --basic --code --out "$tmp/a/phone" >/d
 server b user add phone-b --address auto --basic --out "$tmp/b/phone" >/dev/null
 
 step "the phone has a network"
-for _ in {1..60}; do phone "ping -c 1 -W 1 203.0.113.10" | grep -q "1 received" && break; sleep 1; done
-phone "ping -c 1 -W 1 203.0.113.10" | grep -q "1 received" || fail "the phone does not reach server a"
+for _ in {1..60}; do grep -q "1 received" <<<"$(phone "ping -c 1 -W 1 203.0.113.10")" && break; sleep 1; done
+grep -q "1 received" <<<"$(phone "ping -c 1 -W 1 203.0.113.10")" || fail "the phone does not reach server a"
 
 step "install the app, import a one-time code and a profile"
 adb logcat -c || true
@@ -223,8 +223,8 @@ start --es connect phone-b
 logged "connected phone-b"
 expect "b sees 10.99.0.2" web 10.2.0.53
 expect "a sees 10.99.0.2" web 10.1.0.53
-phone "ping -c 2 -W 2 10.1.0.53" | grep -q "2 received" || fail "no ping through the first tunnel"
-phone "ping -c 2 -W 2 10.2.0.53" | grep -q "2 received" || fail "no ping through the second tunnel"
+grep -q "2 received" <<<"$(phone "ping -c 2 -W 2 10.1.0.53")" || fail "no ping through the first tunnel"
+grep -q "2 received" <<<"$(phone "ping -c 2 -W 2 10.2.0.53")" || fail "no ping through the second tunnel"
 
 step "each DNS server gets only the names in its domain"
 expect 10.1.0.53 address mail.a.example
@@ -433,6 +433,6 @@ step "without a tunnel, nothing is left"
 start --es disconnect phone-a
 logged "disconnected phone-a"
 sleep 2
-phone ip addr | grep -q "198.18.53.1" && fail "the interface is still there"
-adb logcat -d | grep -q "FATAL EXCEPTION" && fail "the app has crashed"
+grep -q "198.18.53.1" <<<"$(phone ip addr)" && fail "the interface is still there"
+grep -q "FATAL EXCEPTION" <<<"$(adb logcat -d)" && fail "the app has crashed"
 step "passed"
