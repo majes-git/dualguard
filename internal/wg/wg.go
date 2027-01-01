@@ -81,6 +81,11 @@ func NewUserspace(name string, mtu int) (Device, error) {
 	return &userspace{name, device.NewDevice(t, conn.NewDefaultBind(), logger(name))}, nil
 }
 
+// NewWithTUN serves an interface that somebody else has created. Close closes it.
+func NewWithTUN(name string, t tun.Device) Device {
+	return &userspace{name, device.NewDevice(t, conn.NewDefaultBind(), logger(name))}
+}
+
 func (u *userspace) Name() string { return u.name }
 func (u *userspace) Kind() string { return "wireguard-go" }
 func (u *userspace) Close() error { u.dev.Close(); return nil }
