@@ -104,7 +104,7 @@ wait_for router grep -qx '5 3 \* \* \* /usr/libexec/dualguard-updates update' /e
 router pgrep crond >/dev/null || fail "cron does not run"
 router grep -q "7 7" /etc/crontabs/root || fail "other lines of the crontab are gone"
 router /usr/libexec/dualguard-updates update
-router logread | grep "no newer version" >/dev/null || fail "an update without a new version"
+grep -q "no newer version" <<<"$(router logread)" || fail "an update without a new version"
 serve foreign
 router /usr/libexec/dualguard-updates update || true
 [[ $(version dualguard-server) == "$first" ]] || fail "an update with a foreign key was installed"
@@ -137,15 +137,15 @@ wait_for router sh -c 'logread | grep "still missing.* luci-app-dualguard"'
 # another upgrade before the packages are back must not lose anything
 router sysupgrade -b /root/backup.tgz
 docker cp -q $box:/root/backup.tgz "$tmp/backup.tgz"
-tar -xzOf "$tmp/backup.tgz" etc/dualguard-updates/packages | grep -qx luci-app-dualguard || fail "the second upgrade forgets the packages"
-tar -tzf "$tmp/backup.tgz" | grep -qx etc/dualguard/server.conf || fail "the second upgrade forgets the users"
+grep -qx luci-app-dualguard <<<"$(tar -xzOf "$tmp/backup.tgz" etc/dualguard-updates/packages)" || fail "the second upgrade forgets the packages"
+grep -qx etc/dualguard/server.conf <<<"$(tar -tzf "$tmp/backup.tgz")" || fail "the second upgrade forgets the users"
 start "$tmp/backup.tgz"
 mv "$tmp/web/away" "$tmp/web/dualguard/openwrt"
 wait_for router sh -c 'logread | grep "all packages are installed"'
 for package in $packages; do [[ $(version $package) == "$second" ]] || fail "$package is missing"; done
 wait_for router dualguard-server status
-router dualguard-server user list | grep -q max-laptop || fail "the user is gone"
-router uci show firewall | grep -q "firewall.dualguard=zone" || fail "the zone is gone"
+grep -q max-laptop <<<"$(router dualguard-server user list)" || fail "the user is gone"
+grep -q "firewall.dualguard=zone" <<<"$(router uci show firewall)" || fail "the zone is gone"
 router sh -c 'find /etc /lib /usr -name "*.apk-new" | grep . && exit 1; true' || fail "conflicts between old and new files"
 router test ! -e /etc/dualguard-updates/pending || fail "the restore does not end"
 router grep -q '^5 3' /etc/crontabs/root || fail "automatic updates are off after the upgrade"
