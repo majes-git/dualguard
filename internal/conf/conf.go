@@ -232,6 +232,7 @@ const (
 	Passkey      = "passkey"
 	TouchID      = "touch_id"
 	WindowsHello = "windows_hello"
+	Android      = "android_biometrics" // fingerprint or face
 	SecurityKey  = "security_key"
 	// HardwareKey signs without a person, see package hwkey. It is for computers like
 	// routers, so only Allow of a user permits it.
@@ -240,7 +241,7 @@ const (
 
 // Factors are the second factors that can be forbidden. TOTP cannot, because
 // setting up the others takes a code.
-var Factors = []string{Passkey, TouchID, WindowsHello, SecurityKey, HardwareKey}
+var Factors = []string{Passkey, TouchID, WindowsHello, Android, SecurityKey, HardwareKey}
 
 // ParseFactor checks the name of a second factor.
 func ParseFactor(s string) (string, error) {

@@ -28,7 +28,7 @@ cleanup() {
 trap cleanup EXIT
 
 step() { echo "== $*"; }
-phone_log='DualGuard|GoLog|AndroidRuntime: |Vpn|Destroyed .* sockets on'
+phone_log='DualGuard|Fingerprint|Biometric|GoLog|AndroidRuntime: |Vpn|Destroyed .* sockets on'
 fail() { echo "FAILED: $*"; exit 1; }
 server() { # NAME COMMAND...
 	local d=$tmp/$1 ns=an-$1
@@ -99,6 +99,44 @@ code() { # TOTP_URL STEPS
 	pos = mac[-1] & 15
 	print("%06d" % ((struct.unpack(">I", mac[pos:pos + 4])[0] & 0x7fffffff) % 10**6))
 	PY_
+}
+
+last=0
+# new_code TOTP_URL: sets code to one that the server has not seen, which can take a minute
+new_code() {
+	while (($(date +%s) / 30 < last)); do sleep 1; done
+	code=$(code "$1" 1)
+	last=$(($(date +%s) / 30 + 1))
+}
+finger() { adb emu finger touch "${1:-1}" >/dev/null; sleep 0.3; adb emu finger remove >/dev/null; }
+# enroll: a fingerprint in the settings of Android, whose pages differ between the versions
+enroll() {
+	local where b
+	phone locksettings set-pin 1234 >/dev/null
+	phone am start -a android.settings.FINGERPRINT_ENROLL >/dev/null
+	for _ in {1..60}; do
+		phone dumpsys fingerprint >"$tmp/fingerprint"
+		where=
+		for b in "I agree" Agree Next More Start Continue Done Skip "No thanks"; do
+			where=$(at "$b" 2>/dev/null || true)
+			[[ $where ]] && break
+		done
+		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $b == Done || $b == Skip ]]; then
+			phone input keyevent HOME
+			return
+		elif grep -q 'password="true"' "$tmp/ui.xml"; then
+			phone input text 1234
+			phone input keyevent ENTER
+			sleep 2
+		elif [[ $where ]]; then
+			phone input tap $where
+			sleep 1
+		else
+			finger
+		fi
+	done
+	cat "$tmp/ui.xml" "$tmp/fingerprint"
+	fail "Android has no fingerprint"
 }
 
 step "two servers with a network each, and the same address for the phone"
@@ -224,6 +262,56 @@ expect "b sees 10.99.0.3" web 10.2.0.53
 notified && fail "the notification is still there"
 start --es disconnect phone-s
 logged "disconnected phone-s"
+
+step "a fingerprint instead of the code"
+last=$(($(date +%s) / 30 + 1))
+phone svc power stayon true
+enroll
+start
+start --es connect phone-s
+tap "Code from the authenticator app"
+new_code "$url"
+phone input text "$code"
+tap "Log in"
+logged "connected phone-s" 2
+phone input tap $(at phone-s | awk '{print 200, $2}')
+tap "Fingerprint or face"
+tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
+new_code "$url"
+phone input text "$code"
+tap "Set up"
+logged "added a fingerprint for phone-s"
+sleep 1
+shot fingerprint-on
+server b user biometrics phone-s | tee "$tmp/keys"
+grep -q android_biometrics "$tmp/keys" || fail "the server has no key"
+tap "Disconnect"
+logged ": disconnected phone-s" 2
+tap "Connect"
+sleep 3
+shot fingerprint
+finger 2 # a wrong one
+sleep 1
+finger
+logged ": connected phone-s" 3
+expect "b sees 10.99.0.3" web 10.2.0.53
+tap "Disconnect"
+logged ": disconnected phone-s" 3
+
+step "without the fingerprints of the phone, the code is back"
+phone locksettings clear --old 1234 >/dev/null
+tap "Connect"
+tap "Code from the authenticator app"
+shot fingerprint-gone
+new_code "$url"
+phone input text "$code"
+tap "Log in"
+logged ": connected phone-s" 4
+tap "Disconnect"
+logged ": disconnected phone-s" 4
+phone input keyevent BACK
+phone input keyevent BACK
+start
 
 step "details and camera"
 for _ in 1; do phone input tap $(at phone-a | awk '{print 200, $2}'); done

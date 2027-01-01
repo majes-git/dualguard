@@ -299,6 +299,9 @@ module dualguard {
                         enum windows-hello {
                             description "Windows Hello.";
                         }
+                        enum android-biometrics {
+                            description "Fingerprint or face on Android.";
+                        }
                         enum security-key {
                             description "FIDO2 security keys.";
                         }

@@ -76,4 +76,14 @@
     <string name="proceed">Continue</string>
     <string name="watching">On demand is active</string>
     <string name="watching_connected">Connected: %1$s</string>
+    <string name="finger">Fingerprint or face</string>
+    <string name="finger_text">Instead of the code from the authenticator app</string>
+    <string name="finger_code">Use a code</string>
+    <string name="finger_hint">Replaces the code when you log in on this phone. After a change of the fingerprints, you need a code once.</string>
+    <string name="finger_none">First set up a fingerprint or a secure face unlock in the settings of Android.</string>
+    <string name="finger_connect">Connect with a code first to set this up.</string>
+    <string name="finger_forbidden">The server does not allow this for this profile.</string>
+    <string name="finger_new_code">Confirm with a new code from the authenticator app. The one from the login does not work again.</string>
+    <string name="finger_add">Set up</string>
+    <string name="finger_changed">the fingerprints of this phone have changed. Log in with a code and set this up again</string>
 </resources>

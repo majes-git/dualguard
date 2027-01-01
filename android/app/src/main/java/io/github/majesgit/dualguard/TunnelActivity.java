@@ -8,18 +8,25 @@ import android.content.pm.PackageManager;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.security.GeneralSecurityException;
 import java.util.Map;
+import java.util.function.Consumer;
+
+import io.github.majesgit.dualguard.core.mobile.Login;
+import io.github.majesgit.dualguard.core.mobile.Mobile;
 
 /** A page that shows tunnels and can connect them. */
 abstract class TunnelActivity extends Activity {
@@ -32,6 +39,7 @@ abstract class TunnelActivity extends Activity {
     private String wanted; // until the user has allowed the VPN
     private String asked; // the profile for which this page has sent a code
     private AlertDialog dialog;
+    private final CancellationSignal leaving = new CancellationSignal();
 
     /** Shows the current state. */
     abstract void refresh(Map<String, Status> status);
@@ -53,7 +61,7 @@ abstract class TunnelActivity extends Activity {
         state.putString(ASKED, asked);
     }
 
-    /** Asks for a code if the profile needs one. */
+    /** Asks for a finger or a code if the profile needs one. */
     void connect(String name) {
         Intent ask = VpnService.prepare(this);
         if (ask != null) {
@@ -69,7 +77,71 @@ abstract class TunnelActivity extends Activity {
             TunnelService.connect(this, name, "");
             return;
         }
-        askForCode(name, null);
+        byte[] key = Fingerprint.publicKey(info);
+        if (key == null || TunnelService.busy(name) != null) {
+            askForCode(name, null);
+        } else {
+            askForFinger(info, key);
+        }
+    }
+
+    /** The server sends what the key has to sign. */
+    private void askForFinger(Profiles.Info info, byte[] key) {
+        String name = info.name();
+        TunnelService.prepares(name, true);
+        new Thread(() -> {
+            Login login = null;
+            String error = null;
+            try {
+                login = Mobile.startLogin(profiles.read(name), key);
+            } catch (Exception e) {
+                Log.e("DualGuard", "connecting " + name, e);
+                error = TunnelService.translate(e.getMessage());
+            }
+            TunnelService.prepares(name, false);
+            if (error != null) {
+                TunnelService.failed(name, error);
+                return;
+            }
+            Login started = login;
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    sign(info, started);
+                }
+            });
+        }).start();
+    }
+
+    private void sign(Profiles.Info info, Login login) {
+        String name = info.name();
+        if (!login.getRefused().isEmpty()) {
+            Log.i("DualGuard", "fingerprint: " + login.getRefused());
+            if (login.getUnknown()) {
+                Fingerprint.remove(info);
+            }
+            askForCode(name, TunnelService.translate(login.getRefused()));
+            return;
+        }
+        try {
+            Fingerprint.sign(this, info, login.getMessage(), leaving, new Fingerprint.Answer() {
+                @Override
+                public void signed(byte[] signature) {
+                    asked = name;
+                    TunnelService.connect(TunnelActivity.this, name, login, signature);
+                }
+
+                @Override
+                public void useCode(String reason) {
+                    if (!isDestroyed()) {
+                        askForCode(name, reason);
+                    }
+                }
+            });
+        } catch (GeneralSecurityException e) {
+            Log.i("DualGuard", "fingerprint: " + e);
+            Fingerprint.remove(info);
+            askForCode(name, getString(R.string.finger_changed));
+        }
     }
 
     /** Calls onDemandAllowed, maybe after a question of Android. */
@@ -91,6 +163,10 @@ abstract class TunnelActivity extends Activity {
     }
 
     private void askForCode(String name, String error) {
+        askForCode(getString(R.string.code_title, name), R.string.code_text, R.string.login_again, error, code -> login(name, code));
+    }
+
+    void askForCode(String title, int text, int button, String error, Consumer<String> then) {
         if (dialog != null && dialog.isShowing()) {
             return;
         }
@@ -103,15 +179,15 @@ abstract class TunnelActivity extends Activity {
         code.setLetterSpacing(0.2f);
         LinearLayout box = Ui.column(this);
         box.setPadding(Ui.dp(this, 22), Ui.dp(this, 8), Ui.dp(this, 22), 0);
-        box.addView(Ui.text(this, getString(R.string.code_text), 16, R.color.text_dim));
+        box.addView(Ui.text(this, getString(text), 16, R.color.text_dim));
         box.addView(code, Ui.wide(this, 8));
         if (error != null) {
-            TextView text = Ui.text(this, MainActivity.sentence(error), 14, R.color.bad);
-            box.addView(text, Ui.wide(this, 4));
+            TextView problem = Ui.text(this, MainActivity.sentence(error), 14, R.color.bad);
+            box.addView(problem, Ui.wide(this, 4));
         }
-        dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.code_title, name)).setView(box)
+        dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.login_again, (d, which) -> login(name, code.getText().toString())).create();
+                .setPositiveButton(button, (d, which) -> then.accept(code.getText().toString())).create();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
         code.requestFocus();
@@ -202,6 +278,7 @@ abstract class TunnelActivity extends Activity {
         if (dialog != null) {
             dialog.dismiss();
         }
+        leaving.cancel();
         super.onDestroy();
     }
 }

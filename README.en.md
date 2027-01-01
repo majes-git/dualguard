@@ -251,7 +251,7 @@ Allow2FA = passkey
 Forbid2FA = security_key
 ```
 
-The names are `passkey`, `touch_id`, `windows_hello` and `security_key`. `hardware_key` is always forbidden and needs `Allow2FA`, see [Hardware keys without a user](#hardware-keys-without-a-user). The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
+The names are `passkey`, `touch_id`, `windows_hello`, `android_biometrics` (fingerprint or face in the app for Android) and `security_key`. `hardware_key` is always forbidden and needs `Allow2FA`, see [Hardware keys without a user](#hardware-keys-without-a-user). The setting of a user goes first: `Allow2FA` is an exception from the rule for all, `Forbid2FA` forbids more. Everything else follows `[Server]`. In this example, all users lose passkeys and Touch ID. `max-laptop` keeps passkeys but cannot use security keys.
 
 After a change in the file, `sudo dualguard-server reload` applies it. For a single user there is also a command, which without options shows what applies. `none` removes a rule:
 
@@ -265,7 +265,7 @@ The [REST API](#rest-api) changes both as well. The management UI only shows wha
 - **Nothing is deleted:** Passkeys and keys that are already set up work again as soon as the rule is gone.
 - **Running sessions** continue until they expire. `kick NAME` ends one early.
 - **TOTP** cannot be forbidden, because setting up the others takes a code. Users without TOTP need passkeys. The command and the API therefore refuse to forbid passkeys for them. After a change in the file, the log names these users.
-- **Passkeys on other devices:** `passkey` stands for every login in the browser, also if the browser uses Touch ID, Windows Hello or a security key for it. The other three names only stand for the login in the app without a browser.
+- **Passkeys on other devices:** `passkey` stands for every login in the browser, also if the browser uses Touch ID, Windows Hello or a security key for it. The other four names only stand for the login in the app without a browser.
 
 ## VPN over TLS
 

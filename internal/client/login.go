@@ -69,7 +69,7 @@ func (e *ServerError) Error() string {
 	case proto.ErrNoPasskey:
 		return "the server has no passkey for this profile, or does not support them"
 	case proto.ErrNoBiometric:
-		return "the server does not know the biometrics of this computer for this profile"
+		return "the server does not know the biometrics of this device for this profile"
 	case proto.ErrNoSecurityKey:
 		return "the server does not know this security key for this profile"
 	case errNoHardwareKey:
@@ -369,6 +369,8 @@ func (c Credential) report(s steps, system string) {
 		s.info("login with Touch ID")
 	case c.Biometric != nil && system == "windows":
 		s.info("login with Windows Hello")
+	case c.Biometric != nil && system == "android":
+		s.info("login with a finger or a face")
 	case c.Biometric != nil:
 		s.info("login with the biometrics of this computer")
 	case len(c.Proof) > 0:
@@ -547,7 +549,7 @@ func (s *Session) RegisterBiometric(ctx context.Context, req *proto.Request) err
 		}
 		// The administrator may have allowed this one since the login.
 		if req.KeyKind != biometric.HardwareKey {
-			return errors.New("the server does not let this profile log in with the biometrics of this computer")
+			return errors.New("the server does not let this profile log in with the biometrics of this device")
 		}
 	}
 	req.Type = proto.TypeRegisterBiometric

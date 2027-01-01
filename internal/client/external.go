@@ -239,6 +239,19 @@ func noSession(err error) bool {
 	return errors.As(err, &refused) && refused.Code == proto.ErrNoSession
 }
 
+// CanRegister reports whether the user can add a key of this kind, see package biometric.
+func (e *External) CanRegister(kind string) bool {
+	return e.session != nil && slices.Contains(e.session.Biometrics, kind)
+}
+
+// Register adds a key for later logins. It needs a code that was not used yet.
+func (e *External) Register(ctx context.Context, kind, code string, key []byte, device string) error {
+	if e.session == nil {
+		return errors.New("this profile has no second factor")
+	}
+	return e.session.RegisterBiometric(ctx, &proto.Request{KeyKind: kind, Code: code, BiometricKey: key, Device: device})
+}
+
 // Logout ends the session on the server, if there is one.
 func (e *External) Logout(ctx context.Context) error {
 	if e.session == nil {

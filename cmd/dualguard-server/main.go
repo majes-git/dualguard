@@ -61,7 +61,8 @@ const usage = `Usage: dualguard-server COMMAND
   user 2fa NAME [--forbid LIST] [--allow LIST]
                          show or change the second factors that the user may not
                          use, or may use although Forbid2FA in [Server] forbids
-                         them: passkey, touch_id, windows_hello, security_key.
+                         them: passkey, touch_id, windows_hello,
+                         android_biometrics, security_key.
                          "none" removes the rule. hardware_key always needs
                          --allow: it logs in a router without a person
   user disable NAME      end the session and refuse new ones. The profile and
@@ -324,7 +325,7 @@ SessionLifetime = 12h
 #RequireYubiKey = no
 # Second factors that nobody may use, except for users with Allow2FA. TOTP always
 # stays, because setting up the others takes a code.
-#Forbid2FA = passkey, touch_id, windows_hello, security_key
+#Forbid2FA = passkey, touch_id, windows_hello, android_biometrics, security_key
 # REST API for the users and for a standby server. It needs a certificate.
 #APIListen = :8444
 #APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key

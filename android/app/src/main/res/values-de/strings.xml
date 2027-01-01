@@ -75,4 +75,14 @@
     <string name="proceed">Weiter</string>
     <string name="watching">On-Demand ist aktiv</string>
     <string name="watching_connected">Verbunden: %1$s</string>
+    <string name="finger">Fingerabdruck oder Gesicht</string>
+    <string name="finger_text">Statt des Codes aus der Authenticator-App</string>
+    <string name="finger_code">Code verwenden</string>
+    <string name="finger_hint">Ersetzt auf diesem Smartphone den Code beim Anmelden. Ändern sich die Fingerabdrücke, brauchst du einmal einen Code.</string>
+    <string name="finger_none">Richte zuerst in den Einstellungen von Android einen Fingerabdruck oder eine sichere Gesichtserkennung ein.</string>
+    <string name="finger_connect">Verbinde dich zuerst mit einem Code, um das einzurichten.</string>
+    <string name="finger_forbidden">Der Server erlaubt das für dieses Profil nicht.</string>
+    <string name="finger_new_code">Bestätige mit einem neuen Code aus der Authenticator-App. Der vom Anmelden gilt nicht noch einmal.</string>
+    <string name="finger_add">Einrichten</string>
+    <string name="finger_changed">die Fingerabdrücke dieses Smartphones haben sich geändert. Melde dich mit einem Code an und richte das neu ein</string>
 </resources>

@@ -230,7 +230,7 @@ function state(u) {
   return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
 }
 
-const kindName = (key) => ({ passkey: "Passkey", touch_id: "Touch ID", windows_hello: "Windows Hello", security_key: tr("Security key", "Sicherheitsschlüssel"), hardware_key: tr("Hardware key", "Hardware-Schlüssel") })[key.kind] || key.kind;
+const kindName = (key) => ({ passkey: "Passkey", touch_id: "Touch ID", windows_hello: "Windows Hello", android_biometrics: tr("Android biometrics", "Android-Biometrie"), security_key: tr("Security key", "Sicherheitsschlüssel"), hardware_key: tr("Hardware key", "Hardware-Schlüssel") })[key.kind] || key.kind;
 
 function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");

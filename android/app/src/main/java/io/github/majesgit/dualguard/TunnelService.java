@@ -30,6 +30,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.majesgit.dualguard.core.mobile.Listener;
+import io.github.majesgit.dualguard.core.mobile.Login;
 import io.github.majesgit.dualguard.core.mobile.Mobile;
 import io.github.majesgit.dualguard.core.mobile.OnDemand;
 import io.github.majesgit.dualguard.core.mobile.Order;
@@ -52,6 +53,7 @@ public class TunnelService extends VpnService implements Listener {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Map<String, Boolean> busy = new ConcurrentHashMap<>();
     private static final Map<String, String> errors = new ConcurrentHashMap<>();
+    private static final Map<String, Signed> signed = new ConcurrentHashMap<>();
     private static final OnDemand onDemand = new OnDemand();
     private static final AtomicInteger orders = new AtomicInteger(); // of the user, which are not done yet
     private static volatile VPN vpn; // null without a tunnel
@@ -69,6 +71,41 @@ public class TunnelService extends VpnService implements Listener {
     /** code is for a profile with a second factor, or empty. */
     static void connect(Context context, String name, String code) {
         send(context, CONNECT, name, code);
+    }
+
+    private record Signed(Login login, byte[] signature) {
+    }
+
+    /** With a signature instead of a code. */
+    static void connect(Context context, String name, Login login, byte[] signature) {
+        signed.put(name, new Signed(login, signature));
+        send(context, CONNECT, name, "");
+    }
+
+    /** Waits for the server. key has to be new, see Fingerprint. */
+    static void addKey(String name, String code, byte[] key) throws Exception {
+        VPN current = vpn;
+        if (current == null) {
+            throw new IllegalStateException(name + " is not connected");
+        }
+        current.register(name, code, key, Build.MANUFACTURER + " " + Build.MODEL);
+        Log.i(TAG, "added a fingerprint for " + name);
+    }
+
+    /** While the app gets ready to log in, before connect. */
+    static void prepares(String name, boolean now) {
+        if (now) {
+            errors.remove(name);
+            busy.put(name, true);
+        } else {
+            busy.remove(name);
+        }
+        changed();
+    }
+
+    static void failed(String name, String error) {
+        errors.put(name, error);
+        changed();
     }
 
     static void disconnect(Context context, String name) {
@@ -347,7 +384,9 @@ public class TunnelService extends VpnService implements Listener {
             }
             if (connect) {
                 Profiles profiles = new Profiles(this);
-                String updated = vpn.connect(profiles.read(name), code);
+                Signed s = signed.remove(name);
+                String updated = s == null ? vpn.connect(profiles.read(name), code)
+                        : vpn.connectSigned(profiles.read(name), s.login, s.signature);
                 if (!updated.isEmpty()) {
                     profiles.write(name, updated);
                 }

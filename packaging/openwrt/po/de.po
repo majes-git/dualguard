@@ -7,6 +7,9 @@ msgstr ""
 msgid "Passkeys in the browser"
 msgstr "Passkeys im Browser"
 
+msgid "Android biometrics"
+msgstr "Android-Biometrie"
+
 msgid "Security keys"
 msgstr "Sicherheitsschlüssel"
 

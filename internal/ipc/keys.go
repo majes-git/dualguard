@@ -15,6 +15,8 @@ func KeyNames(kinds []string) string {
 			kind = "Touch ID"
 		case "windows_hello":
 			kind = "Windows Hello"
+		case "android_biometrics":
+			kind = lang.Tr("Android biometrics", "Android-Biometrie")
 		case "security_key":
 			kind = lang.Tr("security keys", "Sicherheitsschlüssel")
 		case "hardware_key":
