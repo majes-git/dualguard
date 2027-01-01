@@ -14,7 +14,7 @@ import (
 // settings returns what a device without a second factor needs for its tunnel. It is
 // admitted already, so this is no login. The caller holds the lock.
 func (s *Server) settings(u *user) *proto.Session {
-	routes, dns, domains := s.conf.ForBasic()
+	routes, dns, domains := s.conf.ForDevices()
 	return &proto.Session{
 		PublicKey: s.publicKey[:], Port: s.conf.Port, Addresses: u.Addresses,
 		Routes: routes, DNS: dns, DNSDomains: domains, MTU: s.conf.MTU,

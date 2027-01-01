@@ -348,7 +348,8 @@ type Server struct {
 	Users          []*User
 }
 
-// Basic has the settings for users with Basic set. Everything in it is optional.
+// Basic has the settings for users without a second factor, in the modes Basic and
+// WireGuard. Everything in it is optional.
 type Basic struct {
 	Addresses  []netip.Prefix // networks for Auto, other users do not get addresses in them
 	Allow      []netip.Prefix // where the server lets them go, empty for no restriction
@@ -771,7 +772,7 @@ func (c *Server) checkUnique() error {
 			if c.Manual(a.Addr().Is4()) && !a.Addr().IsGlobalUnicast() {
 				return fmt.Errorf("user %s: address %s is not possible", u.Name, a.Addr())
 			}
-			if !c.contains(a.Addr()) && !c.Manual(a.Addr().Is4()) && !(u.Basic && within(c.Basic.Addresses, a.Addr())) {
+			if !c.contains(a.Addr()) && !c.Manual(a.Addr().Is4()) && !(u.Device() && within(c.Basic.Addresses, a.Addr())) {
 				return fmt.Errorf("user %s: address %s is outside of the networks in Address", u.Name, a.Addr())
 			}
 		}
@@ -798,9 +799,9 @@ func within(networks []netip.Prefix, a netip.Addr) bool {
 	return slices.ContainsFunc(networks, func(n netip.Prefix) bool { return n.Contains(a) })
 }
 
-// ForBasic returns what users with Basic set get instead of Routes, DNS and
+// ForDevices returns what users without a second factor get instead of Routes, DNS and
 // DNSDomains. The routes always cover the DNS servers.
-func (c *Server) ForBasic() (routes []netip.Prefix, dns []netip.Addr, domains []string) {
+func (c *Server) ForDevices() (routes []netip.Prefix, dns []netip.Addr, domains []string) {
 	b := &c.Basic
 	for _, list := range [][]netip.Prefix{b.Routes, b.Allow, c.Routes} {
 		if len(list) > 0 {
@@ -834,7 +835,7 @@ const Auto = "auto"
 // Assign returns the addresses that a user gets for a list of addresses, networks
 // and Auto. A network stands for its next free address. Auto adds an address for
 // each IP version that the list does not have, if the server has a network for it.
-// A user who already has a matching address keeps it. Users with Basic set get theirs
+// A user who already has a matching address keeps it. Users without a second factor get theirs
 // from the networks for them, if there are any, and the others do not.
 func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 	used := map[netip.Addr]bool{}
@@ -850,7 +851,7 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 		}
 	}
 	networks, other := c.Addresses, c.Basic.Addresses
-	if u.Basic {
+	if u.Device() {
 		if other = nil; len(c.Basic.Addresses) > 0 {
 			networks = c.Basic.Addresses
 		}

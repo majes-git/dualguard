@@ -312,7 +312,7 @@ Scan the QR code with the app, or import the `.conf` there. In the management UI
 - **No second factor:** Whoever has the file, the QR code or the unlocked device gets into the VPN. The device stays admitted until you disable it with `user disable` or remove it with `user remove`. There is no `kick`, no TOTP and no passkey for it. All other users still need their second factor.
 - **Keys:** The pre-shared key is fixed. DualGuard does not negotiate new ML-KEM keys with the device. Whoever knows the `.conf` also knows this key, which then no longer protects against quantum computers.
 - **`TunnelKey`:** With the first device, the data tunnel gets a permanent key in `server.conf`. Existing sessions continue. Removing or changing this line makes all `.conf` files invalid.
-- **Settings of the server:** `Endpoint`, `Port`, `Routes`, `DNS` and `MTU` are fixed in the `.conf`. If they change on the server, you have to update them on the device. If the server has not stored the private key, add the device again instead.
+- **Settings of the server:** `Endpoint`, `Port`, `Routes`, `DNS` and `MTU` are fixed in the `.conf`. For addresses, reachable destinations, routes and DNS, the [settings for devices without a second factor](#settings-for-devices-without-a-second-factor) apply if they are set. If they change on the server, you have to update them on the device. If the server has not stored the private key, add the device again instead.
 - **Standby server:** The devices work there without a new setup as soon as the hostname points to it. The app only looks up the name when it connects, so it has to be switched off and on once. Both servers need a version that knows WireGuard devices.
 
 For devices, `status` shows `never (WireGuard device)` instead of the end of the session.
@@ -335,7 +335,9 @@ sudo dualguard-server user add max-phone --address auto --basic    # writes max-
 
 Whoever has the profile or the unlocked device gets into the VPN, until you disable the user with `user disable` or remove it with `user remove`. As with WireGuard devices, the pre-shared key is fixed and there is a `TunnelKey` in `server.conf`. After an [import with a one-time code](#import-with-a-one-time-code), the pre-shared key comes from an exchange with ML-KEM.
 
-All settings for Basic in `[Server]` are optional and apply after a restart:
+### Settings for devices without a second factor
+
+These settings in `[Server]` apply to the modes Basic and WireGuard. All of them are optional and take effect after a restart:
 
 ```ini
 [Server]
@@ -348,11 +350,13 @@ BasicDNSDomains = mail.example.com
 
 | Setting | Effect |
 | --- | --- |
-| `BasicAddress` | Networks from which `auto` takes the addresses for Basic. Other users get no address from them with `auto`. A network outside of `Address` is possible, too. Without this line, the addresses come from `Address`. By hand, you can choose any free address in both |
-| `BasicAllow` | Addresses and networks that devices in Basic mode reach through the VPN. The server drops everything else, even if somebody changes the routes in the client. Port 53 of the DNS servers is always allowed as well. Without this line, DualGuard restricts nothing |
+| `BasicAddress` | Networks from which `auto` takes the addresses for these devices. Other users get no address from them with `auto`. A network outside of `Address` is possible, too. Without this line, the addresses come from `Address`. By hand, you can choose any free address in both |
+| `BasicAllow` | Addresses and networks that these devices reach through the VPN. The server drops everything else, even if somebody changes the routes in the client. Port 53 of the DNS servers is always allowed as well. Without this line, DualGuard restricts nothing |
 | `BasicRoutes` | Replaces `Routes`. Without this line, the destinations in `BasicAllow` are used, or else `Routes`. The DNS servers are added automatically |
 | `BasicDNS` | Replaces `DNS`. With `none`, the device keeps its own DNS servers |
-| `BasicDNSDomains` | Replaces [`DNSDomains`](#dns-only-for-some-domains). `all` sends every name into the VPN |
+| `BasicDNSDomains` | Replaces [`DNSDomains`](#dns-only-for-some-domains). `all` sends every name into the VPN. Only works in Basic mode, because the WireGuard app does not know it |
+
+**WireGuard devices:** `BasicRoutes` and `BasicDNS` go into the `.conf` when you add the device or use `user reset`. Later changes only take effect there with a new file. `BasicAllow` is enforced by the server, also for devices that exist already. They keep their address.
 
 **Restriction only on the firewall:** Without `BasicAllow`, a network of its own in `BasicAddress` is enough for the firewall behind the server to recognize the devices. The server must not hide their addresses with NAT then, so there must be no `MASQUERADE` rule in `PostUp`. With NAT, a network outside of `Address` needs its own rule there.
 
