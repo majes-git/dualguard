@@ -249,9 +249,9 @@ function showUser(name) {
 		return ui.hideModal();
 	ui.showModal([ _('User %s').format(name) ], [
 		row(_('Addresses'), u.addresses.join(', ')),
-		row(_('Status'), [ badge(u), ' ', u.connected && !u.wireguard ? button(_('End session'), '', () => change(name, 'DELETE', userPath(name, '/session'))) : '' ]),
-		u.connected ? row(_('Connected from'), u.endpoint || '-') : '',
-		u.connected ? row(_('Last handshake'), date(u.last_handshake)) : '',
+		row(_('Status'), [ badge(u), ' ', u.logged_in ? button(_('End session'), '', () => change(name, 'DELETE', userPath(name, '/session'))) : '' ]),
+		active(u) ? row(_('Connected from'), u.endpoint || '-') : '',
+		active(u) ? row(_('Last handshake'), date(u.last_handshake)) : '',
 		u.wireguard ? row(_('Second factor'), _('none, WireGuard device')) : '',
 		...(u.wireguard ? [] : [ ...secondFactors(u), rules(u) ]),
 		errorLine(),
@@ -272,8 +272,16 @@ function showUser(name) {
 	]);
 }
 
+// A user can be logged in without being there, for example while the computer sleeps.
+function active(u) {
+	return u.connected || u.logged_in;
+}
+
 function badge(u) {
-	const [ text, color ] = !u.enabled ? [ _('disabled'), '#a33' ] : u.connected ? [ _('connected'), '#2a7d3f' ] : [ _('not connected'), '#777' ];
+	const [ text, color ] = !u.enabled ? [ _('disabled'), '#a33' ]
+		: u.connected ? [ _('connected'), '#2a7d3f' ]
+		: u.logged_in ? [ _('logged in, not reachable'), '#b36b00' ]
+		: [ _('not connected'), '#777' ];
 	return E('span', { 'class': 'ifacebadge', 'style': 'border-color:' + color }, [ E('span', { 'style': 'color:' + color }, '● '), text ]);
 }
 
@@ -293,9 +301,9 @@ function content() {
 		u.name,
 		u.addresses.join(', '),
 		badge(u),
-		u.connected ? u.endpoint || '-' : '-',
-		u.connected ? '%1024.1mB / %1024.1mB'.format(u.bytes_received, u.bytes_sent) : '-',
-		u.wireguard ? _('never, WireGuard device') : u.connected ? date(u.session_ends) : '-',
+		active(u) ? u.endpoint || '-' : '-',
+		active(u) ? '%1024.1mB / %1024.1mB'.format(u.bytes_received, u.bytes_sent) : '-',
+		u.wireguard ? _('never, WireGuard device') : u.logged_in ? date(u.session_ends) : '-',
 		button(_('Details…'), 'edit', () => showUser(u.name))
 	]), E('em', _('There are no users yet.')));
 

@@ -156,7 +156,7 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ## Zustand
 
-- PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf, `show device-interface router ROUTER name dg` zeigt den Zustand.
+- PCLI: `show plugins state router ROUTER detail name 128T-dualguard` listet die Benutzer auf. `connected` heißt, dass der Client in den letzten gut drei Minuten da war, `logged in`, dass seine Sitzung noch offen, er aber nicht erreichbar ist, etwa im Ruhezustand. `show device-interface router ROUTER name dg` zeigt den Zustand.
 - Router: `dualguard-server status` und `journalctl -u dualguard-server`. In der Zeile mit `ready` steht, ob WireGuard im Kernel oder das eingebaute wireguard-go läuft. `dualguard-server version` zeigt die installierte Version.
 - Router, auf jedem Node: `dualguard-server check` zeigt Zustand und Probleme, `dualguard-server user log NAME` die letzten Anmeldungen eines Benutzers.
 - Conductor: `/var/log/128technology/plugins/dualguard.log`

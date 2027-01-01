@@ -209,12 +209,11 @@ function bytes(n) {
   return n.toLocaleString(locale, { maximumFractionDigits: i && n < 10 ? 1 : 0 }) + " " + units[i];
 }
 
-// WireGuard renews its keys every two minutes while both sides are there.
 function state(u) {
   if (!u.enabled) return { kind: "locked", text: tr("Disabled", "Gesperrt") };
-  if (!u.connected) return { kind: "off", text: tr("Not connected", "Nicht verbunden") };
-  if (u.last_handshake && Date.now() - new Date(u.last_handshake) < 200_000) return { kind: "on", text: tr("Connected", "Verbunden") };
-  return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
+  if (u.connected) return { kind: "on", text: tr("Connected", "Verbunden") };
+  if (u.logged_in) return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
+  return { kind: "off", text: tr("Not connected", "Nicht verbunden") };
 }
 
 const kindName = (key) => ({ passkey: "Passkey", touch_id: "Touch ID", windows_hello: "Windows Hello", security_key: tr("Security key", "Sicherheitsschlüssel"), hardware_key: tr("Hardware key", "Hardware-Schlüssel") })[key.kind] || key.kind;
@@ -248,7 +247,7 @@ function render() {
     const status = document.createElement("td");
     status.append(make("span", s.text, "state " + s.kind));
     row.append(name, make("td", u.addresses.join(", ")), status,
-      make("td", u.connected ? `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}` : "–", "wide"),
+      make("td", u.connected || u.logged_in ? `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}` : "–", "wide"),
       make("td", factor(u), "wide"));
     row.addEventListener("click", () => openUser(u.name));
     if (u.name === focused) queueMicrotask(() => button.focus());
@@ -283,7 +282,7 @@ function renderFacts() {
   if (!u) return;
   const time = (t) => new Date(t).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
   const facts = [[texts.status, state(u).text], [texts.address, u.addresses.join(", ")]];
-  if (u.connected) {
+  if (u.connected || u.logged_in) {
     if (u.endpoint) facts.push([tr("Connects from", "Verbunden von"), u.endpoint]);
     facts.push([texts.traffic, `${bytes(u.bytes_received)} / ${bytes(u.bytes_sent)}`]);
     if (u.session_ends) facts.push([tr("Session ends", "Sitzung endet"), time(u.session_ends)]);
@@ -327,7 +326,7 @@ function renderFacts() {
     return row;
   }));
   $("biometric-list").dataset.keys = keys;
-  $("kick").hidden = !u.connected || u.wireguard;
+  $("kick").hidden = !u.logged_in;
   $("disable").hidden = !u.enabled;
   $("enable").hidden = u.enabled;
 }

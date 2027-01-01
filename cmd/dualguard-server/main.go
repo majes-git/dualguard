@@ -772,12 +772,12 @@ func status() error {
 		}
 		if u.WireGuard {
 			ends = "never (WireGuard device)"
-			if u.Endpoint == "" {
-				u.Endpoint = "-"
-			}
-		} else if !u.Connected {
+		} else if !u.LoggedIn {
 			fmt.Fprintf(w, "%s\t%s\t-\t-\t-\t-\t-\n", u.Name, u.Address)
 			continue
+		}
+		if u.Endpoint == "" {
+			u.Endpoint = "-"
 		}
 		handshake := "never"
 		if !u.LastHandshake.IsZero() {
