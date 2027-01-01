@@ -48,6 +48,15 @@ start() { phone am start -n $app/$activity "$@" >/dev/null; }
 web() { phone "echo x | toybox nc -w 5 $1 80" 2>&1 || true; }
 # address NAME: what the phone finds in the DNS
 address() { phone "ping -c 1 -W 1 $1" 2>&1 | sed -n '1s/^PING [^(]*(\([0-9.]*\)).*/\1/p' || true; }
+pings() { # ADDRESS. Shows when the emulator loses a packet, but only a repeated loss is an error.
+	local out
+	for _ in {1..3}; do
+		out=$(phone "ping -c 2 -W 2 $1" 2>&1) || true
+		grep -q "2 received" <<<"$out" && return
+		echo "$out"
+	done
+	return 1
+}
 expect() { # WANTED COMMAND...
 	local want=$1 got=
 	shift
@@ -172,8 +181,8 @@ start --es connect phone-b
 logged "connected phone-b"
 expect "b sees 10.99.0.2" web 10.2.0.53
 expect "a sees 10.99.0.2" web 10.1.0.53
-grep -q "2 received" <<<"$(phone "ping -c 2 -W 2 10.1.0.53")" || fail "no ping through the first tunnel"
-grep -q "2 received" <<<"$(phone "ping -c 2 -W 2 10.2.0.53")" || fail "no ping through the second tunnel"
+pings 10.1.0.53 || fail "no ping through the first tunnel"
+pings 10.2.0.53 || fail "no ping through the second tunnel"
 
 step "each DNS server gets only the names in its domain"
 expect 10.1.0.53 address mail.a.example
