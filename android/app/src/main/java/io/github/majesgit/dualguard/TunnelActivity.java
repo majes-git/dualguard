@@ -187,7 +187,7 @@ abstract class TunnelActivity extends Activity {
     protected void onResume() {
         super.onResume();
         TunnelService.watch(this::refreshNow);
-        handler.post(tick);
+        tick.run(); // before the page appears
     }
 
     @Override

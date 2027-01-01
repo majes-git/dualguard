@@ -68,7 +68,9 @@ at() {
 	python3 -I - "$1" "$tmp/ui.xml" <<-'PY_'
 	import re, sys, xml.etree.ElementTree as tree
 	for n in tree.parse(sys.argv[2]).iter("node"):
-	    if sys.argv[1] in (n.get("text"), n.get("content-desc")) and n.get("enabled") == "true":
+	    # Android 10 adds the state to the text of a switch.
+	    text = re.sub(" (ON|OFF)$", "", n.get("text"))
+	    if sys.argv[1] in (text, n.get("content-desc")) and n.get("enabled") == "true":
 	        if n.get("class") != "android.widget.TextView" or len(sys.argv[1]) > 7:
 	            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
 	            print((a + c) // 2, (b + d) // 2)
@@ -241,7 +243,11 @@ for p in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION;
 phone settings put secure location_mode 3
 phone cmd location set-location-enabled true >/dev/null 2>&1 || true
 phone svc wifi enable
-for _ in {1..30}; do phone dumpsys wifi | grep -q 'SSID: "AndroidWifi"' && break; sleep 1; done
+for _ in {1..30}; do
+	phone dumpsys wifi >"$tmp/wifi"
+	grep -q 'SSID: "AndroidWifi"\|SSID: AndroidWifi' "$tmp/wifi" && break
+	sleep 1
+done
 adb logcat -c || true
 phone input tap $(at phone-b | awk '{print 200, $2}')
 tap "On demand"
@@ -302,7 +308,7 @@ expect "a sees 10.99.0.2" web 10.1.0.53
 expect "b sees 10.99.0.2" web 10.2.0.53
 phone settings delete secure always_on_vpn_app
 start
-sleep 3
+for _ in {1..20}; do [[ $(at phone-a 2>/dev/null) ]] && break; sleep 1; done
 shot restarted
 start --es disconnect phone-b
 logged "disconnected phone-b"
