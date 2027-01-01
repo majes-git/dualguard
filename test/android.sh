@@ -147,7 +147,8 @@ expect 10.1.0.53 address www.a.example
 [[ -z $(address www.b.example) ]] || fail "b.example has an address without the tunnel"
 
 step "a connection through the first tunnel, which has to survive what follows"
-timeout 120 adb shell "(echo before; sleep 25; echo after) | toybox nc 10.1.0.53 7" >"$tmp/echo" 2>&1 </dev/null & echo=$!
+# The last sleep is for nc, which does not wait for an answer after the end of its input.
+timeout 120 adb shell "(echo before; sleep 25; echo after; sleep 2) | toybox nc 10.1.0.53 7" >"$tmp/echo" 2>&1 </dev/null & echo=$!
 sleep 2
 
 step "the second tunnel beside it"
