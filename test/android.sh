@@ -110,6 +110,7 @@ new_code() {
 }
 finger() { adb emu finger touch "${1:-1}" >/dev/null; sleep 0.3; adb emu finger remove >/dev/null; }
 # enroll: a fingerprint in the settings of Android, whose pages differ between the versions
+# A page with "Skip" wants the finger.
 enroll() {
 	local where
 	phone locksettings set-pin 1234 >/dev/null
@@ -120,7 +121,7 @@ enroll() {
 		where=$(python3 -I - "$tmp/ui.xml" <<-'PY_' || true
 			import re, sys, xml.etree.ElementTree as tree
 			for n in tree.parse(sys.argv[1]).iter("node"):
-			    if n.get("text").lower() in ("i agree", "agree", "next", "more", "start", "continue", "done", "skip", "no thanks"):
+			    if n.get("text").lower() in ("i agree", "agree", "next", "more", "start", "continue", "done"):
 			        if n.get("enabled") == n.get("clickable") == "true":
 			            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
 			            print((a + c) // 2, (b + d) // 2, n.get("text").lower())
@@ -128,7 +129,7 @@ enroll() {
 			PY_
 		)
 		echo "   ${where:-no button}: $(grep -o ' text="[^"]\+' "$tmp/ui.xml" | head -1 | cut -c8-60)"
-		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $where == *[0-9]\ [ds]* ]]; then # done, skip
+		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $where == *"done" ]]; then
 			phone input keyevent HOME
 			return
 		elif grep -q 'password="true"' "$tmp/ui.xml"; then
