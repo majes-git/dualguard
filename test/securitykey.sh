@@ -72,5 +72,5 @@ refused "does not know this security key" up
 echo "the program that the app on macOS uses"
 helper() { "$client" security-key-helper <<<"$1" | tee /dev/stderr; }
 [[ $(helper '{"action":"find"}') == '{"needs_pin":true}' ]] || fail "find"
-helper '{"action":"create","pin":"654321","profile":"key"}' | grep -q '"wrong_pin":true' || fail "wrong PIN"
-helper '{"action":"create","pin":"123456","profile":"key"}' | tail -1 | grep -q '"credential":.*"key":' || fail "create"
+grep -q '"wrong_pin":true' <<<"$(helper '{"action":"create","pin":"654321","profile":"key"}')" || fail "wrong PIN"
+grep -q '"credential":.*"key":' <<<"$(helper '{"action":"create","pin":"123456","profile":"key"}' | tail -1)" || fail "create"
