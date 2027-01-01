@@ -25,6 +25,7 @@ cleanup() {
 		sudo ip netns del an-$s || true
 	done
 	[[ ${helpers[*]} ]] && kill "${helpers[@]}" || true
+	kill $log || true
 	sudo rm -rf "$tmp"
 	exit $status
 }
