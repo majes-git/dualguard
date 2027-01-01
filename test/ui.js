@@ -36,7 +36,7 @@ function totp(secret) {
 
 async function main() {
   run(["init", "--endpoint", "vpn.example.com"]);
-  run(["user", "add", "anna-laptop"]);
+  run(["user", "add", "anna-laptop", "--address", "auto"]);
   fs.writeFileSync(config, fs.readFileSync(config, "utf8")
     .replace(/^#WebURL.*/m, "WebURL = http://localhost:18080\nWebListen = 127.0.0.1:18080\nWebTLS = off\nUIListen = 127.0.0.1:18445"));
   const anna = fs.readFileSync(config, "utf8").match(/^Name = anna-laptop\n(?:.*\n)*?PublicKey = (\S+)/m)[1];
@@ -182,7 +182,7 @@ async function main() {
     await page.click("#create .close");
 
     console.log("the command line and the UI see the same users");
-    run(["user", "add", "from-cli"]);
+    run(["user", "add", "from-cli", "--address", "auto"]);
     await see("from-cli", "#list"); // appears by itself
     await shot("ui-users");
     await page.fill("#search", "anna");

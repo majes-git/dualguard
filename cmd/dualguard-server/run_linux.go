@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -9,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/biometric"
+	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/passkey"
 	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/relay"
@@ -21,11 +24,64 @@ import (
 	"github.com/majes-git/dualguard/internal/wg"
 )
 
+// errRestart means that the program has to start again with its new keys.
+var errRestart = errors.New("the server has new keys")
+
+func run() error {
+	err := serve()
+	if !errors.Is(err, errRestart) {
+		return err
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, os.Args, os.Environ())
+}
+
 func sh(args ...string) error {
 	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// hostRoutes are the routes to users outside of the networks in Address. They also
+// exist without a session, so that packets for these users never go elsewhere.
+type hostRoutes struct {
+	device string
+	set    map[netip.Prefix]bool
+}
+
+// apply sets the routes for c. A route that somebody else has set stays, and the
+// next call tries again.
+func (h *hostRoutes) apply(c *conf.Server) {
+	wanted := c.HostRoutes()
+	route := func(action string, p netip.Prefix) error {
+		family := "-6"
+		if p.Addr().Is4() {
+			family = "-4"
+		}
+		return sh("ip", family, "route", action, p.String(), "dev", h.device)
+	}
+	for p := range h.set {
+		if !slices.Contains(wanted, p) {
+			if err := route("del", p); err != nil {
+				log.Printf("%v", err)
+			}
+			delete(h.set, p)
+		}
+	}
+	for _, p := range wanted {
+		if h.set[p] {
+			continue
+		}
+		if err := route("add", p); err != nil {
+			log.Printf("no route to a user: %v", err)
+			continue
+		}
+		h.set[p] = true
+	}
 }
 
 func serve() error {
@@ -107,6 +163,9 @@ func serve() error {
 	go s.ServeTunnel(l)
 
 	d := newDaemon(s, c)
+	routes := &hostRoutes{device: c.Interface, set: map[netip.Prefix]bool{}}
+	routes.apply(c)
+	d.routes = routes.apply
 	failed := func(what string, err error) {
 		log.Printf("%s: %v", what, err)
 		d.failures = append(d.failures, fmt.Sprintf("%s: %v. Restart the server when this is solved.", what, err))
@@ -135,6 +194,7 @@ func serve() error {
 		s.OnChange(pair.notice)
 		d.changed, d.peer = pair.changed, pair.state
 		pair.running.Store(&running{d, s, passkeys, biometrics})
+		pair.otherKeys(c) // the other server may have sent them since load
 		pair.notice()
 		go pair.run()
 	}
@@ -181,6 +241,10 @@ func serve() error {
 		}
 	}()
 
+	var restart chan struct{}
+	if pair != nil {
+		restart = pair.restart
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	tick := time.NewTicker(time.Second)
@@ -189,6 +253,11 @@ func serve() error {
 		select {
 		case now := <-tick.C:
 			s.Expire(now)
+		case <-restart:
+			log.Print("starting again with the keys of the other server")
+			pair.exchanging.Lock()             // until the result is stored
+			time.Sleep(200 * time.Millisecond) // until the answer is on its way
+			return errRestart
 		case sig := <-signals:
 			if sig != syscall.SIGHUP {
 				log.Print("stopping")

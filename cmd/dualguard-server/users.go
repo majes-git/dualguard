@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,17 +96,8 @@ func createUser(name string, addresses []string, second factor, rules factorRule
 			return nil, fmt.Errorf("user %q: %w", name, errExists)
 		}
 		u := &conf.User{Name: name, WireGuard: second == withNone, Forbid: rules.forbid, Allow: rules.allow}
-		for _, s := range addresses {
-			a, err := netip.ParseAddr(strings.TrimSpace(s))
-			if err != nil {
-				return nil, inputError{err}
-			}
-			u.Addresses = append(u.Addresses, netip.PrefixFrom(a, a.BitLen()))
-		}
-		if len(addresses) == 0 {
-			if u.Addresses, err = c.FreeAddresses(); err != nil {
-				return nil, err
-			}
+		if u.Addresses, err = c.Assign(u, addresses); err != nil {
+			return nil, inputError{err}
 		}
 		if err := c.CheckService(u); err != nil {
 			return nil, inputError{err}
@@ -301,7 +291,38 @@ func checkFactors(data []byte, old *conf.Server) error {
 
 // setUserFactors changes the rules of a user. A nil list stays as it is.
 func setUserFactors(name string, forbid, allow []string) error {
-	return changeConfig(func(data []byte) ([]byte, error) {
+	return changeConfig(factorChange(name, forbid, allow))
+}
+
+// addressChange returns the change that gives a user other addresses, see
+// conf.Server.Assign. It ends the session of the user.
+func addressChange(name string, addresses []string) func([]byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
+		c, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(c.Users, func(u *conf.User) bool { return u.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
+		}
+		u := c.Users[i]
+		if u.Addresses, err = c.Assign(u, addresses); err != nil {
+			return nil, inputError{err}
+		}
+		if err := c.CheckService(u); err != nil {
+			return nil, inputError{err}
+		}
+		var list []string
+		for _, a := range u.Addresses {
+			list = append(list, a.String())
+		}
+		return conf.SetUserKey(data, name, "Address", strings.Join(list, ", "))
+	}
+}
+
+func factorChange(name string, forbid, allow []string) func([]byte) ([]byte, error) {
+	return func(data []byte) ([]byte, error) {
 		c, err := parse(data)
 		if err != nil {
 			return nil, err
@@ -321,7 +342,7 @@ func setUserFactors(name string, forbid, allow []string) error {
 			}
 		}
 		return data, checkFactors(data, c)
-	})
+	}
 }
 
 // setForbidden changes what is forbidden for all users without an exception.

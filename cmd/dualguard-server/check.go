@@ -45,7 +45,7 @@ type certificateState struct {
 type peerState struct {
 	Address string
 	Up      bool
-	Error   string // the last one, if the connection is down
+	Error   string // the last one, if it still exists
 }
 
 func (d *daemon) check() *checkState {
@@ -83,6 +83,11 @@ func (d *daemon) check() *checkState {
 		state.Peer = d.peer()
 		if !state.Peer.Up {
 			problem("There is no connection to the other server. Changes and sessions reach it later.")
+		}
+		if strings.Contains(state.Peer.Error, conf.ErrDifferentServers.Error()) {
+			problem("Both servers were set up separately and have users, so they do not exchange anything. Decide which users stay. On the other server, delete %s and restart the server. It then gets everything from this one.", configPath)
+		} else if state.Peer.Up && state.Peer.Error != "" {
+			problem("The servers do not exchange changes: %s", state.Peer.Error)
 		}
 	}
 	return state
@@ -160,6 +165,8 @@ func printCheck(out io.Writer, state *checkState, users, connected int) error {
 			if p.Error != "" {
 				text += ": " + p.Error
 			}
+		} else if p.Error != "" {
+			text += ", but with an error: " + p.Error
 		}
 		fmt.Fprintf(w, "Other server:\t%s, %s\n", p.Address, text)
 	}

@@ -30,6 +30,11 @@ module dualguard {
     description
       "Runs the DualGuard VPN server on a Session Smart Router.";
 
+    revision 2026-12-31 {
+        description
+          "Tenants for networks of the users.";
+    }
+
     revision 2026-12-30 {
         description
           "The conductor makes a certificate if there is none.";
@@ -116,13 +121,17 @@ module dualguard {
                 mandatory true;
                 description
                   "Network of the users in the VPN, like 10.0.0.0/24. The server
-                  has the first address in it.";
+                  has the first address in it. With a single address like
+                  10.0.0.1/32, this is only the server, and the users can have
+                  addresses from the networks in tenant-mapping.";
             }
 
             leaf tunnel-tenant {
                 type authy:tenant-ref;
-                mandatory true;
-                description "Tenant of the users in the VPN.";
+                description
+                  "Tenant of the users in tunnel-subnet, except for the networks
+                  in tenant-mapping. It is only necessary without
+                  tenant-mapping.";
             }
 
             leaf loopback-address {
@@ -160,6 +169,24 @@ module dualguard {
 
             container advanced {
                 description "Settings that most routers do not need.";
+
+                list tenant-mapping {
+                    key "subnet";
+                    description "Tenants for networks of the users.";
+
+                    leaf subnet {
+                        type inet:ip-prefix;
+                        description
+                          "Network of users, like 10.0.21.0/24. It must be in
+                          tunnel-subnet, unless that is a single address.";
+                    }
+
+                    leaf tenant {
+                        type authy:tenant-ref;
+                        mandatory true;
+                        description "Tenant of the users in this network.";
+                    }
+                }
 
                 leaf-list additional-route {
                     type inet:ip-prefix;

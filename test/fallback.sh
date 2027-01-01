@@ -63,7 +63,7 @@ client sysctl -qw net.ipv4.conf.all.rp_filter=1 net.ipv4.conf.c0.rp_filter=1
 
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
 sed -i 's/^#Fallback/Fallback/; s/^SessionLifetime = .*/&\nKeyRenewal = 10s/' "$DUALGUARD_CONFIG"
-(cd "$tmp" && "$bin/dualguard-server" user add fallback >/dev/null)
+(cd "$tmp" && "$bin/dualguard-server" user add fallback --address auto >/dev/null)
 grep -qx "Fallback = https://203.0.113.1" "$tmp/fallback.dgconf" || fail "the profile has no address for TLS"
 sed -i '/^Fallback/d' "$tmp/fallback.dgconf" # like an older profile
 start_server() {

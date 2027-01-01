@@ -83,6 +83,14 @@ func TestMergeUnrelated(t *testing.T) {
 	if _, err := Merge(nil, mergeText("x", "b=1"), used); !errors.Is(err, ErrDifferentServers) {
 		t.Errorf("got %v", err)
 	}
+	token := []byte(string(empty) + "\n[Token]\nName = tool\nHash = h\n")
+	for _, other := range []string{"a", "z"} {
+		for _, pair := range [][2][]byte{{token, mergeText(other)}, {mergeText(other), token}} {
+			if got, err := Merge(nil, pair[0], pair[1]); err != nil || string(got) != string(token) {
+				t.Errorf("the token is lost: %s, %v", got, err)
+			}
+		}
+	}
 	a, _ := Merge(nil, empty, mergeText("y"))
 	b, _ := Merge(nil, mergeText("y"), empty)
 	if string(a) != string(b) {

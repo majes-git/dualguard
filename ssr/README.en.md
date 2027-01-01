@@ -4,7 +4,7 @@
 
 The plugin `128T-dualguard` runs the DualGuard server on Session Smart Routers (SSR). You configure it on the conductor like any other part of the router. The conductor then creates the interface, services and service routes, and installs the server on the router.
 
-**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, the failure of a node and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. The plugin has not run on a real HA router yet.
+**What has been tested:** The data model fits SSR 7.2.5. Installation, operation, the failure of a node and removal were tested on Oracle Linux 9 with a simulated SSR, also with Juniper's original network scripts. It also runs on a real HA router.
 
 ## Setup
 
@@ -70,8 +70,8 @@ Everything else is then done through the [REST API](../README.en.md#rest-api) on
 | `enabled` | `true` | `false` removes the server from the router. Keys and users stay |
 | `endpoint` | required | Public name or address of the server, for the profiles and the [service addresses](#service-addresses) |
 | `port`, `login-port` | `51820`, `51821` | UDP ports |
-| `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN |
-| `tunnel-tenant` | required | Tenant of the users |
+| `tunnel-subnet` | required | Network of the users in the VPN. The server gets the first address, and the clients reach the network through the VPN. With a single address like `10.0.0.1/32`, the users come from the networks in `tenant-mapping` |
+| `tunnel-tenant` | | Tenant of the users in `tunnel-subnet`. Required without `tenant-mapping` |
 | `loopback-address` | `169.254.141.4/30` | Internal network between SSR and server. The second node uses the next network of the same size |
 | `passkey` | `false` | Allow [passkeys](../README.en.md#passkeys). Opens TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` and `tls.key` in `/etc/128technology/dualguard` | Files with the certificate and its key on the router. If they are missing and passkeys are off, the [certificate from the conductor](#certificate-of-the-rest-api) is used |
@@ -86,6 +86,7 @@ Below `advanced`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
+| `tenant-mapping` | | [Tenants for networks of the users](#tenants-by-department) |
 | `additional-route` | | More networks that the clients reach through the VPN. `0.0.0.0/0` sends all traffic there |
 | `dns-server` | | DNS servers for the clients |
 | `api-access` | | Tenants that may reach the REST API. Without an entry, nobody can |
@@ -109,6 +110,34 @@ On every commit, the conductor determines the IPv4 addresses of `endpoint`, with
 - **DNS does not answer:** The conductor uses the addresses from the last commit and writes a warning to its log. If it does not know any yet and `service-address` is missing, it rejects the commit with a message.
 - **The conductor sees other addresses in DNS than the clients**, for example internal ones: Enter the public ones in `service-address`.
 - **IPv6:** The plugin does not use AAAA records, because the network between the SSR and the server only supports IPv4.
+
+## Tenants by department
+
+`tenant-mapping` gives networks of the users their own tenants. This way, the SSR can have different rules for each department:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.1/32
+
+    advanced
+        tenant-mapping  10.10.21.0/24
+            tenant  sales.corp
+        exit
+
+        tenant-mapping  10.10.22.0/24
+            tenant  tech.corp
+        exit
+    exit
+exit
+```
+
+- **Single address in `tunnel-subnet`**, as here: It only belongs to the server. Each new user gets an address or a network, for example `10.10.21.0/24` for the next free address in it. `auto` is not possible. Enter every network that you use here. A user with another address can log in, but the SSR has no tenant for them. See [Addresses of the users](../README.en.md#addresses-of-the-users).
+- **Network in `tunnel-subnet`**, for example `10.10.0.0/16`: The entries must be inside of it. All other addresses belong to `tunnel-tenant`. Without it, users with these addresses have no tenant.
+- **Networks inside of each other:** The tenant of the smaller network applies. The plugin takes it out of the larger one, so the generated `network-interface` often has several small networks.
+- **Traffic between users:** The clients only send `tunnel-subnet` and `additional-route` through the VPN. If they should reach other departments, add those networks to `additional-route`, too.
+
+Existing users stay valid. Before you change from a network to a single address, their networks need an entry. If the address of the server stays the same, as from `10.0.0.0/24` to `10.0.0.1/32`, they do not have to log in again. For the way back, all users must have addresses from `tunnel-subnet` again, otherwise the server does not start.
 
 ## Certificate of the REST API
 
@@ -135,12 +164,12 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ### Commands
 
-These commands are in the PCLI of the conductor and in its GUI, under “Plugins” in the tab “Commands”. The router, the node and the user name are input fields, in the PCLI for example `dualguard-kick router ROUTER node NODE max`.
+These commands are in the PCLI of the conductor and in its GUI, under “Plugins” in the tab “Commands”. The router, the node, the user name and, for `dualguard-add`, the address are input fields, in the PCLI for example `dualguard-kick router ROUTER node NODE max`.
 
 | Command | Effect |
 |---|---|
 | `dualguard-check` | Version, certificate, connection to the other node and problems, like `dualguard-server check` |
-| `dualguard-add` | Adds a user and shows the profile and the TOTP secret once, also as a QR code |
+| `dualguard-add` | Adds a user and shows the profile and the TOTP secret once, also as a QR code. The address is required: an IP, a network or `auto`, see [Addresses of the users](../README.en.md#addresses-of-the-users) |
 | `dualguard-log` | Last logins, refused attempts and ended sessions of a user on this node |
 | `dualguard-kick` | Ends the session. The user can log in again |
 | `dualguard-disable`, `dualguard-enable` | Locks a user out and ends the session, or lets the user in again |
@@ -161,7 +190,8 @@ If the router has two nodes, the server runs on both. There is no setting for th
 
 - Your own files for `tls-cert` and `tls-key` must be the same on both nodes. The servers recognize each other by the key of the certificate. So replace the key on both shortly after one another.
 - The nodes reach each other through the interface that they also use otherwise (`forwarding false`, type `fabric` or `shared`), on TCP port 8446. The plugin opens the port in firewalld for the other node.
-- At the first setup, each node waits for the other one before there are new keys. The state is `starting` until then.
+- At its first start, a node without a configuration waits up to 30 seconds for the other one, which may already have keys and users. The state is `starting` until then. If the other one cannot be reached, the node starts alone with new keys. With a configuration, it always starts at once.
+- If both nodes have started alone, they synchronize as soon as they reach each other. The keys come from the node that already has users, and the other one restarts once for that. So add users on one node only until then. If both already have their own users, they go on separately, and `dualguard-check` explains how to take over one of them.
 - A new or replaced node gets everything from the other one.
 - After `user reset`, the old credentials stop working on both nodes at once. If the nodes are disconnected, the other one still accepts them until the connection is back.
 

@@ -32,14 +32,19 @@ const usage = `Usage: dualguard-server COMMAND
   init --endpoint HOST [--address LIST] [--routes LIST] [--dns LIST]
                          create the configuration
   run                    run the server
-  user add NAME [--address IP] [--out FILE]
-                         add a user, write the profile and show the QR code
-  user add NAME --show [--address IP]
+  user add NAME --address LIST [--out FILE]
+                         add a user, write the profile and show the QR code.
+                         LIST has addresses, networks for the next free address
+                         in each, or auto for the next free ones in Address of
+                         the server
+  user add NAME --address LIST --show
                          the same, but show the profile instead of writing it
-  user add NAME --wireguard [--address IP] [--out FILE]
+  user add NAME --address LIST --wireguard [--out FILE]
                          add a device with the common WireGuard app. It has no
                          second factor and stays admitted until you disable or
                          remove it
+  user address NAME LIST change the addresses and end the session. The profile of
+                         a WireGuard device needs the new address, too
   user passkey NAME [--remove]
                          show a link that adds a passkey, or delete all
   user biometrics NAME [--remove ID|all]
@@ -135,7 +140,7 @@ func command(name string, args []string) error {
 	case "init":
 		return initialize(args)
 	case "run":
-		return serve()
+		return run()
 	case "user":
 		if len(args) == 1 && args[0] == "list" {
 			c, err := load()
@@ -150,11 +155,7 @@ func command(name string, args []string) error {
 				if u.Disabled {
 					kind += "\tdisabled"
 				}
-				var addresses []string
-				for _, a := range u.Addresses {
-					addresses = append(addresses, a.Addr().String())
-				}
-				fmt.Printf("%s\t%s%s\n", u.Name, strings.Join(addresses, ", "), kind)
+				fmt.Printf("%s\t%s%s\n", u.Name, addressTexts(u), kind)
 			}
 			return nil
 		}
@@ -163,6 +164,9 @@ func command(name string, args []string) error {
 		}
 		if len(args) == 2 && (args[0] == "disable" || args[0] == "enable") {
 			return enableUser(args[1], args[0] == "enable")
+		}
+		if len(args) == 3 && args[0] == "address" {
+			return moveUser(args[1], args[2])
 		}
 		if len(args) >= 2 && args[0] == "passkey" && (len(args) == 2 || len(args) == 3 && args[2] == "--remove") {
 			return passkeys(args[1], len(args) == 3)
@@ -284,6 +288,8 @@ Issuer = %s
 # UDP ports for the VPN and for the login. Both must be reachable.
 Port = %d
 LoginPort = %d
+# The server and its networks, from which "auto" takes the addresses of the users.
+# With a single address like 10.99.0.1/32, users can have any address.
 Address = %s
 Routes = %s
 %sMTU = %d
@@ -367,7 +373,9 @@ func firewallCommands(addresses string) (up, down string, err error) {
 		if p.Addr().Is6() {
 			program = "ip6tables"
 		}
-		nat = append(nat, fmt.Sprintf("%s -t nat -A POSTROUTING -s %s -o eth0 -j MASQUERADE; ", program, p.Masked()))
+		if !p.IsSingleIP() { // otherwise the users have addresses from networks of their own
+			nat = append(nat, fmt.Sprintf("%s -t nat -A POSTROUTING -s %s -o eth0 -j MASQUERADE; ", program, p.Masked()))
+		}
 		if !slices.Contains(programs, program) {
 			programs = append(programs, program)
 		}
@@ -386,7 +394,7 @@ func dnsLine(dns string) string {
 
 func addUser(name string, args []string) error {
 	flags := flag.NewFlagSet("user add", flag.ExitOnError)
-	address := flags.String("address", "", "addresses in the VPN, by default the next free one")
+	address := flags.String("address", "", "addresses in the VPN, networks for the next free one in each, or auto")
 	out := flags.String("out", "", "file for the profile, by default named after the user")
 	device := flags.Bool("wireguard", false, "for the common WireGuard app, without a second factor")
 	show := flags.Bool("show", false, "show the profile instead of writing a file")
@@ -405,14 +413,13 @@ func addUser(name string, args []string) error {
 		second = withNone
 	}
 
-	var addresses []string
-	if *address != "" {
-		addresses = strings.Split(*address, ",")
+	if *address == "" {
+		return errors.New("--address is required: an address, a network for the next free one in it, or auto")
 	}
 	if _, err := os.Stat(*out); err == nil && !*show {
 		return fmt.Errorf("%s already exists", *out)
 	}
-	u, err := createUser(name, addresses, second, factorRules{}, false)
+	u, err := createUser(name, strings.Split(*address, ","), second, factorRules{}, false)
 	if err != nil {
 		return err
 	}
@@ -669,6 +676,30 @@ func removeUser(name string) error {
 	}
 	fmt.Printf("Removed %s.\n", name)
 	return reloadIfRunning()
+}
+
+func moveUser(name, addresses string) error {
+	if err := changeConfig(addressChange(name, strings.Split(addresses, ","))); err != nil {
+		return err
+	}
+	c, err := load()
+	if err != nil {
+		return err
+	}
+	for _, u := range c.Users {
+		if u.Name == name {
+			fmt.Printf("%s has the address %s.\n", name, addressTexts(u))
+		}
+	}
+	return reloadIfRunning()
+}
+
+func addressTexts(u *conf.User) string {
+	var list []string
+	for _, a := range u.Addresses {
+		list = append(list, a.Addr().String())
+	}
+	return strings.Join(list, ", ")
 }
 
 func enableUser(name string, enabled bool) error {

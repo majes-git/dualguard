@@ -34,7 +34,7 @@ sudo apt install ./dualguard-server_*_amd64.deb
 sudo dualguard-server init --endpoint vpn.example.com --routes "0.0.0.0/0, ::/0" --dns 10.99.0.1
 sudo nano /etc/dualguard/server.conf        # PostUp and PostDown, see below
 sudo systemctl restart dualguard-server
-sudo dualguard-server user add max          # writes max.dgconf and shows the QR code
+sudo dualguard-server user add max --address auto  # writes max.dgconf and shows the QR code
 ```
 
 On RHEL, AlmaLinux and Rocky Linux, the first step is `sudo dnf install ./dualguard-server-*.x86_64.rpm`. The rpm packages do not start the service on their own, so run `sudo systemctl enable --now dualguard-server` after `init`. The same applies to the client with `dualguard`. The server package requires the `wireguard` kernel module. The standard kernel of EL9 includes it. On Session Smart Routers, the package `kmod-wireguard` provides it.
@@ -50,7 +50,7 @@ The server's clock must be correct, otherwise it refuses valid codes. In that ca
 
 Send the profile and the QR code through separate channels. The profile leaves out the TOTP secret on purpose. Every device needs its own user, for example `max-laptop`, because a new login ends the old session.
 
-More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
+More commands: `status`, `kick NAME`, `user list`, `user address NAME LIST`, `user disable NAME`, `user enable NAME`, `user reset NAME`, `user remove NAME`, `reload`.
 
 `check` shows the version, the time of the start, the certificates and the connection to the other server of a pair. Below, it lists problems, for example an expired certificate, a change that still needs a restart, or an old program that is still running after an update. If there are any, the exit code is 1.
 
@@ -62,14 +62,42 @@ More commands: `status`, `kick NAME`, `user list`, `user disable NAME`, `user en
 
 **Lost device:** `user reset max` makes all credentials of a user invalid. The session ends at once. The old profile, TOTP, passkeys, Touch ID, Windows Hello and security keys no longer work. The command writes a new profile (`--out FILE` changes the name) and shows a new QR code for the authenticator app. The name, the address and a lock from `user disable` stay. A [WireGuard device](#wireguard-app-without-a-second-factor) gets a new profile, and a user without TOTP then needs a link from `user passkey`. The [standby server](#standby-server) takes over the change with its next sync.
 
+### Addresses of the users
+
+Every new user needs an address, with `--address` in the CLI and `addresses` in the REST API. There are three kinds, and a list with commas can mix them:
+
+| Value | Effect |
+| --- | --- |
+| `auto` | The next free address from the networks in `Address`, one for IPv4 and one for IPv6. Next to other values, `auto` only adds the missing IP version |
+| `10.10.21.11` | Exactly this address |
+| `10.10.21.0/24` | The next free address in this network |
+
+`Address` under `[Server]` decides which addresses are allowed, separately for IPv4 and IPv6:
+
+- **Network**, for example `10.99.0.1/24`: The addresses must be in one of the networks, and `auto` is possible.
+- **Single address**, for example `10.10.20.1/32` or `fd12::1/128`: Users can have any address, and there is no `auto` for them. This way, each department can have a network of its own. The server adds a route on `dg0` for each user.
+
+```sh
+sudo dualguard-server init --endpoint vpn.example.com --address 10.10.20.1/32
+sudo dualguard-server user add anna --address 10.10.21.0/24     # sales, next free address
+sudo dualguard-server user add ben --address 10.10.22.11        # engineering, fixed address
+sudo dualguard-server user address ben 10.10.21.0/24            # moves to another department
+```
+
+`user address` ends the session, and the profile stays valid. Only [WireGuard devices](#wireguard-app-without-a-second-factor) also need the new address in their profile. If the current address fits the new value, the user keeps it.
+
+**Firewall rules by department:** A firewall behind the server only sees the addresses of the users without NAT. For this, leave out the rules with `-t nat` in `PostUp` and `PostDown`, and add a route to the networks of the users through the server in the network behind it. With a single address, the generated `server.conf` has no NAT for this IP version. If you need it for access to the Internet, add a line like `iptables -t nat -A POSTROUTING -s 10.10.21.0/24 -o eth0 -j MASQUERADE` for each network.
+
+A change of `Address` needs a restart. If the first address changes, everyone has to log in again.
+
 ### IPv4 and IPv6
 
-`init` creates two networks for the VPN: `10.99.0.1/24` and a random private IPv6 network. For your own networks, use `--address "10.1.0.1/24, fd12:3456:789a::1/64"`. Every new user gets the next free address from both networks and can use IPv4 and IPv6 in the tunnel at the same time. If the server itself has no IPv6, there is only IPv4.
+`init` creates two networks for the VPN: `10.99.0.1/24` and a random private IPv6 network. For your own networks, use `--address "10.1.0.1/24, fd12:3456:789a::1/64"`. With `--address auto`, a new user gets the next free address from both networks and can use IPv4 and IPv6 in the tunnel at the same time. If the server itself has no IPv6, there is only IPv4.
 
 **Existing servers** keep their networks. This adds IPv6:
 
 1. In `server.conf` under `[Server]`, append an IPv6 network to `Address`, for example `Address = 10.99.0.1/24, fd12:3456:789a::1/64`. `Routes` must contain the IPv6 networks you want, such as `::/0`.
-2. For each existing user, append an address from this network to `Address`.
+2. Give each existing user an address from this network: `user address NAME auto` keeps the IPv4 address and adds IPv6.
 3. Set up forwarding and the firewall rules for IPv6 as above and restart the server.
 
 The users then log in again. Their profiles stay the same. Only [WireGuard devices](#wireguard-app-without-a-second-factor) also need the new address in their profile.
@@ -275,7 +303,7 @@ location /tunnel/ {
 A smartphone or another device can also connect with the ordinary WireGuard app. For this, add it explicitly as a WireGuard device:
 
 ```sh
-sudo dualguard-server user add max-phone --wireguard    # writes max-phone.conf and shows the QR code
+sudo dualguard-server user add max-phone --address auto --wireguard    # writes max-phone.conf and shows the QR code
 ```
 
 Scan the QR code with the app, or import the `.conf` there. The management UI has a check box for this when you add a user, the REST API has the field `wireguard`.
@@ -339,15 +367,15 @@ APITLS = /etc/ssl/vpn.pem /etc/ssl/vpn.key
 sudo dualguard-server token add management      # shows the token once
 sudo systemctl restart dualguard-server         # only needed after changes in [Server]
 
-curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop"}' https://vpn.example.com:8444/v1/users
+curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop", "addresses": ["auto"]}' https://vpn.example.com:8444/v1/users
 ```
 
 | Request | Effect |
 | --- | --- |
 | `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `enabled` is `false` for disabled ones. `forbidden_2fa` lists the second factors that the user may not use, with the rules for all |
 | `GET /v1/users/NAME` | One user |
-| `POST /v1/users` | Creates a user. `name` is required. `addresses` is a list, without it the server assigns the next free address. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
-| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
+| `POST /v1/users` | Creates a user. `name` and `addresses` are required. `addresses` is a list of [addresses, networks and `auto`](#addresses-of-the-users), and `"addresses": "auto"` also works for a single value. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
+| `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `addresses` changes the addresses as in `POST`, and ends the session if they are then different. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
 | `POST /v1/users/NAME/reset` | For a lost device: ends the session, replaces the keys and the TOTP secret, and deletes passkeys, Touch ID, Windows Hello and security keys. The response contains `profile` and `totp_url` as for a new user. `"language": "de"` is possible |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |

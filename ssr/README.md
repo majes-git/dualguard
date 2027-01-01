@@ -4,7 +4,7 @@
 
 Das Plugin `128T-dualguard` betreibt den DualGuard-Server auf Session Smart Routern (SSR). Du konfigurierst ihn auf dem Conductor wie jeden anderen Teil des Routers. Der Conductor legt dann Interface, Services und Service-Routen an und installiert den Server auf dem Router.
 
-**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, der Ausfall eines Nodes und das Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten HA-Router lief das Plugin noch nicht.
+**Was geprüft ist:** Das Datenmodell passt zu SSR 7.2.5. Installation, Betrieb, der Ausfall eines Nodes und das Entfernen sind unter Oracle Linux 9 mit einem nachgestellten SSR getestet, auch mit den originalen Netzwerk-Skripten von Juniper. Auf einem echten HA-Router läuft das Plugin ebenfalls.
 
 ## Einrichtung
 
@@ -70,8 +70,8 @@ Alles Weitere läuft über die [REST-API](../README.md#rest-api) auf TCP-Port 84
 | `enabled` | `true` | `false` entfernt den Server vom Router. Schlüssel und Benutzer bleiben |
 | `endpoint` | erforderlich | Öffentlicher Name oder Adresse des Servers, für die Profile und die [Service-Adressen](#service-adressen) |
 | `port`, `login-port` | `51820`, `51821` | UDP-Ports |
-| `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN |
-| `tunnel-tenant` | erforderlich | Tenant der Benutzer |
+| `tunnel-subnet` | erforderlich | Netz der Benutzer im VPN. Der Server bekommt die erste Adresse, die Clients erreichen das Netz durch das VPN. Mit einer einzelnen Adresse wie `10.0.0.1/32` kommen die Benutzer aus den Netzen in `tenant-mapping` |
+| `tunnel-tenant` | | Tenant der Benutzer in `tunnel-subnet`. Ohne `tenant-mapping` erforderlich |
 | `loopback-address` | `169.254.141.4/30` | Internes Netz zwischen SSR und Server. Der zweite Node benutzt das nächste Netz gleicher Größe |
 | `passkey` | `false` | [Passkeys](../README.md#passkeys) erlauben. Öffnet TCP 443 |
 | `tls-cert`, `tls-key` | `tls.certificate` und `tls.key` in `/etc/128technology/dualguard` | Dateien mit Zertifikat und Schlüssel auf dem Router. Fehlen sie, gilt ohne Passkeys das [Zertifikat vom Conductor](#zertifikat-der-rest-api) |
@@ -86,6 +86,7 @@ Unter `advanced`:
 
 | Einstellung | Standard | Bedeutung |
 | --- | --- | --- |
+| `tenant-mapping` | | [Tenants für einzelne Netze der Benutzer](#tenants-pro-abteilung) |
 | `additional-route` | | Weitere Netze, die die Clients durch das VPN erreichen. `0.0.0.0/0` leitet den gesamten Verkehr hinein |
 | `dns-server` | | DNS-Server für die Clients |
 | `api-access` | | Tenants, die die REST-API erreichen dürfen. Ohne Eintrag erreicht sie niemand |
@@ -109,6 +110,34 @@ Der Conductor ermittelt bei jedem Commit die IPv4-Adressen von `endpoint`, bei e
 - **DNS antwortet nicht:** Der Conductor nimmt die Adressen vom letzten Commit und schreibt eine Warnung in sein Log. Kennt er noch keine und fehlt `service-address`, lehnt er den Commit mit einer Meldung ab.
 - **Der Conductor sieht im DNS andere Adressen als die Clients**, zum Beispiel interne: Trage die öffentlichen in `service-address` ein.
 - **IPv6:** AAAA-Einträge benutzt das Plugin nicht, weil das Netz zwischen SSR und Server nur IPv4 kann.
+
+## Tenants pro Abteilung
+
+`tenant-mapping` ordnet Netzen der Benutzer eigene Tenants zu. So gelten im SSR für jede Abteilung eigene Regeln:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.1/32
+
+    advanced
+        tenant-mapping  10.10.21.0/24
+            tenant  sales.corp
+        exit
+
+        tenant-mapping  10.10.22.0/24
+            tenant  tech.corp
+        exit
+    exit
+exit
+```
+
+- **Einzelne Adresse in `tunnel-subnet`**, wie hier: Sie gehört nur dem Server. Beim Anlegen bekommt jeder Benutzer eine Adresse oder ein Netz, zum Beispiel `10.10.21.0/24` für die nächste freie Adresse daraus. `auto` ist nicht möglich. Trage hier jedes Netz ein, das du vergibst. Ein Benutzer mit einer anderen Adresse kann sich anmelden, der SSR kennt aber keinen Tenant für ihn. Mehr dazu unter [Adressen der Benutzer](../README.md#adressen-der-benutzer).
+- **Netz in `tunnel-subnet`**, zum Beispiel `10.10.0.0/16`: Die Einträge müssen darin liegen. Alle übrigen Adressen gehören zu `tunnel-tenant`. Fehlt er, haben Benutzer mit diesen Adressen keinen Tenant.
+- **Netze ineinander:** Es gilt der Tenant des kleineren Netzes. Das Plugin rechnet es aus dem größeren heraus, deshalb stehen im erzeugten `network-interface` oft mehrere kleine Netze.
+- **Verkehr zwischen den Benutzern:** Die Clients schicken nur `tunnel-subnet` und `additional-route` durch das VPN. Sollen sie andere Abteilungen erreichen, gehören deren Netze auch in `additional-route`.
+
+Vorhandene Benutzer bleiben gültig. Vor dem Wechsel von einem Netz zu einer einzelnen Adresse brauchen ihre Netze einen Eintrag. Bleibt die Adresse des Servers gleich, etwa von `10.0.0.0/24` zu `10.0.0.1/32`, müssen sie sich nicht neu anmelden. Für den Weg zurück müssen alle Benutzer wieder Adressen aus `tunnel-subnet` haben, sonst startet der Server nicht.
 
 ## Zertifikat der REST-API
 
@@ -135,12 +164,12 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ### Commands
 
-Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node und Benutzername sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
+Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node, Benutzername und bei `dualguard-add` die Adresse sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
 
 | Befehl | Wirkung |
 |---|---|
 | `dualguard-check` | Version, Zertifikat, Verbindung zum anderen Node und Probleme, wie `dualguard-server check` |
-| `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code |
+| `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code. Die Adresse ist Pflicht: eine IP, ein Netz oder `auto`, siehe [Adressen der Benutzer](../README.md#adressen-der-benutzer) |
 | `dualguard-log` | Letzte Anmeldungen, abgelehnte Versuche und beendete Sitzungen eines Benutzers auf diesem Node |
 | `dualguard-kick` | Beendet die Sitzung. Der Benutzer kann sich neu anmelden |
 | `dualguard-disable`, `dualguard-enable` | Sperrt einen Benutzer und beendet seine Sitzung, oder lässt ihn wieder zu |
@@ -161,7 +190,8 @@ Hat der Router zwei Nodes, läuft der Server auf beiden. Dafür gibt es keine Ei
 
 - Eigene Dateien für `tls-cert` und `tls-key` müssen auf beiden Nodes gleich sein. Die Server erkennen einander am Schlüssel des Zertifikats. Tausche den Schlüssel deshalb auf beiden kurz nacheinander.
 - Die Nodes erreichen sich über das Interface, über das sie auch sonst miteinander sprechen (`forwarding false`, Typ `fabric` oder `shared`), auf TCP-Port 8446. In firewalld gibt das Plugin den Port für den anderen Node frei.
-- Bei der ersten Einrichtung wartet jeder Node auf den anderen, bevor es neue Schlüssel gibt. So lange ist der Zustand `starting`.
+- Ein Node ohne Konfiguration wartet beim ersten Start bis zu 30 Sekunden auf den anderen, weil dieser schon Schlüssel und Benutzer haben kann. So lange ist der Zustand `starting`. Ist der andere nicht erreichbar, startet der Node allein mit neuen Schlüsseln. Mit einer Konfiguration startet er immer sofort.
+- Sind beide Nodes allein gestartet, gleichen sie sich ab, sobald sie sich erreichen. Die Schlüssel kommen von dem Node, der schon Benutzer hat, der andere startet dafür einmal neu. Lege Benutzer deshalb zuerst nur auf einem Node an. Haben beide schon eigene Benutzer, laufen sie getrennt weiter, und `dualguard-check` erklärt, wie du einen davon übernimmst.
 - Ein neuer oder ausgetauschter Node bekommt alles vom anderen.
 - Nach `user reset` gelten die alten Zugangsdaten auf beiden Nodes sofort nicht mehr. Haben die Nodes gerade keine Verbindung, nimmt der andere sie noch an, bis die Verbindung wieder steht.
 

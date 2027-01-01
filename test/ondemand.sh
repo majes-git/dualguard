@@ -52,8 +52,8 @@ ip -n od-server addr add 203.0.113.1/30 dev client
 move $office
 "$bin/dualguard-server" init --endpoint 203.0.113.1 --routes 10.99.0.0/24 >/dev/null
 cd "$tmp"
-"$bin/dualguard-server" user add od-user >/dev/null
-"$bin/dualguard-server" user add od-phone --wireguard >/dev/null
+"$bin/dualguard-server" user add od-user --address auto >/dev/null
+"$bin/dualguard-server" user add od-phone --address auto --wireguard >/dev/null
 ip netns exec od-server "$bin/dualguard-server" run 2>"$tmp/server.log" & pids+=($!)
 ip netns exec od-client "$bin/dualguard" service 2>"$tmp/client.log" & pids+=($!)
 within 10 grep -q ready "$tmp/client.log" || fail "no service"

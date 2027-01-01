@@ -210,7 +210,7 @@ wait_for 10 status 'bool(v["hardware"].get("job", {}).get("error"))'
 
 step "server"
 manage init --endpoint $wan.3 --address 10.77.0.1/24 --routes 10.77.0.0/24,10.50.0.0/24 --dns 10.50.0.1 >/dev/null
-manage user add router --out "$tmp/router.dgconf" >/dev/null
+manage user add router --address auto --out "$tmp/router.dgconf" >/dev/null
 sed -n 's/^TOTP = //p' "$tmp/server/server.conf" >"$tmp/totp"
 serve() { DUALGUARD_USERSPACE=1 DUALGUARD_CONFIG="$tmp/server/server.conf" DUALGUARD_SOCKET="$tmp/server/sock" DUALGUARD_STATE="$tmp/server/state" DUALGUARD_RUNTIME="$tmp/server/run" \
 	ip netns exec owc-server "$bin/dualguard-server" run 2>>"$tmp/server.log" & echo $! >"$tmp/server.pid"; }

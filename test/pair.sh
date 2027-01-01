@@ -109,16 +109,16 @@ key() { grep -E '^(PrivateKey|TunnelKey)' "$tmp/$1/server.conf"; }
 [[ $(key 1) == $(key 2) && $(key 1 | wc -l) == 2 ]] || fail "different keys"
 
 step "users"
-manage 1 user add pair >/dev/null
+manage 1 user add pair --address auto >/dev/null
 known 2 pair || fail "a new user is missing on the other server"
-manage 2 user add second >/dev/null
+manage 2 user add second --address auto >/dev/null
 known 1 second || fail "a new user is missing on the first server"
-manage 1 user add phone --wireguard >/dev/null
+manage 1 user add phone --address auto --wireguard >/dev/null
 manage 2 user remove second >/dev/null
 unknown 1 second || fail "a removed user is still there"
 token=$(manage 2 token add tool 2>/dev/null)
 api() { client curl -ksS --noproxy '*' -H "Authorization: Bearer $token" "$@"; }
-api -X POST https://198.51.100.1:8444/v1/users -d '{"name": "api"}' | grep -q totp_url || fail "API"
+api -X POST https://198.51.100.1:8444/v1/users -d '{"name": "api", "addresses": "auto"}' | grep -q totp_url || fail "API"
 api https://198.51.100.2:8444/v1/users/api | grep -q '"name":"api"' || fail "the user is missing in the API of the other server"
 
 step "login"
@@ -152,7 +152,7 @@ reach >/dev/null || fail "not reachable after a renewal"
 [[ $("$bin/dualguard" status) == *" connected"* ]] || fail "the session is gone"
 
 step "changes while it is away"
-manage 2 user add alone >/dev/null
+manage 2 user add alone --address auto >/dev/null
 manage 2 user remove api >/dev/null
 rm -rf "$tmp/1/run" # like a reboot
 : >"$tmp/1.log"
@@ -264,7 +264,7 @@ cp "$tmp/other.key" "$tmp/1/tls.key"
 start 1
 wait_for 10 "it does not start alone" has 1 ready
 wait_for 10 "no explanation" has 1 "both need the same"
-manage 1 user add stranger >/dev/null
+manage 1 user add stranger --address auto >/dev/null
 sleep 6
 unknown 2 stranger || fail "a server without the key can change users"
 step "passed"

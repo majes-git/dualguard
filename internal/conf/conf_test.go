@@ -28,8 +28,8 @@ func TestServer(t *testing.T) {
 	if len(c.Users) != 2 || c.Users[1].Name != "bob" || c.Port != DefaultPort || c.Lifetime != DefaultLifetime {
 		t.Errorf("unexpected config: %+v", c)
 	}
-	if a, err := c.FreeAddresses(); err != nil || join(a) != "10.9.0.4/32" {
-		t.Errorf("FreeAddresses = %v, %v", a, err)
+	if a, err := c.Assign(&User{Name: "new"}, []string{"auto"}); err != nil || join(a) != "10.9.0.4/32" {
+		t.Errorf("Assign = %v, %v", a, err)
 	}
 
 	changed, err := SetUserKey([]byte(text), "alice", "TOTP", "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
@@ -351,26 +351,70 @@ Endpoint = [2001:db8::1]:51820
 	}
 }
 
-func TestFreeAddresses(t *testing.T) {
-	for _, test := range []struct{ networks, users, want string }{
-		{"10.9.0.1/29, fd00::1/64", "", "10.9.0.2/32, fd00::2/128"},
-		{"fd00::1/64, 10.9.0.1/29", "10.9.0.2, fd00::2", "10.9.0.3/32, fd00::3/128"},
-		{"10.9.0.1/29, fd00::1/64", "10.9.0.2", "10.9.0.3/32, fd00::2/128"}, // from before IPv6
-		{"fd00::1/64", "", "fd00::2/128"},
-		{"10.9.0.1/30, 10.9.1.1/30", "10.9.0.2", "10.9.1.2/32"},
-		{"10.9.0.1/30, fd00::1/64", "10.9.0.2", ""},
+func TestAssign(t *testing.T) {
+	const manual = "10.9.0.1/32, fd00::1/128"
+	for _, test := range []struct{ networks, others, own, items, want string }{
+		{"10.9.0.1/29, fd00::1/64", "", "", "auto", "10.9.0.2/32, fd00::2/128"},
+		{"fd00::1/64, 10.9.0.1/29", "10.9.0.2, fd00::2", "", "auto", "10.9.0.3/32, fd00::3/128"},
+		{"10.9.0.1/29, fd00::1/64", "10.9.0.2", "", "auto", "10.9.0.3/32, fd00::2/128"}, // from before IPv6
+		{"fd00::1/64", "", "", "auto", "fd00::2/128"},
+		{"10.9.0.1/30, 10.9.1.1/30", "10.9.0.2", "", "auto", "10.9.1.2/32"},
+		{"10.9.0.1/30, fd00::1/64", "10.9.0.2", "", "auto", ""},
+		// Networks, and auto for the other version.
+		{"10.9.0.1/16, fd00::1/64", "10.9.2.1", "", "10.9.2.0/24", "10.9.2.2/32"},
+		{"10.9.0.1/16, fd00::1/64", "", "", "10.9.0.0/24, AUTO", "10.9.0.2/32, fd00::2/128"},
+		{"10.9.0.1/16, fd00::1/64", "", "", "auto, 10.9.2.7", "10.9.2.7/32, fd00::2/128"},
+		{manual, "10.9.2.1", "", "10.9.2.0/24, fd00:2::/64", "10.9.2.2/32, fd00:2::1/128"},
+		{manual, "10.9.2.1", "", "10.9.2.0/30, 10.9.2.2", ""}, // the second one takes the last address
+		{manual, "", "", "10.9.2.7/32", "10.9.2.7/32"},
+		{manual, "", "", "auto", ""},
+		{"10.9.0.1/32, fd00::1/64", "", "", "10.9.2.7, auto", "10.9.2.7/32, fd00::2/128"},
+		// Users keep what fits.
+		{"10.9.0.1/16, fd00::1/64", "10.9.2.1", "10.9.2.9, fd00::9", "10.9.2.0/24, auto", "10.9.2.9/32, fd00::9/128"},
+		{"10.9.0.1/16, fd00::1/64", "10.9.2.1", "10.9.2.9, fd00::9", "10.9.3.0/24", "10.9.3.1/32"},
+		// Mistakes.
+		{manual, "", "", "", ""},
+		{manual, "", "", "10.9.2.5/24", ""},
+		{manual, "", "", "10.9.2", ""},
+		{manual, "10.9.2.1", "", "10.9.2.1", ""},
+		{manual, "", "", "10.9.0.1", ""},
 	} {
 		c := &Server{}
 		if err := list(&c.Addresses, address)(test.networks); err != nil {
 			t.Fatal(err)
 		}
-		u := &User{}
-		if err := list(&u.Addresses, address)(test.users); err != nil {
-			t.Fatal(err)
+		other, u := &User{Name: "other"}, &User{Name: "own"}
+		for user, addresses := range map[*User]string{other: test.others, u: test.own} {
+			if err := list(&user.Addresses, address)(addresses); err != nil {
+				t.Fatal(err)
+			}
 		}
-		c.Users = []*User{u}
-		if got, err := c.FreeAddresses(); join(got) != test.want || (err != nil) != (test.want == "") {
-			t.Errorf("%s with %q: got %v, %v", test.networks, test.users, got, err)
+		c.Users = []*User{other, u}
+		items := strings.FieldsFunc(test.items, func(r rune) bool { return r == ',' })
+		if got, err := c.Assign(u, items); join(got) != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("%+v: got %v, %v", test, got, err)
+		}
+	}
+}
+
+func TestAddressesOutside(t *testing.T) {
+	k, _ := wgtypes.GeneratePrivateKey()
+	for _, test := range []struct {
+		networks, user string
+		good           bool
+		routes         string
+	}{
+		{"10.9.0.1/24", "10.9.0.2", true, ""},
+		{"10.9.0.1/24", "10.9.1.2", false, ""},
+		{"10.9.0.1/32", "10.9.1.2", true, "10.9.1.2/32"},
+		{"10.9.0.1/32", "10.9.0.1", false, ""},
+		{"10.9.0.1/32", "224.0.0.1", false, ""},
+		{"10.9.0.1/32, fd00::1/64", "fd00:1::2", false, ""},
+		{"10.9.0.1/24, 10.8.0.1/32", "10.9.0.2", true, ""},
+	} {
+		c, err := ParseServer([]byte("[Server]\nPrivateKey = " + k.String() + "\nAddress = " + test.networks + "\nRoutes = 0.0.0.0/0\n" + newUser("a", test.user+"/"+map[bool]string{true: "128", false: "32"}[strings.Contains(test.user, ":")])))
+		if (err == nil) != test.good || err == nil && join(c.HostRoutes()) != test.routes {
+			t.Errorf("%+v: %v", test, err)
 		}
 	}
 }

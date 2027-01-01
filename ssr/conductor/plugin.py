@@ -58,7 +58,7 @@ DEFAULTS = {
 LISTS = {
     "router", "node", "device-interface", "network-interface", "address",
     "service-address", "additional-route", "dns-server", "api-access",
-    "forbidden-factor",
+    "forbidden-factor", "tenant-mapping",
 }
 API_PORT = 8444
 log = logging.getLogger(NAME)
@@ -88,6 +88,39 @@ class Settings:
         return ipaddress.ip_network(self["tunnel-subnet"], strict=False)
 
     @property
+    def server_address(self):
+        """The address of the server. Users can have any address when tunnel-subnet
+        is a single one, because the server then has no network to choose from."""
+        return self.subnet[0 if self.manual else 1]
+
+    @property
+    def manual(self):
+        return self.subnet.num_addresses == 1
+
+    @property
+    def mappings(self):
+        """The networks in tenant-mapping with their tenants."""
+        return [(ipaddress.ip_network(m["subnet"], strict=False), m["tenant"]) for m in self["tenant-mapping"]]
+
+    @property
+    def tenant_prefixes(self):
+        """The source addresses of each tenant. They never overlap, because the SSR
+        does not document which tenant would win."""
+        networks = dict(self.mappings)
+        if self["tunnel-tenant"]:
+            networks.setdefault(self.subnet, self["tunnel-tenant"])
+        tenants = {}
+        for network, tenant in networks.items():
+            parts = [network]
+            for other in networks:
+                if networks[other] != tenant and other != network and inside(other, network):
+                    parts = [p for part in parts for p in without(part, other)]
+            tenants.setdefault(tenant, []).extend(parts)
+        return [{"tenant": t, "source-address": [
+            str(n) for v in (4, 6) for n in ipaddress.collapse_addresses(p for p in tenants[t] if p.version == v)
+        ]} for t in sorted(tenants) if tenants[t]]
+
+    @property
     def service_addresses(self):
         """The addresses of the services: those in the configuration and those
         of the endpoint."""
@@ -107,6 +140,18 @@ class Settings:
         network = ipaddress.ip_network(self["loopback-address"], strict=False)
         first = int(network[0]) + number * network.num_addresses + (0 if network.prefixlen == 31 else 1)
         return str(ipaddress.ip_address(first)), str(ipaddress.ip_address(first + 1)), network.prefixlen
+
+
+def without(network, other):
+    """Returns the parts of a network that are not in the other one."""
+    if inside(network, other):
+        return []
+    return list(network.address_exclude(other)) if inside(other, network) else [network]
+
+
+def inside(network, other):
+    """Whether a network is in the other one. subnet_of needs Python 3.7."""
+    return network.version == other.version and network.prefixlen >= other.prefixlen and network.overlaps(other)
 
 
 def lookup(name):
@@ -172,7 +217,7 @@ def server_settings(s):
         "Issuer": s["issuer"],
         "Port": s["port"],
         "LoginPort": s["login-port"],
-        "Address": "%s/%d" % (s.subnet[1], s.subnet.prefixlen),
+        "Address": "%s/%d" % (s.server_address, s.subnet.prefixlen),
         "Routes": ", ".join([str(s.subnet)] + s["additional-route"]),
         "DNS": ", ".join(s["dns-server"]),
         "MTU": s["mtu"],
@@ -228,7 +273,7 @@ def generate_config(config):
                     "name": NAME,
                     "type": "external",
                     "address": [{"ip-address": address, "prefix-length": prefix, "gateway": gateway}],
-                    "tenant-prefixes": [{"tenant": s["tunnel-tenant"], "source-address": [str(s.subnet)]}],
+                    "tenant-prefixes": s.tenant_prefixes,
                 }],
             })
 
@@ -469,13 +514,28 @@ def validate(config):
                   % s["endpoint"], "endpoint")
         if int(s["port"]) == int(s["login-port"]):
             error("port and login-port must differ", "login-port")
-        if s.subnet.num_addresses < 4:
-            error("tunnel-subnet needs room for the server and the users", "tunnel-subnet")
+        if 1 < s.subnet.num_addresses < 4:
+            error("tunnel-subnet needs room for the server and the users, or a single address like 10.0.0.1/32",
+                  "tunnel-subnet")
+        networks = [n for n, _ in s.mappings]
+        if not networks and s.manual:
+            error("with a single address in tunnel-subnet, the networks of the users belong in tenant-mapping",
+                  "advanced/tenant-mapping")
+        elif not networks and not s["tunnel-tenant"]:
+            error("the users need a tenant, in tunnel-tenant or in tenant-mapping", "tunnel-tenant")
+        for network in sorted(set(networks), key=str):
+            if networks.count(network) > 1:
+                error("tenant-mapping has %s twice" % network, "advanced/tenant-mapping")
+            if network.version != s.subnet.version:
+                error("%s in tenant-mapping needs the IP version of tunnel-subnet" % network, "advanced/tenant-mapping")
+            elif not s.manual and not inside(network, s.subnet):
+                error("%s in tenant-mapping is outside of tunnel-subnet. Users can only have such addresses with a "
+                      "single address in tunnel-subnet, like 10.0.0.1/32" % network, "advanced/tenant-mapping")
         loopback = ipaddress.ip_network(s["loopback-address"], strict=False)
         if loopback.prefixlen > 31:
             error("loopback-address needs at least two addresses", "loopback-address")
-        elif loopback.overlaps(s.subnet) if loopback.version == s.subnet.version else False:
-            error("loopback-address and tunnel-subnet overlap", "loopback-address")
+        elif any(loopback.version == n.version and loopback.overlaps(n) for n in [s.subnet] + networks):
+            error("loopback-address overlaps with tunnel-subnet or tenant-mapping", "loopback-address")
         if s["passkey"] and not s["web-url"] and is_address(s["endpoint"]):
             error("passkeys need a name, so endpoint cannot be an address without web-url", "passkey")
     return {"errors": errors, "warnings": []}

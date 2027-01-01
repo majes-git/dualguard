@@ -16,7 +16,7 @@ SERVER = "/usr/local/sbin/dualguard-server"
 # The arguments, and the command line of the server.
 COMMANDS = {
     "dualguard-check": ([], ["check"]),
-    "dualguard-add": (["user-name"], ["user", "add", "{user-name}", "--show"]),
+    "dualguard-add": (["user-name", "address"], ["user", "add", "{user-name}", "--address", "{address}", "--show"]),
     "dualguard-log": (["user-name"], ["user", "log", "{user-name}"]),
     "dualguard-kick": (["user-name"], ["kick", "{user-name}"]),
     "dualguard-disable": (["user-name"], ["user", "disable", "{user-name}"]),
@@ -36,7 +36,7 @@ def main():
     for argument, value in zip(names, map(vars(parser.parse_args()).get, (n.replace("-", "_") for n in names))):
         value = value.strip().strip('"')  # the SSR may pass the quotes of the PCLI
         # Without this, a value could be an option of the server.
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@+/=-]*", value):
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.@+/=:,-]*", value):
             print("Failed: %s is not valid." % argument)
             return
         values["{%s}" % argument] = value

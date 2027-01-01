@@ -38,7 +38,7 @@ function start(name, args, pattern) {
 
 async function main() {
   run("dualguard-server", "init", "--endpoint", "127.0.0.1", "--routes", "10.99.0.0/24");
-  run("dualguard-server", "user", "add", "passkey");
+  run("dualguard-server", "user", "add", "passkey", "--address", "auto");
   const text = fs.readFileSync(config, "utf8").replace(/^#WebURL.*/m, "WebURL = http://localhost:18080\nWebListen = 127.0.0.1:18080");
   fs.writeFileSync(config, text);
   const server = start("server", ["-config", config], /http\S+\/register\/\S+/);

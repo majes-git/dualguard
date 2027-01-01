@@ -43,8 +43,10 @@ uci set dualguard.server.endpoint=vpn.example.com
 uci set dualguard.server.enabled=1
 uci commit dualguard
 /etc/init.d/dualguard-server restart
-dualguard-server user add max-laptop
+dualguard-server user add max-laptop --address auto
 ```
+
+**Private IPv6 addresses:** The package only sets up NAT to the Internet for the networks of the VPN. If the server has a single address with `/128` instead, the networks of the users need a rule of their own in LuCI under Network → Firewall → NAT Rules. For IPv4, the zone `wan` does this.
 
 All other commands from the [README](../../README.en.md) work as well. `logread -e dualguard-server` shows the log.
 

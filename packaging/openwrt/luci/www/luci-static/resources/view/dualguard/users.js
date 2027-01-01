@@ -29,8 +29,12 @@ function explain(message) {
 		[ /^user "(.*)": already exists/, _('The user %s already exists.') ],
 		[ /address (\S+) is used twice/, _('The address %s is already in use.') ],
 		[ /address (\S+) is outside of the networks/, _('The address %s is outside of the networks of the VPN.') ],
-		[ /^the user needs an address in the network of (\S+)/, _('The user also needs an address in the network of %s.') ],
-		[ /^ParseAddr\("(.*?)"\)/, _('%s is not a valid address.') ],
+		[ /^the user needs an (IPv\d) address/, _('The user also needs an %s address to reach the server.') ],
+		[ /^the user needs an address/, _('Enter an address or auto.') ],
+		[ /^auto needs a network/, _('auto is not possible, because the server only has single addresses. Enter an address or a network.') ],
+		[ /address (\S+) is not possible/, _('The address %s is not possible.') ],
+		[ /^(\S+) is not a network/, _('%s is not a network. The last part of the address must be 0.') ],
+		[ /^"(.*?)" is not a valid address/, _('%s is not a valid address.') ],
 		[ /^no free address/, _('There is no free address left.') ],
 		[ /^not found|: not found$/, _('This user no longer exists.') ],
 		[ /^without passkeys, these users cannot log in/, _('Without passkeys, this user could not log in, because there is no TOTP.') ],
@@ -143,7 +147,7 @@ function showAccess(title, access) {
 
 function addUser() {
 	const name = new ui.Textfield('', { placeholder: 'max-laptop' });
-	const addresses = new ui.Textfield('', { placeholder: _('next free addresses'), optional: true });
+	const addresses = new ui.Textfield('auto');
 	const kinds = { totp: _('Codes from an authenticator app (TOTP)') };
 	if (state.passkeys)
 		kinds.passkey = _('Only passkeys');
@@ -157,17 +161,14 @@ function addUser() {
 	ui.showModal(_('Add user'), [
 		row(_('Name'), [ name.render(), E('div', { 'class': 'cbi-value-description' }, _('Every device needs its own user, because a new login ends the old session.')) ]),
 		row(_('Second factor'), kindNode),
-		row(_('Addresses'), [ addresses.render(), E('div', { 'class': 'cbi-value-description' }, _('Separate several addresses with commas.')) ]),
+		row(_('Addresses'), [ addresses.render(), E('div', { 'class': 'cbi-value-description' }, _('An address, a network like 10.10.21.0/24 for the next free address in it, or auto for the next free ones of the server. Separate several with commas.')) ]),
 		warning,
 		errorLine(),
 		buttons([ closeButton(_('Cancel')), ' ', button(_('Add'), 'positive', () => {
 			const user = (name.getValue() ?? '').trim();
 			if (!/^[A-Za-z0-9][A-Za-z0-9_.@-]*$/.test(user))
 				throw new Error(_('The name can have letters, digits and _ . @ -'));
-			const body = { name: user, language };
-			const list = (addresses.getValue() ?? '').split(/[\s,]+/).filter(a => a);
-			if (list.length)
-				body.addresses = list;
+			const body = { name: user, language, addresses: (addresses.getValue() ?? '').split(/[\s,]+/).filter(a => a) };
 			if (kind.getValue() == 'wireguard')
 				body.wireguard = true;
 			else if (kind.getValue() == 'passkey')

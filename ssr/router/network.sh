@@ -73,6 +73,13 @@ works() {
 	return 1
 }
 
+# A server without a configuration waits for the other node before it sets up dg0.
+waits() {
+	pid=$(cat /run/dualguard-server/waiting 2>/dev/null) &&
+		[ "$pid" = "$(systemctl show -p MainPID --value $unit)" ] &&
+		find $own && [ "$(ip netns identify "$pid")" = $namespace ]
+}
+
 # stop_server also remembers that it has to start again.
 running=
 stop_server() {
@@ -144,7 +151,7 @@ reinit)
 	# make it wait from the beginning, each time the SSR calls this.
 	[ "$(systemctl is-active $unit)" != activating ] || exit 0
 	# The server also survives when only the interface was down.
-	works || systemctl restart --no-block $unit
+	works || waits || systemctl restart --no-block $unit
 	;;
 shutdown)
 	# The script of the SSR deletes the namespace with all that is in it, but the

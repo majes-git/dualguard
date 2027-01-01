@@ -73,7 +73,7 @@ in_server ip6tables -P FORWARD DROP
 step "server"
 "$bin/dualguard-server" init --endpoint 203.0.113.1 >/dev/null
 sed -i 's/^SessionLifetime = .*/&\nKeyRenewal = 10s\nClientCommands = yes\nClientMetric = 100/; s/^#Post/Post/; s/eth0/s1/g' "$DUALGUARD_CONFIG"
-(cd "$tmp" && "$bin/dualguard-server" user add e2e >/dev/null)
+(cd "$tmp" && "$bin/dualguard-server" user add e2e --address auto >/dev/null)
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=e2e \
 	-addext subjectAltName=IP:203.0.113.1 -keyout "$tmp/api.key" -out "$tmp/api.pem" 2>/dev/null
 cat >"$tmp/local.conf" <<-CONF
@@ -247,11 +247,11 @@ expect() { [[ $(tail -1 <<<"$2") == "$1" ]] || fail "expected $1, got: $2"; }
 expect 401 "$(api wrong GET users)"
 expect 403 "$(api "$token" GET sync)"
 expect 403 "$(api "$sync_token" GET users)"
-expect 400 "$(api "$token" POST users '{"name": "../x"}')"
+expect 400 "$(api "$token" POST users '{"name": "../x", "addresses": "auto"}')"
 expect 400 "$(api "$token" POST users '{"name": "x", "addresses": ["8.8.8.8"]}')"
-created=$(api "$token" POST users '{"name": "e2e"}')
+created=$(api "$token" POST users '{"name": "e2e", "addresses": "auto"}')
 expect 201 "$created"
-expect 409 "$(api "$token" POST users '{"name": "e2e"}')"
+expect 409 "$(api "$token" POST users '{"name": "e2e", "addresses": "auto"}')"
 head -1 <<<"$created" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["profile"])' >"$tmp/api.dgconf"
 "$bin/dualguard" remove e2e
 "$bin/dualguard" import "$tmp/api.dgconf"

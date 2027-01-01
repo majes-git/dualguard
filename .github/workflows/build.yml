@@ -55,6 +55,8 @@ jobs:
         run: sudo test/wireguard.sh bin
       - name: Common WireGuard client
         run: sudo test/device.sh bin
+      - name: Users with addresses from networks of their own
+        run: sudo test/addresses.sh bin && sudo DUALGUARD_USERSPACE=1 test/addresses.sh bin
       - name: Connecting on demand
         run: sudo test/ondemand.sh bin
       - name: End-to-end test with wireguard-go
@@ -78,6 +80,8 @@ jobs:
         run: sudo NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" "$(which node)" test/ui.js bin
       - name: Two servers for the same users
         run: sudo env PATH="$PATH" NODE_PATH=/tmp/node/node_modules CHROME="$(which google-chrome)" test/pair.sh bin
+      - name: Two servers that start without each other
+        run: sudo test/pair-alone.sh bin
       - run: |
           packaging/linux/build.sh $VERSION amd64
           packaging/linux/build.sh $VERSION arm64

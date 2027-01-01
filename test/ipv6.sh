@@ -72,7 +72,7 @@ printf '\n192.0.2.1 %s\n%s %s\n' $name $outer $name >>"$hosts" # nobody has 192.
 "$cli" init --endpoint $name --address "10.99.0.1/24, $inner/64" --routes "0.0.0.0/0, ::/0" --dns "10.99.0.1, $inner"
 sed -i.bak 's/^SessionLifetime = .*/&\
 KeyRenewal = 10s/' "$DUALGUARD_CONFIG"
-(cd "$tmp" && "$cli" user add ipv6 >/dev/null)
+(cd "$tmp" && "$cli" user add ipv6 --address auto >/dev/null)
 serve "$DUALGUARD_CONFIG"
 "$client" import "$tmp/ipv6.dgconf"
 
