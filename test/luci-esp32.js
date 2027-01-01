@@ -112,7 +112,8 @@ function imitateSerial() {
     {
       console.log("== LuCI");
       try { docker("rm", "-f", routerName); } catch { /* was not running */ }
-      docker("run", "-d", "--name", routerName, "--privileged", "openwrt/rootfs:x86-64-25.12.6", "/sbin/init");
+      docker("run", "-d", "--name", routerName, "--privileged", "openwrt/rootfs:x86-64-25.12.6",
+        "sh", "-c", "mkfifo /root/kmsg; exec 9<>/root/kmsg; mount --bind /root/kmsg /proc/kmsg; exec /sbin/init"); // an empty log of the kernel, see openwrt-updates.sh
       const address = docker("inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", routerName);
       const router = (command) => docker("exec", routerName, "sh", "-c", command);
       const until = async (check) => { for (let i = 0; ; i++) { try { return check(); } catch (e) { if (i > 40) throw e; } await sleep(250); } };
