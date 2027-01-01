@@ -158,11 +158,22 @@ jobs:
           codesign --verify --strict /Applications/DualGuard.app
       - name: Full tunnel
         run: sudo "$(which go)" test -count=1 -v -run FullTunnel ./internal/client
-      - name: Screenshot
+      - name: In the Dock only while the window is open
         run: |
-          open "/Applications/DualGuard.app"; sleep 5
-          pgrep dualguard-ui
-          screencapture -x dist/screenshot.png || true
+          app=/Applications/DualGuard.app
+          check() {
+            sleep 5
+            type=$(lsappinfo info -only ApplicationType io.github.majes-git.dualguard.ui)
+            echo "$1: $type"
+            screencapture -x "dist/screenshot-$1.png" || true
+            [[ $type == *"\"$2\""* ]] || { echo "::error::$1: not $2"; exit 1; }
+          }
+          close() { osascript -e 'tell application "System Events" to keystroke "w" using command down'; }
+          pkill dualguard-ui || true; sleep 2
+          open -g $app --args --background; check background UIElement
+          open $app; check window Foreground
+          close; check closed UIElement
+          open $app; check again Foreground
       - uses: actions/upload-artifact@v4
         if: matrix.os != 'macos-15'
         with:
