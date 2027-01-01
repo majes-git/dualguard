@@ -268,8 +268,9 @@ function showUser(name) {
 		row(_('Status'), [ badge(u), ' ', u.logged_in ? button(_('End session'), '', () => change(name, 'DELETE', userPath(name, '/session'))) : '' ]),
 		active(u) ? row(_('Connected from'), u.endpoint || '-') : '',
 		active(u) ? row(_('Last handshake'), date(u.last_handshake)) : '',
-		u.wireguard ? row(_('Second factor'), _('none, WireGuard device')) : '',
-		...(u.wireguard ? [] : [ ...secondFactors(u), rules(u) ]),
+		u.import_until ? row(_('One-time code'), _('not used yet, valid until %s').format(date(u.import_until))) : '',
+		u.mode != 'strong' ? row(_('Second factor'), u.wireguard ? _('none, WireGuard device') : _('none, mode Basic')) : '',
+		...(u.mode != 'strong' ? [] : [ ...secondFactors(u), rules(u) ]),
 		errorLine(),
 		buttons([
 			closeButton(_('Close')), ' ',
