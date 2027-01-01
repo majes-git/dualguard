@@ -169,6 +169,16 @@ func list[T any](dst *[]T, parse func(string) (T, error)) func(string) error {
 	}
 }
 
+// orWord sets dst if the value is the word, and otherwise calls parse.
+func orWord(dst *bool, word string, parse func(string) error) func(string) error {
+	return func(s string) error {
+		if *dst = strings.EqualFold(s, word); *dst {
+			return nil
+		}
+		return parse(s)
+	}
+}
+
 // parseDomain also accepts the ways in which other programs write a domain with
 // all names below it.
 func parseDomain(s string) (string, error) {
@@ -208,7 +218,11 @@ type User struct {
 	Addresses    []netip.Prefix
 	TOTP         []byte // nil allows only passkeys
 	WireGuard    bool   // a device with a common WireGuard app and no second factor
+	Basic        bool   // a device with DualGuard but no second factor
 	Disabled     bool   // keeps everything but gets no access
+	// ImportUntil is set while the profile waits for its import with a one-time code.
+	// Until then, PublicKey and PresharedKey belong to the code, see package proto.
+	ImportUntil time.Time
 	// Second factors, see Factors. These go before Forbid of the server.
 	Forbid, Allow []string
 }
@@ -238,6 +252,28 @@ func ParseFactor(s string) (string, error) {
 	return s, nil
 }
 
+// Device reports whether the user is a device that is admitted all the time, without
+// a login and a second factor.
+func (u *User) Device() bool { return u.WireGuard || u.Basic }
+
+// Mode returns how the user connects.
+func (u *User) Mode() string {
+	switch {
+	case u.WireGuard:
+		return ModeWireGuard
+	case u.Basic:
+		return ModeBasic
+	}
+	return ModeStrong
+}
+
+// Modes of a User.
+const (
+	ModeWireGuard = "wireguard"
+	ModeBasic     = "basic"
+	ModeStrong    = "strong"
+)
+
 // Forbids reports whether the user may not use a second factor. The list
 // is Forbid of the server.
 func (u *User) Forbids(factor string, server []string) bool {
@@ -263,7 +299,7 @@ func (u *User) Forbidden(server []string) []string {
 // either.
 func (c *Server) LockedOut() (names []string) {
 	for _, u := range c.Users {
-		if u.TOTP == nil && !u.WireGuard && u.Forbids(Passkey, c.Forbid) {
+		if u.TOTP == nil && !u.Device() && u.Forbids(Passkey, c.Forbid) {
 			names = append(names, u.Name)
 		}
 	}
@@ -282,6 +318,7 @@ type Server struct {
 	Routes     []netip.Prefix
 	DNS        []netip.Addr
 	DNSDomains []string // the clients ask DNS only for names in these, empty for all
+	Basic      Basic
 	MTU        int
 	Lifetime   time.Duration
 	KeyRenewal time.Duration // interval of the ML-KEM exchange in a session
@@ -309,6 +346,17 @@ type Server struct {
 	Admin          *Admin   // nil until "ui setup"
 	Tokens         []*Token
 	Users          []*User
+}
+
+// Basic has the settings for users with Basic set. Everything in it is optional.
+type Basic struct {
+	Addresses  []netip.Prefix // networks for Auto, other users do not get addresses in them
+	Allow      []netip.Prefix // where the server lets them go, empty for no restriction
+	Routes     []netip.Prefix
+	DNS        []netip.Addr
+	NoDNS      bool
+	DNSDomains []string
+	AllDomains bool // although there are DNSDomains for the others
 }
 
 // Admin is the access to the management UI.
@@ -415,6 +463,17 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"routes":     list(&c.Routes, route),
 				"dns":        list(&c.DNS, netip.ParseAddr),
 				"dnsdomains": list(&c.DNSDomains, parseDomain),
+				"basicaddress": func(s string) error {
+					err := list(&c.Basic.Addresses, route)(s)
+					if err == nil && slices.ContainsFunc(c.Basic.Addresses, netip.Prefix.IsSingleIP) {
+						return errors.New("must be networks")
+					}
+					return err
+				},
+				"basicallow":      list(&c.Basic.Allow, route),
+				"basicroutes":     list(&c.Basic.Routes, route),
+				"basicdns":        orWord(&c.Basic.NoDNS, "none", list(&c.Basic.DNS, netip.ParseAddr)),
+				"basicdnsdomains": orWord(&c.Basic.AllDomains, "all", list(&c.Basic.DNSDomains, parseDomain)),
 				"mtu": func(s string) error {
 					n, err := strconv.Atoi(s)
 					if err != nil || n < 576 || n > 9000 {
@@ -494,17 +553,28 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"totp":       func(s string) (err error) { u.TOTP, err = totp.ParseSecret(s); return },
 				"privatekey": key(&u.PrivateKey),
 				"wireguard":  yesNo(&u.WireGuard),
-				"disabled":   yesNo(&u.Disabled),
-				"forbid2fa":  list(&u.Forbid, ParseFactor),
-				"allow2fa":   list(&u.Allow, ParseFactor),
+				"basic":      yesNo(&u.Basic),
+				"importuntil": func(s string) (err error) {
+					u.ImportUntil, err = time.Parse(time.RFC3339, s)
+					return
+				},
+				"disabled":  yesNo(&u.Disabled),
+				"forbid2fa": list(&u.Forbid, ParseFactor),
+				"allow2fa":  list(&u.Allow, ParseFactor),
 			})
 			for _, f := range u.Forbid {
 				if err == nil && slices.Contains(u.Allow, f) {
 					err = fmt.Errorf("user %s: %s is both in Forbid2FA and in Allow2FA", u.Name, f)
 				}
 			}
-			if err == nil && u.WireGuard && u.TOTP != nil {
-				err = fmt.Errorf("user %s: WireGuard devices have no TOTP", u.Name)
+			if err == nil && u.WireGuard && u.Basic {
+				err = fmt.Errorf("user %s: WireGuard and Basic exclude each other", u.Name)
+			}
+			if err == nil && u.Device() && u.TOTP != nil {
+				err = fmt.Errorf("user %s: devices without a second factor have no TOTP", u.Name)
+			}
+			if err == nil && !u.ImportUntil.IsZero() && (u.WireGuard || u.PrivateKey != (wgtypes.Key{})) {
+				err = fmt.Errorf("user %s: ImportUntil does not go together with WireGuard or PrivateKey", u.Name)
 			}
 			if err == nil && u.PrivateKey != (wgtypes.Key{}) && u.PrivateKey.PublicKey() != u.PublicKey {
 				err = fmt.Errorf("user %s: PrivateKey and PublicKey do not belong together", u.Name)
@@ -701,7 +771,7 @@ func (c *Server) checkUnique() error {
 			if c.Manual(a.Addr().Is4()) && !a.Addr().IsGlobalUnicast() {
 				return fmt.Errorf("user %s: address %s is not possible", u.Name, a.Addr())
 			}
-			if !c.contains(a.Addr()) && !c.Manual(a.Addr().Is4()) {
+			if !c.contains(a.Addr()) && !c.Manual(a.Addr().Is4()) && !(u.Basic && within(c.Basic.Addresses, a.Addr())) {
 				return fmt.Errorf("user %s: address %s is outside of the networks in Address", u.Name, a.Addr())
 			}
 		}
@@ -715,20 +785,41 @@ func (c *Server) checkDevices() error {
 		return errors.New("TunnelKey and PrivateKey must differ")
 	}
 	for _, u := range c.Users {
-		if u.WireGuard && c.TunnelKey == (wgtypes.Key{}) {
-			return fmt.Errorf("user %s: WireGuard devices need TunnelKey in [Server]", u.Name)
+		if u.Device() && c.TunnelKey == (wgtypes.Key{}) {
+			return fmt.Errorf("user %s: devices without a second factor need TunnelKey in [Server]", u.Name)
 		}
 	}
 	return nil
 }
 
-func (c *Server) contains(a netip.Addr) bool {
-	for _, n := range c.Addresses {
-		if n.Contains(a) {
-			return true
+func (c *Server) contains(a netip.Addr) bool { return within(c.Addresses, a) }
+
+func within(networks []netip.Prefix, a netip.Addr) bool {
+	return slices.ContainsFunc(networks, func(n netip.Prefix) bool { return n.Contains(a) })
+}
+
+// ForBasic returns what users with Basic set get instead of Routes, DNS and
+// DNSDomains. The routes always cover the DNS servers.
+func (c *Server) ForBasic() (routes []netip.Prefix, dns []netip.Addr, domains []string) {
+	b := &c.Basic
+	for _, list := range [][]netip.Prefix{b.Routes, b.Allow, c.Routes} {
+		if len(list) > 0 {
+			routes = slices.Clone(list)
+			break
 		}
 	}
-	return false
+	if dns = b.DNS; len(dns) == 0 && !b.NoDNS {
+		dns = c.DNS
+	}
+	for _, a := range dns {
+		if !within(routes, a) {
+			routes = append(routes, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	if domains = b.DNSDomains; len(domains) == 0 && !b.AllDomains {
+		domains = c.DNSDomains
+	}
+	return routes, dns, domains
 }
 
 // Manual reports whether users can have any IPv4 address, or IPv6 address, because
@@ -743,7 +834,8 @@ const Auto = "auto"
 // Assign returns the addresses that a user gets for a list of addresses, networks
 // and Auto. A network stands for its next free address. Auto adds an address for
 // each IP version that the list does not have, if the server has a network for it.
-// A user who already has a matching address keeps it.
+// A user who already has a matching address keeps it. Users with Basic set get theirs
+// from the networks for them, if there are any, and the others do not.
 func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 	used := map[netip.Addr]bool{}
 	for _, n := range c.Addresses {
@@ -755,6 +847,12 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 		}
 		for _, a := range other.Addresses {
 			used[a.Addr()] = true
+		}
+	}
+	networks, other := c.Addresses, c.Basic.Addresses
+	if u.Basic {
+		if other = nil; len(c.Basic.Addresses) > 0 {
+			networks = c.Basic.Addresses
 		}
 	}
 	var wanted []netip.Prefix
@@ -779,15 +877,19 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 		}
 		wanted = append(wanted, p)
 	}
-	next := func(network netip.Prefix) (netip.Prefix, bool) {
+	next := func(network netip.Prefix, skip []netip.Prefix) (netip.Prefix, bool) {
 		for _, a := range u.Addresses {
-			if network.Contains(a.Addr()) && !used[a.Addr()] {
+			if network.Contains(a.Addr()) && !used[a.Addr()] && !within(skip, a.Addr()) {
 				used[a.Addr()] = true
 				return a, true
 			}
 		}
 		// The first and the last address of a network have a special meaning.
 		for a := network.Masked().Addr().Next(); network.Contains(a.Next()); a = a.Next() {
+			if i := slices.IndexFunc(skip, func(n netip.Prefix) bool { return n.Contains(a) }); i >= 0 {
+				a = last(skip[i])
+				continue
+			}
 			if !used[a] {
 				used[a] = true
 				return netip.PrefixFrom(a, a.BitLen()), true
@@ -799,7 +901,7 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 	for _, p := range wanted {
 		if !p.IsSingleIP() {
 			var ok bool
-			if p, ok = next(p); !ok {
+			if p, ok = next(p, nil); !ok {
 				return nil, errNoFreeAddress
 			}
 		}
@@ -810,12 +912,12 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 			continue
 		}
 		found, full := false, false
-		for _, network := range c.Addresses {
+		for _, network := range networks {
 			if network.Addr().Is4() != v4 || network.IsSingleIP() || found {
 				continue
 			}
 			var a netip.Prefix
-			if a, found = next(network); found {
+			if a, found = next(network, other); found {
 				result = append(result, a)
 			}
 			full = !found
@@ -831,6 +933,16 @@ func (c *Server) Assign(u *User, items []string) ([]netip.Prefix, error) {
 		return nil, errors.New("the user needs an address, or auto for the next free one")
 	}
 	return result, nil
+}
+
+// last returns the last address of a network.
+func last(network netip.Prefix) netip.Addr {
+	b := network.Addr().AsSlice()
+	for i := network.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }
 
 var errNoFreeAddress = errors.New("no free address in the network")
@@ -858,7 +970,7 @@ func (c *Server) CheckService(u *User) error {
 			return nil
 		}
 	}
-	if u.WireGuard { // has nothing to renew
+	if u.Device() { // has nothing to renew
 		return nil
 	}
 	version := "IPv6"
@@ -879,7 +991,7 @@ func texts[T fmt.Stringer](items []T) []string {
 func join[T fmt.Stringer](items []T) string { return strings.Join(texts(items), ", ") }
 
 // FormatUser returns the [User] section of a new user. Without a secret, the
-// user needs a passkey, unless it is a WireGuard device.
+// user needs a passkey, unless it is a device.
 func FormatUser(u *User, secret string) string {
 	text := fmt.Sprintf("\n[User]\nName = %s\nPublicKey = %s\nPresharedKey = %s\nAddress = %s\n",
 		u.Name, u.PublicKey, u.PresharedKey, join(u.Addresses))
@@ -888,6 +1000,12 @@ func FormatUser(u *User, secret string) string {
 	}
 	if u.WireGuard {
 		text += "WireGuard = yes\n"
+	}
+	if u.Basic {
+		text += "Basic = yes\n"
+	}
+	if !u.ImportUntil.IsZero() {
+		text += "ImportUntil = " + u.ImportUntil.UTC().Format(time.RFC3339) + "\n"
 	}
 	if len(u.Forbid) > 0 {
 		text += "Forbid2FA = " + strings.Join(u.Forbid, ", ") + "\n"
@@ -1040,10 +1158,17 @@ type Profile struct {
 	Metric   int
 	NoMetric bool // leave it to the system in any case
 
+	// Basic means that the server has admitted this device and wants no login. The
+	// client only asks it for the settings.
+	Basic bool
+
 	German bool // language of the comments
 
 	WireGuard *WireGuard
 }
+
+// NoLogin reports whether the profile connects without a second factor.
+func (p *Profile) NoLogin() bool { return p.WireGuard != nil || p.Basic }
 
 // Hidden stands for the secrets of a profile while a user edits it.
 const Hidden = "(hidden)"
@@ -1095,7 +1220,13 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 		}
 	}
 	err = sections[0].decode([]string{"name", "privatekey", "presharedkey", "serverkey", "endpoint"}, map[string]func(string) error{
-		"name":         profileName(&p.Name),
+		"name": profileName(&p.Name),
+		"mode": func(s string) error {
+			if p.Basic = strings.EqualFold(s, ModeBasic); !p.Basic && !strings.EqualFold(s, ModeStrong) {
+				return errors.New("must be basic or strong")
+			}
+			return nil
+		},
 		"privatekey":   secret(&p.PrivateKey, func(old *Profile) wgtypes.Key { return old.PrivateKey }),
 		"presharedkey": secret(&p.PresharedKey, func(old *Profile) wgtypes.Key { return old.PresharedKey }),
 		"serverkey":    key(&p.ServerKey),
@@ -1114,19 +1245,9 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 			p.Fallback = strings.TrimSuffix(s, "/")
 			return CheckFallback(p.Fallback)
 		},
-		"dns": func(s string) error {
-			if p.NoDNS = strings.EqualFold(s, "none"); p.NoDNS {
-				return nil
-			}
-			return list(&p.DNS, netip.ParseAddr)(s)
-		},
-		"dnsdomains": func(s string) error {
-			if p.NoDNSDomains = strings.EqualFold(s, "all"); p.NoDNSDomains {
-				return nil
-			}
-			return list(&p.DNSDomains, parseDomain)(s)
-		},
-		"endpoint": endpoint(&p.Endpoint),
+		"dns":        orWord(&p.NoDNS, "none", list(&p.DNS, netip.ParseAddr)),
+		"dnsdomains": orWord(&p.NoDNSDomains, "all", list(&p.DNSDomains, parseDomain)),
+		"endpoint":   endpoint(&p.Endpoint),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1205,8 +1326,12 @@ func (p *Profile) format(secret func(wgtypes.Key) string) []byte {
 	if metric != "" {
 		metric = "\n" + profileComments[p.German].metric + "\nMetric = " + metric + "\n"
 	}
+	mode := ""
+	if p.Basic {
+		mode = "\nMode = " + ModeBasic
+	}
 	return fmt.Appendf(nil, `[Profile]
-Name = %s
+Name = %s%s
 PrivateKey = %s
 PresharedKey = %s
 ServerKey = %s
@@ -1215,7 +1340,7 @@ Endpoint = %s
 %s
 %s
 %s
-%s%s%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, domains, fallback, local, metric)
+%s%s%s%s`, p.Name, mode, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, domains, fallback, local, metric)
 }
 
 var (

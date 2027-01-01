@@ -297,8 +297,8 @@ func (m *Manager) setOnDemand(name, mode string, on bool) error {
 	if err != nil {
 		return err
 	}
-	if on && runtime.GOOS == "linux" && p.WireGuard == nil {
-		return errors.New("on Linux there is no app that could ask for the second factor, so only WireGuard profiles can connect on demand")
+	if on && runtime.GOOS == "linux" && !p.NoLogin() {
+		return errors.New("on Linux there is no app that could ask for the second factor, so only profiles without one can connect on demand")
 	}
 	o := m.onDemand
 	if !on && o.profile() != name {
@@ -472,7 +472,7 @@ func (m *Manager) connectOnDemand(ctx context.Context, now time.Time) {
 		return
 	}
 	in := o.network()
-	if p.WireGuard != nil {
+	if p.NoLogin() {
 		if err := m.connectIfIdle(ctx, p, name); err != nil {
 			m.steps(name).fail(err)
 			o.failed(time.Now())

@@ -14,8 +14,8 @@ description="WireGuard VPN with TOTP login and ML-KEM keys"
 export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 for name in dualguard dualguard-server; do
 	root=$(mktemp -d)
-	firewall=nftables # the client uses nft, the server has iptables in its template
-	if [[ $name == dualguard-server ]]; then firewall=iptables; fi
+	firewall=nftables # the client uses nft, the server also has iptables in its template
+	if [[ $name == dualguard-server ]]; then firewall="iptables, nftables"; fi
 	chmod 755 "$root"
 	go build -trimpath -ldflags="-s -w -X github.com/majes-git/dualguard/internal/about.Version=$version" -o "$root/usr/bin/$name" ./cmd/$name
 	install -Dm644 packaging/linux/$name.service "$root/lib/systemd/system/$name.service"

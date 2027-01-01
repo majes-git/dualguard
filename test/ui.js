@@ -141,7 +141,7 @@ async function main() {
     console.log("a device with the common WireGuard app");
     await page.click("#add");
     await page.fill("#new-name", "max@phone-with-long-name");
-    await page.check("#new-wireguard");
+    await page.selectOption("#new-mode", "wireguard");
     await see("bis du den Benutzer sperrst oder entfernst", "#create");
     assert.equal(await page.isVisible("#totp-row"), false);
     await shot("ui-device-new");
@@ -158,6 +158,28 @@ async function main() {
     await page.click("#confirm-yes");
     await page.waitForFunction((old) => { const i = document.getElementById("profile-qr-image"); return i.src && i.src !== old; }, await page.getAttribute("#profile-qr-image", "src"));
     await page.click("#user .close");
+
+    console.log("a device in the mode Basic with a one-time code");
+    await page.click("#add");
+    await page.fill("#new-name", "tablet");
+    await page.selectOption("#new-mode", "basic");
+    await page.check("#new-code");
+    await see("bis du den Benutzer sperrst oder entfernst", "#create");
+    assert.equal(await page.isVisible("#totp-row"), false);
+    await shot("ui-basic-new");
+    await page.click("#create button.primary");
+    await page.waitForSelector("#import-text:not([hidden])");
+    const code = await page.inputValue("#import-text");
+    assert.match(code, /^\[Import\]\nName = tablet\nCode = \S{43}\n/);
+    assert.ok(await page.$eval("#profile-qr-image", async (i) => { await i.decode(); return i.naturalWidth > 300; }));
+    await see("ist nur jetzt zu sehen", "#profile-text");
+    for (const id of ["#totp", "#passkeys", "#download", "#kick"]) assert.equal(await page.isVisible(id), false);
+    await shot("ui-basic");
+    assert.match(run(["user", "list"]), /tablet\t[^\t]+\tBasic\tnot imported yet/);
+    await page.click("#new-import");
+    await page.waitForFunction((old) => { const t = document.getElementById("import-text").value; return t && t !== old; }, code);
+    await page.click("#user .close");
+    await see("Noch nicht importiert", "#list");
 
     console.log("the other language");
     await page.click("header .language");

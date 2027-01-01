@@ -92,7 +92,7 @@ func (s *Server) Shared() ([]SharedSession, []PeerStats, error) {
 			}
 			traffic = append(traffic, t)
 		}
-		if !u.WireGuard {
+		if !u.Device() {
 			sessions = append(sessions, SharedSession{
 				User: key, Updated: n.updated, Fingerprint: fingerprint(u.User), Token: n.token,
 				PublicKey: n.publicKey, PresharedKey: n.presharedKey, PreviousKey: n.previousKey,
@@ -121,7 +121,7 @@ func (s *Server) Merge(sessions []SharedSession, traffic []PeerStats) {
 	changed := false
 	for _, other := range sessions {
 		u := s.users[other.User]
-		if u == nil || u.WireGuard {
+		if u == nil || u.Device() {
 			continue
 		}
 		known := s.ended[other.User]

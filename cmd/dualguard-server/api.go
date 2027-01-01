@@ -36,8 +36,9 @@ type daemon struct {
 	admin     atomic.Pointer[conf.Admin]  // of the management UI, may be nil
 	config    atomic.Pointer[conf.Server] // what the server works with
 	reloading sync.Mutex
-	changed   func()             // waits for the other server of a pair, may be nil
-	routes    func(*conf.Server) // for the addresses of the users, may be nil
+	changed   func()                   // waits for the other server of a pair, may be nil
+	routes    func(*conf.Server)       // for the addresses of the users, may be nil
+	firewall  func(*conf.Server) error // for BasicAllow, may be nil
 
 	started  time.Time
 	failures []string          // what did not start
@@ -71,10 +72,15 @@ func (d *daemon) apply() error {
 	}
 	d.tokens.Store(&c.Tokens)
 	d.admin.Store(c.Admin)
+	next := reloaded(d.config.Load(), c)
+	if d.firewall != nil { // before it admits anybody
+		if err := d.firewall(next); err != nil {
+			return err
+		}
+	}
 	if err := d.server.Reload(c); err != nil {
 		return err
 	}
-	next := reloaded(d.config.Load(), c)
 	if d.routes != nil {
 		d.routes(next)
 	}
@@ -113,7 +119,9 @@ type apiUser struct {
 	Name          string           `json:"name"`
 	Addresses     []string         `json:"addresses"`
 	Enabled       bool             `json:"enabled"`
-	WireGuard     bool             `json:"wireguard"` // a device without a second factor
+	Mode          string           `json:"mode"`                   // wireguard, basic or strong
+	WireGuard     bool             `json:"wireguard"`              // the same as the mode
+	ImportUntil   *time.Time       `json:"import_until,omitempty"` // the one-time code waits for its use
 	TOTP          bool             `json:"totp"`
 	Passkeys      int              `json:"passkeys"`
 	Biometrics    []biometric.Info `json:"biometric_keys"` // keys that can log in without a browser
@@ -132,7 +140,8 @@ type apiUser struct {
 // userAccess is a user with new credentials. The API shows them only once.
 type userAccess struct {
 	*apiUser
-	Profile string `json:"profile"`
+	Profile string `json:"profile,omitempty"`
+	Import  string `json:"import,omitempty"` // with a one-time code, instead of the profile
 	TOTPURL string `json:"totp_url,omitempty"`
 }
 
@@ -251,6 +260,8 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			Addresses addresses `json:"addresses"`
 			TOTP      *bool     `json:"totp"` // true by default
 			WireGuard bool      `json:"wireguard"`
+			Mode      string    `json:"mode"` // strong by default
+			Code      bool      `json:"import_code"`
 			Language  string    `json:"language"` // of the comments in the profile
 			Forbid    []string  `json:"forbid_2fa"`
 			Allow     []string  `json:"allow_2fa"`
@@ -275,7 +286,20 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		second := withTOTP
+		switch req.Mode {
+		case "", conf.ModeStrong, conf.ModeBasic, conf.ModeWireGuard:
+		default:
+			return 0, nil, inputError{errors.New("the mode must be wireguard, basic or strong")}
+		}
+		if req.WireGuard && req.Mode != "" && req.Mode != conf.ModeWireGuard {
+			return 0, nil, inputError{errors.New("wireguard and mode contradict each other")}
+		}
+		req.WireGuard = req.WireGuard || req.Mode == conf.ModeWireGuard
 		switch {
+		case req.Mode == conf.ModeBasic && (len(rules.forbid)+len(rules.allow) > 0 || req.TOTP != nil && *req.TOTP):
+			return 0, nil, inputError{errors.New("a device in the mode Basic has no second factor")}
+		case req.Mode == conf.ModeBasic:
+			second = withBasic
 		case req.WireGuard && len(rules.forbid)+len(rules.allow) > 0:
 			return 0, nil, inputError{errors.New("a WireGuard device has no second factor")}
 		case req.WireGuard && req.TOTP != nil && *req.TOTP:
@@ -285,7 +309,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 		case req.TOTP != nil && !*req.TOTP:
 			second = withPasskey
 		}
-		created, err := createUser(req.Name, req.Addresses, second, rules, german)
+		created, err := createUser(req.Name, req.Addresses, second, rules, access{german, req.Code})
 		if err != nil {
 			return 0, nil, err
 		}
@@ -293,7 +317,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		u, err := d.user(req.Name)
-		return http.StatusCreated, userAccess{u, string(created.profile), created.totpURL}, err
+		return http.StatusCreated, userAccess{u, string(created.profile), string(created.code), created.totpURL}, err
 	})
 	handle("PATCH /v1/users/{name}", func(r *http.Request) (int, any, error) {
 		req := struct {
@@ -361,6 +385,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 	handle("POST /v1/users/{name}/reset", func(r *http.Request) (int, any, error) {
 		req := struct {
 			Language string `json:"language"` // of the comments in the profile
+			Code     bool   `json:"import_code"`
 		}{}
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
@@ -372,7 +397,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		name := r.PathValue("name")
-		reset, err := resetUser(name, german)
+		reset, err := resetUser(name, access{german, req.Code})
 		if err != nil {
 			return 0, nil, err
 		}
@@ -380,7 +405,7 @@ func (d *daemon) handleUsers(handle func(pattern string, f endpoint)) {
 			return 0, nil, err
 		}
 		u, err := d.user(name)
-		return http.StatusOK, userAccess{u, string(reset.profile), reset.totpURL}, err
+		return http.StatusOK, userAccess{u, string(reset.profile), string(reset.code), reset.totpURL}, err
 	})
 	handle("POST /v1/users/{name}/totp", func(r *http.Request) (int, any, error) {
 		url, err := resetTOTP(r.PathValue("name"))
@@ -448,9 +473,9 @@ func (d *daemon) users() ([]*apiUser, error) {
 	}
 	users := []*apiUser{}
 	for _, cu := range c.Users {
-		u := &apiUser{Name: cu.Name, Biometrics: []biometric.Info{}, Enabled: !cu.Disabled, WireGuard: cu.WireGuard, TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
+		u := &apiUser{Name: cu.Name, Biometrics: []biometric.Info{}, Enabled: !cu.Disabled, Mode: cu.Mode(), WireGuard: cu.WireGuard, ImportUntil: optional(cu.ImportUntil), TOTP: cu.TOTP != nil, ProfileStored: cu.PrivateKey != (wgtypes.Key{})}
 		u.Forbid, u.Allow, u.Forbidden = notNull(cu.Forbid), notNull(cu.Allow), []string{}
-		if !cu.WireGuard {
+		if !cu.Device() {
 			u.Forbidden = cu.Forbidden(c.Forbid)
 		}
 		for _, a := range cu.Addresses {
@@ -517,7 +542,7 @@ func errorStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, conf.ErrNotFound), errors.Is(err, biometric.ErrNone):
 		return http.StatusNotFound
-	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice),
+	case errors.Is(err, errExists), errors.Is(err, server.ErrNoWebURL), errors.Is(err, server.ErrDevice), errors.Is(err, server.ErrNotImported),
 		errors.Is(err, server.ErrForbidden), errors.Is(err, errLockedOut), errors.Is(err, errLocalFactors):
 		return http.StatusConflict
 	}

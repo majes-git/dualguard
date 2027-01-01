@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -8,8 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/server"
 	"github.com/majes-git/dualguard/internal/totp"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -19,9 +22,10 @@ import (
 // functions in this file.
 
 var (
-	errExists       = errors.New("already exists")
-	errLockedOut    = errors.New("without passkeys, these users cannot log in, because they have no TOTP")
-	errLocalFactors = errors.New("Forbid2FA is set in local.conf, which replaces this setting")
+	errExists           = errors.New("already exists")
+	errLockedOut        = errors.New("without passkeys, these users cannot log in, because they have no TOTP")
+	errCodeForWireGuard = errors.New("the WireGuard app knows no one-time codes")
+	errLocalFactors     = errors.New("Forbid2FA is set in local.conf, which replaces this setting")
 )
 
 // inputError is a mistake of the caller.
@@ -60,10 +64,20 @@ func changeConfig(change func([]byte) ([]byte, error)) error {
 // newUser is what a new user needs, or one with new credentials.
 type newUser struct {
 	addresses []string
-	profile   []byte // for the WireGuard app if the user is a WireGuard device
-	totpURL   string // empty without TOTP
-	device    bool   // the rest is only from resetUser
+	profile   []byte    // for the WireGuard app if the user is a WireGuard device
+	code      []byte    // instead of the profile, see conf.Import
+	until     time.Time // for the code
+	totpURL   string    // empty without TOTP
+	mode      string    // see conf.User.Mode
 	disabled  bool
+}
+
+// file returns what the user imports.
+func (n *newUser) file() []byte {
+	if n.code != nil {
+		return n.code
+	}
+	return n.profile
 }
 
 // Second factors of a new user.
@@ -73,15 +87,28 @@ const (
 	withTOTP    factor = iota
 	withPasskey        // the only one
 	withNone           // a WireGuard device
+	withBasic          // a device with DualGuard, also without a second factor
 )
+
+// importTime is how long a one-time code is valid.
+const importTime = 24 * time.Hour
+
+// access says what the user gets to set up a client.
+type access struct {
+	german bool // language of the comments in a profile
+	code   bool // a one-time code instead of a profile with the private key
+}
 
 // factorRules are the second factors that a user may not use, and those that the
 // user may use although they are forbidden for all.
 type factorRules struct{ forbid, allow []string }
 
-func createUser(name string, addresses []string, second factor, rules factorRules, german bool) (*newUser, error) {
+func createUser(name string, addresses []string, second factor, rules factorRules, how access) (*newUser, error) {
 	if err := conf.CheckName(name); err != nil {
 		return nil, inputError{err}
+	}
+	if second == withNone && how.code {
+		return nil, inputError{errCodeForWireGuard}
 	}
 	created := &newUser{}
 	err := changeConfig(func(data []byte) ([]byte, error) {
@@ -95,7 +122,7 @@ func createUser(name string, addresses []string, second factor, rules factorRule
 		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name }) {
 			return nil, fmt.Errorf("user %q: %w", name, errExists)
 		}
-		u := &conf.User{Name: name, WireGuard: second == withNone, Forbid: rules.forbid, Allow: rules.allow}
+		u := &conf.User{Name: name, WireGuard: second == withNone, Basic: second == withBasic, Forbid: rules.forbid, Allow: rules.allow}
 		if u.Addresses, err = c.Assign(u, addresses); err != nil {
 			return nil, inputError{err}
 		}
@@ -105,23 +132,12 @@ func createUser(name string, addresses []string, second factor, rules factorRule
 		for _, a := range u.Addresses {
 			created.addresses = append(created.addresses, a.Addr().String())
 		}
-		private, err := wgtypes.GeneratePrivateKey()
-		if err != nil {
-			return nil, err
-		}
-		u.PublicKey = private.PublicKey()
-		if c.UIListen != "" { // otherwise the server does not keep the key
-			u.PrivateKey = private
-		}
-		if u.PresharedKey, err = wgtypes.GenerateKey(); err != nil {
-			return nil, err
-		}
 		secret := ""
 		if second == withTOTP {
 			secret = totp.NewSecret()
 			created.totpURL = totp.URL(c.Issuer, name, secret)
 		}
-		if u.WireGuard && c.TunnelKey == (wgtypes.Key{}) {
+		if u.Device() && c.TunnelKey == (wgtypes.Key{}) {
 			// The key that is in use, so that the sessions continue.
 			if c.TunnelKey = server.SavedKey(sessionsPath()); c.TunnelKey == (wgtypes.Key{}) {
 				if c.TunnelKey, err = wgtypes.GeneratePrivateKey(); err != nil {
@@ -132,7 +148,7 @@ func createUser(name string, addresses []string, second factor, rules factorRule
 				return nil, err
 			}
 		}
-		if created.profile, err = formatProfile(c, u, private, german); err != nil {
+		if err := created.grant(c, u, how); err != nil {
 			return nil, err
 		}
 		data = append(data, conf.FormatUser(u, secret)...)
@@ -144,6 +160,80 @@ func createUser(name string, addresses []string, second factor, rules factorRule
 	return created, nil
 }
 
+// grant gives the user new keys, or a one-time code that the client exchanges for its
+// own. It changes only u.
+func (n *newUser) grant(c *conf.Server, u *conf.User, how access) error {
+	n.mode, u.ImportUntil, u.PrivateKey = u.Mode(), time.Time{}, wgtypes.Key{}
+	if how.code {
+		code := make([]byte, proto.ImportCodeSize)
+		rand.Read(code)
+		private, preshared, err := proto.ImportKeys(code)
+		if err != nil {
+			return err
+		}
+		n.until = time.Now().Add(importTime).Truncate(time.Second)
+		u.PublicKey, u.PresharedKey, u.ImportUntil = private.PublicKey(), preshared, n.until
+		n.code = (&conf.Import{
+			Name: u.Name, Code: code, ServerKey: c.PrivateKey.PublicKey(), Endpoint: loginEndpoint(c),
+			Fallback: c.FallbackURL(), Expires: n.until,
+		}).Format()
+		_, err = conf.ParseImport(n.code)
+		return err
+	}
+	private, preshared, err := newKeys()
+	if err != nil {
+		return err
+	}
+	u.PublicKey, u.PresharedKey = private.PublicKey(), preshared
+	if c.UIListen != "" { // otherwise the server does not keep the key
+		u.PrivateKey = private
+	}
+	n.profile, err = formatProfile(c, u, private, how.german)
+	return err
+}
+
+func loginEndpoint(c *conf.Server) string {
+	return net.JoinHostPort(c.Endpoint, fmt.Sprint(c.LoginPort))
+}
+
+// storeKeys replaces the keys of a user in the configuration with those in u.
+func storeKeys(data []byte, u *conf.User) ([]byte, error) {
+	private, until := "", ""
+	if u.PrivateKey != (wgtypes.Key{}) {
+		private = u.PrivateKey.String()
+	}
+	if !u.ImportUntil.IsZero() {
+		until = u.ImportUntil.UTC().Format(time.RFC3339)
+	}
+	var err error
+	for _, line := range [][2]string{
+		{"PublicKey", u.PublicKey.String()}, {"PresharedKey", u.PresharedKey.String()}, {"PrivateKey", private}, {"ImportUntil", until},
+	} {
+		if data, err = conf.SetUserKey(data, u.Name, line[0], line[1]); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// importKeys stores the keys of a client that has used a one-time code. The code is
+// then useless.
+func importKeys(code, client, preshared wgtypes.Key) error {
+	return changeConfig(func(data []byte) ([]byte, error) {
+		c, err := parse(data)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range c.Users {
+			if u.PublicKey == code && !u.Disabled && time.Now().Before(u.ImportUntil) {
+				u.PublicKey, u.PresharedKey, u.ImportUntil = client, preshared, time.Time{}
+				return storeKeys(data, u)
+			}
+		}
+		return nil, errors.New("the one-time code is not valid anymore")
+	})
+}
+
 // formatProfile writes the comments in German or in English.
 func formatProfile(c *conf.Server, u *conf.User, private wgtypes.Key, german bool) ([]byte, error) {
 	if u.WireGuard {
@@ -151,24 +241,18 @@ func formatProfile(c *conf.Server, u *conf.User, private wgtypes.Key, german boo
 	}
 	profile := conf.Profile{
 		Name: u.Name, PrivateKey: private, PresharedKey: u.PresharedKey, ServerKey: c.PrivateKey.PublicKey(),
-		Endpoint: net.JoinHostPort(c.Endpoint, fmt.Sprint(c.LoginPort)), Fallback: c.FallbackURL(),
-		German: german,
+		Endpoint: loginEndpoint(c), Fallback: c.FallbackURL(),
+		Basic: u.Basic, German: german,
 	}
 	data := profile.Format()
 	_, err := conf.ParseProfile(data)
 	return data, err
 }
 
-// resetKeys gives a user new keys and stores them all, so that the management
-// UI can show the profile. The old profile and the passkeys stop working.
-func resetKeys(name string) error {
-	return changeConfig(func(data []byte) ([]byte, error) {
-		private, preshared, err := newKeys()
-		if err != nil {
-			return nil, err
-		}
-		return setKeys(data, name, private, preshared, true)
-	})
+// resetKeys gives a user new keys, and everything else stays. The old profile and the
+// passkeys stop working.
+func resetKeys(name string, how access) (*newUser, error) {
+	return replaceKeys(name, how, false)
 }
 
 func newKeys() (private, preshared wgtypes.Key, err error) {
@@ -178,31 +262,17 @@ func newKeys() (private, preshared wgtypes.Key, err error) {
 	return private, preshared, err
 }
 
-// setKeys replaces the keys of a user. Without store, the server does not keep
-// the private key.
-func setKeys(data []byte, name string, private, preshared wgtypes.Key, store bool) ([]byte, error) {
-	stored := ""
-	if store {
-		stored = private.String()
-	}
-	var err error
-	for _, line := range [][2]string{
-		{"PublicKey", private.PublicKey().String()}, {"PresharedKey", preshared.String()}, {"PrivateKey", stored},
-	} {
-		if data, err = conf.SetUserKey(data, name, line[0], line[1]); err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
-}
-
 // resetUser replaces everything that lets a user in, for example after the loss
 // of a device. Name, addresses, the kind of user and Disabled stay.
 //
 // Passkeys, biometric keys and sessions belong to the public key of the user.
 // So the next reload drops them, here and on the other server of a pair, and a
 // new kind of second factor only has to be stored in the same way.
-func resetUser(name string, german bool) (*newUser, error) {
+func resetUser(name string, how access) (*newUser, error) {
+	return replaceKeys(name, how, true)
+}
+
+func replaceKeys(name string, how access, totpToo bool) (*newUser, error) {
 	reset := &newUser{}
 	err := changeConfig(func(data []byte) ([]byte, error) {
 		c, err := parse(data)
@@ -217,15 +287,16 @@ func resetUser(name string, german bool) (*newUser, error) {
 			return nil, fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 		}
 		u := c.Users[i]
-		private, preshared, err := newKeys()
-		if err != nil {
+		if u.WireGuard && how.code {
+			return nil, inputError{errCodeForWireGuard}
+		}
+		if err := reset.grant(c, u, how); err != nil {
 			return nil, err
 		}
-		u.PublicKey, u.PresharedKey = private.PublicKey(), preshared
-		if data, err = setKeys(data, name, private, preshared, c.UIListen != ""); err != nil {
+		if data, err = storeKeys(data, u); err != nil {
 			return nil, err
 		}
-		if u.TOTP != nil {
+		if u.TOTP != nil && totpToo {
 			secret := totp.NewSecret()
 			reset.totpURL = totp.URL(c.Issuer, name, secret)
 			if data, err = conf.SetUserKey(data, name, "TOTP", secret); err != nil {
@@ -235,9 +306,8 @@ func resetUser(name string, german bool) (*newUser, error) {
 		for _, a := range u.Addresses {
 			reset.addresses = append(reset.addresses, a.Addr().String())
 		}
-		reset.device, reset.disabled = u.WireGuard, u.Disabled
-		reset.profile, err = formatProfile(c, u, private, german)
-		return data, err
+		reset.disabled = u.Disabled
+		return data, nil
 	})
 	if err != nil {
 		return nil, err
@@ -327,7 +397,7 @@ func factorChange(name string, forbid, allow []string) func([]byte) ([]byte, err
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name && u.WireGuard }) {
+		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name && u.Device() }) {
 			return nil, fmt.Errorf("user %q: %w", name, server.ErrDevice)
 		}
 		for _, line := range []struct {
@@ -369,7 +439,7 @@ func resetTOTP(name string) (url string, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name && u.WireGuard }) {
+		if slices.ContainsFunc(c.Users, func(u *conf.User) bool { return u.Name == name && u.Device() }) {
 			return nil, fmt.Errorf("user %q: %w", name, server.ErrDevice)
 		}
 		secret := totp.NewSecret()

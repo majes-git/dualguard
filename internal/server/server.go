@@ -35,14 +35,16 @@ var (
 	ErrNoWebURL     = errors.New("passkeys need WebURL in the configuration and a restart of the server")
 	ErrNotConnected = errors.New("not connected")
 	ErrForbidden    = errors.New("this second factor is forbidden for the user")
-	ErrDevice       = errors.New("this is a WireGuard device, which has no login and no second factor. It stays admitted until you disable or remove it")
+	ErrDevice       = errors.New("this is a device without a login and a second factor. It stays admitted until you disable or remove it")
+	ErrNotImported  = errors.New("the profile is not imported yet, and that replaces the keys of the user")
 )
 
 type user struct {
 	*conf.User
 	verifier *totp.Verifier
-	session  *session // of a WireGuard device it exists all the time
-	busy     bool     // a request is in progress
+	session  *session  // of a device it exists all the time
+	busy     bool      // a request is in progress
+	imported *imported // only these keys of a one-time code are left, or nil
 }
 
 type session struct {
@@ -87,7 +89,9 @@ type Server struct {
 	ended                 map[wgtypes.Key]time.Time // users whose last session has ended
 	peerStats             map[wgtypes.Key]PeerStats // of the other server of a pair
 	peerSeen              time.Time
-	onChange              func() // may be nil
+	onChange              func()                                          // may be nil
+	onImport              func(code, client, preshared wgtypes.Key) error // may be nil
+	imported              map[wgtypes.Key]*imported                       // by the public key of the code
 	slots                 chan struct{}
 	closed                chan struct{}
 }
@@ -120,6 +124,7 @@ func New(c *conf.Server, dev wg.Device, passkeys *passkey.Service, biometrics *b
 		privateKey: key, publicKey: key.PublicKey(),
 		users: map[wgtypes.Key]*user{}, slots: make(chan struct{}, maxConnections),
 		closed: make(chan struct{}), ended: map[wgtypes.Key]time.Time{}, keysTried: time.Now(),
+		imported: map[wgtypes.Key]*imported{},
 	}
 	l, err := login.Listen(proto.Port)
 	if err == nil {
@@ -152,7 +157,7 @@ func (s *Server) Expire(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, u := range s.users {
-		if u.session != nil && !u.WireGuard && !now.Before(u.session.expires) {
+		if u.session != nil && !u.Device() && !now.Before(u.session.expires) {
 			s.endSession(u, expired)
 		}
 	}
@@ -176,7 +181,7 @@ func (s *Server) endSession(u *user, reason string) {
 		return
 	}
 	s.dismiss(u, reason)
-	if !u.WireGuard {
+	if !u.Device() {
 		s.ended[u.PublicKey] = s.after(u.session.updated)
 	}
 	u.session = nil
@@ -241,7 +246,7 @@ func (s *Server) setUsers(c *conf.Server) error {
 		}
 		next[cu.PublicKey] = u
 	}
-	people := slices.DeleteFunc(slices.Clone(users), func(u *conf.User) bool { return u.WireGuard })
+	people := slices.DeleteFunc(slices.Clone(users), func(u *conf.User) bool { return u.Device() || !u.ImportUntil.IsZero() })
 	if err := s.biometrics.SetUsers(people); err != nil {
 		return fmt.Errorf("biometrics: %w", err)
 	}
@@ -262,6 +267,9 @@ func (s *Server) setUsers(c *conf.Server) error {
 				reason = userDisabled
 			}
 			s.endSession(old, reason)
+			if s.imported[key] != nil { // the answer is on its way
+				continue
+			}
 			if err := s.login.RemovePeer(key); err != nil {
 				return err
 			}
@@ -269,8 +277,13 @@ func (s *Server) setUsers(c *conf.Server) error {
 	}
 	s.users, s.disabled = next, disabled
 	for key, u := range next {
-		if u.WireGuard {
+		if u.Device() && u.ImportUntil.IsZero() {
 			if err := s.admit(u); err != nil {
+				return err
+			}
+		}
+		if u.WireGuard { // can never log in
+			if err := s.login.RemovePeer(key); err != nil { // of an earlier kind of user
 				return err
 			}
 			continue
@@ -286,14 +299,10 @@ func (s *Server) setUsers(c *conf.Server) error {
 	return nil
 }
 
-// admit lets a WireGuard device into the data tunnel. It can never log in. The
-// caller holds the lock.
+// admit lets a device into the data tunnel. The caller holds the lock.
 func (s *Server) admit(u *user) error {
 	if u.session != nil {
 		return nil
-	}
-	if err := s.login.RemovePeer(u.PublicKey); err != nil { // of an earlier kind of user
-		return err
 	}
 	device := &session{publicKey: u.PublicKey, presharedKey: u.PresharedKey}
 	if err := s.dev.SetPeer(device.peer(u, 0)); err != nil {
@@ -304,7 +313,7 @@ func (s *Server) admit(u *user) error {
 }
 
 func (u *user) same(c *conf.User) bool {
-	if u.WireGuard != c.WireGuard || u.Name != c.Name || u.PresharedKey != c.PresharedKey || string(u.TOTP) != string(c.TOTP) || len(u.Addresses) != len(c.Addresses) {
+	if u.Mode() != c.Mode() || !u.ImportUntil.Equal(c.ImportUntil) || u.Name != c.Name || u.PresharedKey != c.PresharedKey || string(u.TOTP) != string(c.TOTP) || len(u.Addresses) != len(c.Addresses) {
 		return false
 	}
 	for i := range u.Addresses {
@@ -321,12 +330,17 @@ func (s *Server) userByLoginAddr(a netip.Addr) *user {
 			return u
 		}
 	}
+	for key, done := range s.imported {
+		if proto.LoginAddr(key) == a {
+			return &user{User: &conf.User{PublicKey: key}, imported: done}
+		}
+	}
 	return nil
 }
 
 func (s *Server) userByAddr(a netip.Addr) *user {
 	for _, u := range s.users {
-		if u.WireGuard { // has nothing to ask for
+		if u.Device() { // asks only through the login tunnel
 			continue
 		}
 		for _, p := range u.Addresses {
@@ -392,6 +406,8 @@ func (s *Server) handle(c net.Conn, lookup func(netip.Addr) *user, loginTunnel b
 	var resp *proto.Response
 	if err = proto.ReadMessage(c, &req); err == nil && req.Type == proto.TypeWatch && !loginTunnel {
 		resp, keep = s.watch(u, &req, c)
+	} else if err == nil && loginTunnel && (req.Type == proto.TypeImport || u.imported != nil) {
+		resp = s.importProfile(u, &req, time.Now())
 	} else if err == nil {
 		resp = s.answer(u, &req, loginTunnel)
 	}
@@ -414,6 +430,10 @@ func (s *Server) answer(u *user, req *proto.Request, loginTunnel bool) *proto.Re
 		return &proto.Response{Error: proto.ErrVersion}
 	}
 	switch {
+	case u.Basic && req.Type == proto.TypeSettings && u.ImportUntil.IsZero():
+		return &proto.Response{Session: s.settings(u)}
+	case u.Basic || !u.ImportUntil.IsZero():
+		return &proto.Response{Error: proto.ErrBadRequest}
 	case req.Type == proto.TypeLogin && loginTunnel:
 		return s.logIn(u, req, time.Now())
 	case req.Type == proto.TypePasskey && loginTunnel:
@@ -737,13 +757,15 @@ func (s *Server) encapsulate(encapsulationKey []byte, clientKey wgtypes.Key, tok
 // UserStatus describes a user for the administrator.
 type UserStatus struct {
 	Name          string
-	Address       string // all of them, separated by commas
-	WireGuard     bool   // a device without a login
+	Address       string    // all of them, separated by commas
+	WireGuard     bool      // a device without a login
+	Basic         bool      // the same with DualGuard instead of the common app
+	ImportUntil   time.Time // zero if the user has a profile
 	Disabled      bool
 	TOTP          bool
 	Passkeys      int
 	Biometrics    []biometric.Info // keys that can log in without a browser
-	Connected     bool             // of a WireGuard device: it was there a moment ago
+	Connected     bool             // of a device: it was there a moment ago
 	Expires       time.Time
 	Endpoint      string
 	LastHandshake time.Time
@@ -754,6 +776,13 @@ type UserStatus struct {
 // gives up on old keys after three.
 const deviceTimeout = 200 * time.Second
 
+func statusOf(u *conf.User) UserStatus {
+	return UserStatus{
+		Name: u.Name, Address: addressText(u.Addresses), TOTP: u.TOTP != nil,
+		WireGuard: u.WireGuard, Basic: u.Basic, ImportUntil: u.ImportUntil, Disabled: u.Disabled,
+	}
+}
+
 func (s *Server) Status() ([]UserStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -763,11 +792,11 @@ func (s *Server) Status() ([]UserStatus, error) {
 	}
 	var list []UserStatus
 	for _, u := range s.users {
-		st := UserStatus{Name: u.Name, Address: addressText(u.Addresses), TOTP: u.TOTP != nil, WireGuard: u.WireGuard}
-		if s.passkeys != nil && !u.WireGuard {
+		st := statusOf(u.User)
+		if s.passkeys != nil && !u.Device() {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
 		}
-		if !u.WireGuard {
+		if !u.Device() {
 			st.Biometrics = s.biometrics.List(u.PublicKey)
 		}
 		if u.session != nil {
@@ -780,7 +809,7 @@ func (s *Server) Status() ([]UserStatus, error) {
 					st.LastHandshake, st.Endpoint, peer = other.LastHandshake, other.Endpoint, wg.Stats{}
 				}
 			}
-			if u.WireGuard {
+			if u.Device() {
 				st.Connected = time.Since(st.LastHandshake) < deviceTimeout
 			}
 			if peer.Endpoint.IsValid() {
@@ -793,11 +822,11 @@ func (s *Server) Status() ([]UserStatus, error) {
 		list = append(list, st)
 	}
 	for _, u := range s.disabled {
-		st := UserStatus{Name: u.Name, Address: addressText(u.Addresses), TOTP: u.TOTP != nil, WireGuard: u.WireGuard, Disabled: true}
-		if s.passkeys != nil && !u.WireGuard {
+		st := statusOf(u)
+		if s.passkeys != nil && !u.Device() {
 			st.Passkeys = s.passkeys.Count(u.PublicKey)
 		}
-		if !u.WireGuard {
+		if !u.Device() {
 			st.Biometrics = s.biometrics.List(u.PublicKey)
 		}
 		list = append(list, st)
@@ -849,8 +878,11 @@ func (s *Server) person(name string) (*conf.User, error) {
 		if u.Name != name {
 			continue
 		}
-		if u.WireGuard {
+		if u.Device() {
 			return nil, fmt.Errorf("user %q: %w", name, ErrDevice)
+		}
+		if !u.ImportUntil.IsZero() {
+			return nil, fmt.Errorf("user %q: %w", name, ErrNotImported)
 		}
 		return u, nil
 	}
@@ -863,7 +895,7 @@ func (s *Server) Kick(name string) error {
 	defer s.mu.Unlock()
 	for _, u := range s.users {
 		if u.Name == name {
-			if u.WireGuard {
+			if u.Device() {
 				return fmt.Errorf("user %q: %w", name, ErrDevice)
 			}
 			if u.session == nil {

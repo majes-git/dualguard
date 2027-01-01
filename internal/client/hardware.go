@@ -268,8 +268,8 @@ func (m *Manager) loginWithHardware(ctx context.Context, name, id string) error 
 	if err != nil {
 		return err
 	}
-	if p.WireGuard != nil {
-		return errors.New("a WireGuard server knows no hardware keys, connect without one")
+	if p.NoLogin() {
+		return errNoLogin
 	}
 	h := m.hardware
 	ctx, cancel := context.WithCancel(ctx)
@@ -372,8 +372,8 @@ func (m *Manager) setHardware(name, id string) error {
 		if err != nil {
 			return err
 		}
-		if p.WireGuard != nil {
-			return errors.New("a WireGuard server knows no hardware keys, connect without one")
+		if p.NoLogin() {
+			return errNoLogin
 		}
 	}
 	m.hardware.yield(false)

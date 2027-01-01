@@ -43,6 +43,14 @@ const usage = `Usage: dualguard-server COMMAND
                          add a device with the common WireGuard app. It has no
                          second factor and stays admitted until you disable or
                          remove it
+  user add NAME --address LIST --basic [--out FILE]
+                         add a device with DualGuard in the mode Basic: also
+                         without a second factor and always admitted, but it gets
+                         its settings from the server
+  user add NAME --address LIST [--basic] --code [--out FILE]
+                         show a one-time code to import instead of a profile. The
+                         device then makes its keys itself. It works once, for
+                         24 hours
   user address NAME LIST change the addresses and end the session. The profile of
                          a WireGuard device needs the new address, too
   user passkey NAME [--remove]
@@ -59,10 +67,11 @@ const usage = `Usage: dualguard-server COMMAND
   user disable NAME      end the session and refuse new ones. The profile and
                          the second factors stay
   user enable NAME       let the user in again
-  user reset NAME [--out FILE]
+  user reset NAME [--code] [--out FILE]
                          after the loss of a device: end the session and replace
                          the keys and all second factors. Writes a new profile
-                         and shows a new QR code
+                         and shows a new QR code. With --code, it shows a one-time
+                         code to import instead of the profile
   user remove NAME       remove a user and end the session
   user list              list the users
   user log NAME [--lines NUMBER]
@@ -149,8 +158,14 @@ func command(name string, args []string) error {
 			}
 			for _, u := range c.Users {
 				kind := ""
-				if u.WireGuard {
+				switch {
+				case u.WireGuard:
 					kind = "\tWireGuard device"
+				case u.Basic:
+					kind = "\tBasic"
+				}
+				if !u.ImportUntil.IsZero() {
+					kind += "\tnot imported yet"
 				}
 				if u.Disabled {
 					kind += "\tdisabled"
@@ -326,6 +341,15 @@ SessionLifetime = 12h
 # The clients ask the servers in DNS only for names in these domains, and their own
 # ones for the others. With a full tunnel it has no effect.
 #DNSDomains = corp.example.com, lan
+# For devices in the mode Basic, which have no second factor: a network for their
+# addresses, the only addresses and networks that they reach through the VPN, and what
+# they get instead of Routes, DNS and DNSDomains. Without BasicAllow, only a firewall
+# can restrict them.
+#BasicAddress = 10.99.1.0/24
+#BasicAllow = 10.20.0.15, 10.20.0.16
+#BasicRoutes = 10.20.0.0/24
+#BasicDNS = 10.20.0.53
+#BasicDNSDomains = mail.example.com
 # Shell commands, here for access to other networks through eth0. The rules in
 # the table nat are NAT. The others let the traffic pass where the firewall drops
 # forwarded packets, as Docker sets it up. %%i is the interface of the VPN.
@@ -400,6 +424,8 @@ func addUser(name string, args []string) error {
 	address := flags.String("address", "", "addresses in the VPN, networks for the next free one in each, or auto")
 	out := flags.String("out", "", "file for the profile, by default named after the user")
 	device := flags.Bool("wireguard", false, "for the common WireGuard app, without a second factor")
+	basic := flags.Bool("basic", false, "for DualGuard in the mode Basic, without a second factor")
+	code := flags.Bool("code", false, "show a one-time code to import instead of a profile")
 	show := flags.Bool("show", false, "show the profile instead of writing a file")
 	flags.Parse(args)
 	if flags.NArg() > 0 {
@@ -408,21 +434,27 @@ func addUser(name string, args []string) error {
 	if *show && (*device || *out != "") {
 		return errors.New("--show does not go together with --wireguard or --out")
 	}
-	if *out == "" {
+	if *device && *basic {
+		return errors.New("--wireguard and --basic exclude each other")
+	}
+	if *out == "" && !*code {
 		*out = profileFile(name, *device)
 	}
 	second := withTOTP
-	if *device {
+	switch {
+	case *device:
 		second = withNone
+	case *basic:
+		second = withBasic
 	}
 
 	if *address == "" {
 		return errors.New("--address is required: an address, a network for the next free one in it, or auto")
 	}
-	if _, err := os.Stat(*out); err == nil && !*show {
+	if _, err := os.Stat(*out); err == nil && !*show && *out != "" {
 		return fmt.Errorf("%s already exists", *out)
 	}
-	u, err := createUser(name, strings.Split(*address, ","), second, factorRules{}, false)
+	u, err := createUser(name, strings.Split(*address, ","), second, factorRules{}, access{code: *code})
 	if err != nil {
 		return err
 	}
@@ -430,15 +462,20 @@ func addUser(name string, args []string) error {
 		fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
 		return errors.Join(showAccess(*out, u), reloadIfRunning())
 	}
-	if err := conf.WriteFile(*out, u.profile); err != nil {
-		return errors.Join(err, deleteUser(name))
+	if *out != "" {
+		if err := conf.WriteFile(*out, u.file()); err != nil {
+			return errors.Join(err, deleteUser(name))
+		}
 	}
-	if *device {
-		fmt.Printf("Added the WireGuard device %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
-	} else {
-		fmt.Printf("Added %s with address %s.\n\n", name, strings.Join(u.addresses, ", "))
+	kind := ""
+	switch u.mode {
+	case conf.ModeWireGuard:
+		kind = "the WireGuard device "
+	case conf.ModeBasic:
+		kind = "the Basic device "
 	}
-	if err := printAccess(name, *out, u, *device); err != nil {
+	fmt.Printf("Added %s%s with address %s.\n\n", kind, name, strings.Join(u.addresses, ", "))
+	if err := printAccess(name, *out, u); err != nil {
 		return err
 	}
 	return reloadIfRunning()
@@ -447,13 +484,31 @@ func addUser(name string, args []string) error {
 // showAccess is for the commands of the SSR, which can only show text. Nobody can
 // get the profile later, because the server does not keep the private key.
 func showAccess(file string, u *newUser) error {
+	number := ""
+	if u.totpURL == "" {
+		fmt.Print("This is shown only once.\n\n")
+	} else {
+		fmt.Print("This is shown only once. Send the two parts to the user over separate channels.\n\n")
+		number = "1. "
+	}
+	if u.code != nil {
+		fmt.Printf("%sOne-time code for the import, valid until %s:\n\n%s\n", number, u.until.Local().Format(time.DateTime), bytes.TrimSpace(u.code))
+		qr, err := qrcode.New(string(u.code), qrcode.Low)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\n%s\n", wideQR(qr.Bitmap()))
+	} else {
+		fmt.Printf("%sProfile, to save as %s:\n\n%s\n", number, file, bytes.TrimSpace(u.profile))
+	}
+	if u.totpURL == "" {
+		return nil
+	}
 	_, query, _ := strings.Cut(u.totpURL, "?")
 	values, err := url.ParseQuery(query)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("This is shown only once. Send the two parts to the user over separate channels.\n\n"+
-		"1. Profile, to save as %s:\n\n%s\n", file, bytes.TrimSpace(u.profile))
 	fmt.Printf("\n2. TOTP for the authenticator app\n\nSecret: %s\nURL:    %s\n", values.Get("secret"), u.totpURL)
 	qr, err := qrcode.New(u.totpURL, qrcode.Low)
 	if err != nil {
@@ -484,8 +539,8 @@ func wideQR(bitmap [][]bool) string {
 }
 
 // printAccess tells the administrator what to do with a new profile.
-func printAccess(name, out string, u *newUser, device bool) error {
-	if device {
+func printAccess(name, out string, u *newUser) error {
+	if u.mode == conf.ModeWireGuard {
 		qr, err := qrcode.New(string(u.profile), qrcode.Low)
 		if err != nil {
 			return err
@@ -494,7 +549,31 @@ func printAccess(name, out string, u *newUser, device bool) error {
 		fmt.Printf("There is no second factor: whoever has this code or the file gets into the VPN,\nuntil \"dualguard-server user disable %s\".\n", name)
 		return nil
 	}
-	fmt.Printf("1. Send the profile %s to the user over a secure channel.\n", out)
+	number := "1. "
+	if u.mode == conf.ModeBasic {
+		number = ""
+	}
+	if u.code != nil {
+		qr, err := qrcode.New(string(u.code), qrcode.Low)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%sImport this one-time code with DualGuard until %s, as a QR code or as a file with\nthis text. Send it over a secure channel.\n\n%s\n%s\n",
+			number, u.until.Local().Format(time.DateTime), qr.ToSmallString(false), u.code)
+		if out != "" {
+			fmt.Printf("The text is also in %s.\n", out)
+		}
+	} else {
+		fmt.Printf("%sSend the profile %s to the user over a secure channel.\n", number, out)
+	}
+	if u.mode == conf.ModeBasic {
+		fmt.Printf("There is no second factor: whoever has the profile gets into the VPN,\nuntil \"dualguard-server user disable %s\".\n", name)
+		return nil
+	}
+	if u.totpURL == "" && u.code != nil {
+		fmt.Printf("2. This user has no TOTP and needs a new passkey after the import: \"dualguard-server user passkey %s\".\n", name)
+		return nil
+	}
 	if u.totpURL == "" {
 		fmt.Printf("2. This user has no TOTP and needs a new passkey: \"dualguard-server user passkey %s\".\n", name)
 		return nil
@@ -512,6 +591,7 @@ func printAccess(name, out string, u *newUser, device bool) error {
 func resetCredentials(name string, args []string) error {
 	flags := flag.NewFlagSet("user reset", flag.ExitOnError)
 	out := flags.String("out", "", "file for the new profile, by default named after the user")
+	code := flags.Bool("code", false, "show a one-time code to import instead of a profile")
 	flags.Parse(args)
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
@@ -524,22 +604,23 @@ func resetCredentials(name string, args []string) error {
 	if i < 0 {
 		return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 	}
-	if *out == "" {
+	if *out == "" && !*code {
 		*out = profileFile(name, c.Users[i].WireGuard)
 	}
-	if _, err := os.Stat(*out); err == nil {
+	if _, err := os.Stat(*out); err == nil && *out != "" {
 		return fmt.Errorf("nothing changed, because %s already exists. Move the old profile away or choose another file with --out", *out)
 	}
-	u, err := resetUser(name, false)
+	u, err := resetUser(name, access{code: *code})
 	if err != nil {
 		return err
 	}
 	reloadErr := reloadIfRunning()
-	if err := conf.WriteFile(*out, u.profile); err != nil {
+	if *out == "" {
+	} else if err := conf.WriteFile(*out, u.file()); err != nil {
 		return errors.Join(fmt.Errorf("the old credentials of %s are replaced, but there is no new profile. Repeat the command: %w", name, err), reloadErr)
 	}
 	fmt.Printf("Reset %s. The old profile and all second factors are invalid.\n\n", name)
-	if err := printAccess(name, *out, u, u.device); err != nil {
+	if err := printAccess(name, *out, u); err != nil {
 		return errors.Join(err, reloadErr)
 	}
 	if u.disabled {
@@ -585,7 +666,7 @@ func userFactors(name string, args []string) error {
 		return fmt.Errorf("user %q: %w", name, conf.ErrNotFound)
 	}
 	u := c.Users[i]
-	if u.WireGuard {
+	if u.Device() {
 		return fmt.Errorf("user %q: %w", name, server.ErrDevice)
 	}
 	for _, f := range conf.Factors {
@@ -773,8 +854,19 @@ func status() error {
 			fmt.Fprintf(w, "%s\t%s\t-\t-\t-\t-\tdisabled\n", u.Name, u.Address)
 			continue
 		}
-		if u.WireGuard {
-			ends = "never (WireGuard device)"
+		if !u.ImportUntil.IsZero() {
+			ends = "not imported, code valid until " + u.ImportUntil.Local().Format(time.DateTime)
+			if !time.Now().Before(u.ImportUntil) {
+				ends = "not imported, code expired"
+			}
+			fmt.Fprintf(w, "%s\t%s\t-\t-\t-\t-\t%s\n", u.Name, u.Address, ends)
+			continue
+		}
+		if u.WireGuard || u.Basic {
+			ends = "never (Basic)"
+			if u.WireGuard {
+				ends = "never (WireGuard device)"
+			}
 			if u.Endpoint == "" {
 				u.Endpoint = "-"
 			}

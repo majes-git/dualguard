@@ -29,7 +29,7 @@ func TestUI(t *testing.T) {
 	if err := initialize([]string{"--endpoint", "vpn.example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createUser("old", []string{"auto"}, withTOTP, factorRules{}, false); err != nil { // the UI is still off
+	if _, err := createUser("old", []string{"auto"}, withTOTP, factorRules{}, access{}); err != nil { // the UI is still off
 		t.Fatal(err)
 	}
 	if err := changeConfig(func(data []byte) ([]byte, error) {

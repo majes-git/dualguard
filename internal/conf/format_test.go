@@ -20,7 +20,7 @@ func TestFormatServer(t *testing.T) {
 	}
 	device, _ := wgtypes.GeneratePrivateKey()
 	password := HashPassword("secret")
-	secrets := []string{key(), key(), key(), key(), device.String(), password, totp.NewSecret(), totp.NewSecret()}
+	secrets := []string{key(), key(), key(), key(), device.String(), password, totp.NewSecret(), totp.NewSecret(), key()}
 	text := `[Server]
 PrivateKey = ` + secrets[0] + `
 TunnelKey = ` + secrets[1] + `
@@ -33,6 +33,11 @@ Address = 10.9.0.1/24, fd00::1/64
 Routes = 10.0.0.0/8, fd00::/8
 DNS = 10.9.0.1, fd00::1
 DNSDomains = corp.example, lan
+BasicAddress = 10.9.1.0/24
+BasicAllow = 10.20.0.15/32, 10.20.1.0/24
+BasicRoutes = 10.20.0.0/16
+BasicDNS = none
+BasicDNSDomains = all
 MTU = 1300
 SessionLifetime = 90m
 KeyRenewal = 30s
@@ -74,6 +79,14 @@ PresharedKey = ` + secrets[3] + `
 Address = 10.9.0.3/32
 WireGuard = yes
 PrivateKey = ` + secrets[4] + `
+
+[User]
+Name = tablet
+PublicKey = ` + key() + `
+PresharedKey = ` + secrets[8] + `
+Address = 10.9.1.1/32
+Basic = yes
+ImportUntil = 2027-01-02T03:04:05Z
 `
 	c, err := ParseServer([]byte(text))
 	if err != nil {
@@ -94,7 +107,7 @@ PrivateKey = ` + secrets[4] + `
 	unset("Server", *c)
 	unset("Admin", *c.Admin)
 	unset("Token", *c.Tokens[0])
-	unset("User", *c.Users[0], *c.Users[1])
+	unset("User", *c.Users[0], *c.Users[1], *c.Users[2])
 
 	again, err := ParseServer(c.Format(true))
 	if err != nil {

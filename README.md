@@ -305,7 +305,7 @@ Ein Smartphone oder ein anderes Gerät kann sich auch mit der normalen WireGuard
 sudo dualguard-server user add max-phone --address auto --wireguard    # schreibt max-phone.conf und zeigt den QR-Code
 ```
 
-Den QR-Code scannt man mit der App, oder man importiert dort die `.conf`. In der Management-UI gibt es beim Anlegen dafür ein Kästchen, in der REST-API das Feld `wireguard`.
+Den QR-Code scannt man mit der App, oder man importiert dort die `.conf`. In der Management-UI wählt man beim Anlegen den Modus WireGuard, in der REST-API gibt es das Feld `wireguard`.
 
 - **Kein zweiter Faktor:** Wer die Datei, den QR-Code oder das entsperrte Gerät hat, kommt ins VPN. Das Gerät bleibt zugelassen, bis man es mit `user disable` sperrt oder mit `user remove` entfernt. `kick`, TOTP und Passkeys gibt es dafür nicht. Alle anderen Benutzer brauchen weiterhin ihren zweiten Faktor.
 - **Schlüssel:** Der Pre-Shared Key ist fest. DualGuard handelt mit dem Gerät keinen neuen ML-KEM-Schlüssel aus. Wer die `.conf` kennt, kennt auch diesen Schlüssel, gegen Quantencomputer schützt er dann nicht mehr.
@@ -314,6 +314,64 @@ Den QR-Code scannt man mit der App, oder man importiert dort die `.conf`. In der
 - **Standby-Server:** Die Geräte funktionieren dort ohne neue Einrichtung, sobald der Hostname auf ihn zeigt. Die App löst den Namen nur beim Verbinden auf, man muss also einmal aus- und wieder einschalten. Beide Server brauchen eine Version, die WireGuard-Geräte kennt.
 
 `status` zeigt für Geräte statt des Sitzungsendes `never (WireGuard device)`.
+
+## Modus Basic ohne zweiten Faktor
+
+Jedes Profil hat einen von drei Modi:
+
+| Modus | Client | Zweiter Faktor | Einstellungen |
+| --- | --- | --- | --- |
+| WireGuard | die normale WireGuard-App | keiner | stehen fest in der `.conf` |
+| Basic | DualGuard ab 2.0 | keiner, die Verbindung läuft nicht ab | kommen bei jedem Verbinden vom Server |
+| Strong | DualGuard | bei jeder Anmeldung | kommen bei jeder Anmeldung vom Server |
+
+Basic passt zu Diensten, die auch ohne VPN sicher genug wären, zum Beispiel E-Mail. Jedes Gerät bekommt einen eigenen Benutzer:
+
+```sh
+sudo dualguard-server user add max-phone --address auto --basic    # schreibt max-phone.dgconf
+```
+
+Wer das Profil oder das entsperrte Gerät hat, kommt ins VPN, bis man den Benutzer mit `user disable` sperrt oder mit `user remove` entfernt. Wie bei WireGuard-Geräten ist der Pre-Shared Key fest und steht ein `TunnelKey` in `server.conf`. Nach einem [Import per Einmal-Code](#import-per-einmal-code) stammt der Pre-Shared Key aus einem Austausch mit ML-KEM.
+
+Alle Einstellungen für Basic in `[Server]` sind optional und gelten nach einem Neustart:
+
+```ini
+[Server]
+BasicAddress = 10.99.1.0/24
+BasicAllow = 10.20.0.15, 10.20.0.16
+BasicRoutes = 10.20.0.0/24
+BasicDNS = 10.20.0.53
+BasicDNSDomains = mail.example.com
+```
+
+| Einstellung | Wirkung |
+| --- | --- |
+| `BasicAddress` | Netze, aus denen `auto` die Adressen für Basic nimmt. Andere Benutzer bekommen mit `auto` keine Adresse daraus. Ein Netz außerhalb von `Address` geht auch. Ohne diese Zeile kommen die Adressen aus `Address`. Von Hand geht jede freie Adresse aus beiden |
+| `BasicAllow` | Adressen und Netze, die Geräte im Modus Basic durch das VPN erreichen. Alles andere verwirft der Server, auch wenn jemand die Routen im Client ändert. Zu den DNS-Servern geht außerdem immer Port 53. Ohne diese Zeile schränkt DualGuard nichts ein |
+| `BasicRoutes` | Ersetzt `Routes`. Ohne diese Zeile sind es die Ziele aus `BasicAllow`, sonst `Routes`. Die DNS-Server kommen von selbst dazu |
+| `BasicDNS` | Ersetzt `DNS`. `none` lässt dem Gerät seine eigenen DNS-Server |
+| `BasicDNSDomains` | Ersetzt [`DNSDomains`](#dns-nur-für-bestimmte-domains). `all` schickt alle Namen ins VPN |
+
+**Einschränkung nur auf der Firewall:** Ohne `BasicAllow` reicht ein eigenes Netz in `BasicAddress`, an dem die Firewall dahinter die Geräte erkennt. Der Server darf ihre Adressen dann nicht mit NAT verstecken, also keine `MASQUERADE`-Regel in `PostUp`. Mit NAT braucht ein Netz außerhalb von `Address` dort eine eigene Regel.
+
+**`BasicAllow` braucht `nft`** aus dem Paket `nftables`. Die Regeln stehen in einer eigenen Tabelle `dualguard-dg0` und verwerfen nur, andere Regeln auf dem Server gelten weiter. Lassen sie sich nicht setzen, startet der Server nicht.
+
+### Import per Einmal-Code
+
+Ein Profil enthält den privaten Schlüssel. Mit `--code` verlässt dieser nie das Gerät. Das geht mit Basic und Strong:
+
+```sh
+sudo dualguard-server user add max-phone --address auto --basic --code    # zeigt Text und QR-Code
+sudo dualguard-server user reset max-phone --code                         # neuer Code, der alte Zugang endet
+```
+
+Den Text speichert man als Datei mit der Endung `.dgconf` (oder gleich mit `--out DATEI`) und importiert sie wie ein Profil. Der Client erzeugt dabei seine Schlüssel und tauscht sie beim Server gegen den Code.
+
+- Der Code gilt **einmal und 24 Stunden lang**. Bis zum Import kann ihn jeder benutzen, der ihn sieht, danach ist er wertlos. War jemand schneller, meldet der Client, dass der Code schon benutzt wurde. Dann hilft `user reset`.
+- Beim Import muss der Login-Port des Servers oder das [VPN über TLS](#vpn-über-tls) erreichbar sein.
+- Der Server kann den Code und das Profil später nicht noch einmal anzeigen, auch nicht in der Management-UI.
+- Den TOTP-Code für Strong scannt man wie bisher getrennt mit der Authenticator-App. Ein Link für einen Passkey geht erst nach dem Import.
+- Ältere Clients kennen weder Einmal-Codes noch Basic und lehnen beides beim Import ab.
 
 ## Management-UI
 
@@ -373,12 +431,12 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop", "addresses": [
 | --- | --- |
 | `GET /v1/users` | Alle Benutzer mit Adresse, Zahl der Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel (`biometric_keys`) und Verbindung. `enabled` ist bei gesperrten `false`. `forbidden_2fa` nennt die zweiten Faktoren, die der Benutzer nicht benutzen darf, die Regeln für alle eingerechnet |
 | `GET /v1/users/NAME` | Ein Benutzer |
-| `POST /v1/users` | Legt einen Benutzer an. `name` und `addresses` sind Pflicht. `addresses` ist eine Liste aus [Adressen, Netzen und `auto`](#adressen-der-benutzer), bei nur einer Angabe geht auch `"addresses": "auto"`. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an. `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch. `forbid_2fa` und `allow_2fa` gehen wie bei `PATCH` |
+| `POST /v1/users` | Legt einen Benutzer an. `name` und `addresses` sind Pflicht. `addresses` ist eine Liste aus [Adressen, Netzen und `auto`](#adressen-der-benutzer), bei nur einer Angabe geht auch `"addresses": "auto"`. `"totp": false` lässt nur Passkeys zu. `"wireguard": true` legt ein [WireGuard-Gerät](#wireguard-app-ohne-zweiten-faktor) ohne zweiten Faktor an, ebenso `"mode": "wireguard"`. `"mode": "basic"` legt ein Gerät im [Modus Basic](#modus-basic-ohne-zweiten-faktor) an. Mit `"import_code": true` enthält die Antwort statt `profile` unter `import` einen [Einmal-Code](#import-per-einmal-code). `"language": "de"` schreibt die Kommentare im Profil auf Deutsch, sonst sind sie englisch. `forbid_2fa` und `allow_2fa` gehen wie bei `PATCH` |
 | `PATCH /v1/users/NAME` | `{"enabled": false}` sperrt den Benutzer und beendet seine Sitzung, `{"enabled": true}` lässt ihn wieder zu. Schlüssel, TOTP, Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel bleiben erhalten. `addresses` ändert die Adressen wie beim Anlegen und beendet die Sitzung, wenn sie danach andere sind. `forbid_2fa` und `allow_2fa` sind Listen [zweiter Faktoren](#zweite-faktoren-verbieten) und ersetzen die des Benutzers, zum Beispiel `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Entfernt den Benutzer und beendet seine Sitzung |
-| `POST /v1/users/NAME/reset` | Für ein verlorenes Gerät: beendet die Sitzung, ersetzt Schlüssel und TOTP-Geheimnis und löscht Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel. Die Antwort enthält `profile` und `totp_url` wie beim Anlegen. `"language": "de"` ist möglich |
+| `POST /v1/users/NAME/reset` | Für ein verlorenes Gerät: beendet die Sitzung, ersetzt Schlüssel und TOTP-Geheimnis und löscht Passkeys, Touch ID, Windows Hello und Sicherheitsschlüssel. Die Antwort enthält `profile` und `totp_url` wie beim Anlegen. `"language": "de"` und `"import_code": true` sind möglich |
 | `POST /v1/users/NAME/totp` | Neues TOTP-Geheimnis, beendet die Sitzung |
-| `POST /v1/users/NAME/passkey-link` | Link zum Einrichten eines Passkeys, gilt 24 Stunden |
+| `POST /v1/users/NAME/passkey-link` | Link zum Einrichten eines Passkeys, gilt 24 Stunden. Wartet der Benutzer noch auf seinen Import (`import_until`), ist die Antwort 409 |
 | `DELETE /v1/users/NAME/passkeys` | Löscht alle Passkeys des Benutzers |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Löscht Touch ID oder Windows Hello eines Computers oder einen Sicherheitsschlüssel. Ohne `/ID` löscht es alle des Benutzers |
 | `DELETE /v1/users/NAME/session` | Beendet die Sitzung |
@@ -446,7 +504,7 @@ sudo dualguard security-key  # richtet einen Sicherheitsschlüssel ein, wenn man
 sudo dualguard reset-2fa     # entfernt Touch ID, Windows Hello und Sicherheitsschlüssel des verbundenen Profils
 sudo dualguard status
 sudo dualguard down
-sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
+sudo dualguard on-demand NAME  # verbindet ein Profil ohne zweiten Faktor in fremden Netzen von selbst
 ```
 
 Namen von Profilen dürfen bis zu 48 Zeichen haben: Buchstaben (auch Umlaute), Ziffern, einzelne Leerzeichen und `_.@-`. In der Befehlszeile gehören Namen mit Leerzeichen in Anführungszeichen: `sudo dualguard up "Büro Berlin"`. Benutzernamen auf dem Server bleiben ohne Leerzeichen und Umlaute.
@@ -493,7 +551,7 @@ Installiere das Paket und importiere das Profil (`.dgconf` oder `.conf`) über d
 - Gefragt wird erst, wenn der Server erreichbar ist, in Gastnetzen also oft erst nach deren Anmeldeseite. Wer die Frage abbricht oder die Verbindung trennt, hat bis zum nächsten Netz Ruhe. Läuft eine Sitzung ab, fragt die App erneut.
 - Ein Netz erkennt der Client an IP- und Hardware-Adresse des Routers, nicht am WLAN-Namen. So braucht er keine Ortungsfreigabe, ein fremdes WLAN mit gleichem Namen gilt als anderes Netz, und es klappt auch mit Kabel. Mit einem neuen Router oder an einem anderen Standort musst du das Netz neu hinzufügen. Wer die Hardware-Adresse des Routers kennt, kann sie nachahmen.
 - Netze ohne IPv4-Router lösen keine Verbindung aus.
-- `dualguard on-demand` zeigt die Netze, `dualguard forget NAME` entfernt eines. `dualguard on-demand NAME --selected`, `trust` und `select` entsprechen den Einstellungen im Fenster. Unter Linux geht On-Demand nur mit WireGuard-Profilen, weil dort keine App nach dem zweiten Faktor fragt.
+- `dualguard on-demand` zeigt die Netze, `dualguard forget NAME` entfernt eines. `dualguard on-demand NAME --selected`, `trust` und `select` entsprechen den Einstellungen im Fenster. Unter Linux geht On-Demand nur mit WireGuard-Profilen und im Modus Basic, weil dort keine App nach dem zweiten Faktor fragt.
 
 **Protokoll:** Es ist anfangs ausgeblendet, unten im Fenster lässt es sich einblenden. „Leeren“ entfernt die bisherigen Zeilen nur aus dem Fenster, bis die App neu startet. Die Logdatei bleibt unverändert. Dort stehen die Schritte beim Verbinden und Trennen, zum Beispiel die Art der Anmeldung, DNS, Schlüsseltausch, Rückgabewerte von [Skripten](#skripte-beim-verbinden), automatische Trennungen und Fehler. Diese Liste liegt nur im Speicher des Dienstes und beginnt bei jedem Start neu. Alle Benutzer des Clients können sie sehen, die Ausgabe von Skripten aber nur Mitglieder der Administratorengruppe. Schlüssel, Passwörter und Ähnliches ersetzt der Client durch `(hidden)`. Das erkennt nicht jedes Geheimnis, darum sollten Skripte keine ausgeben.
 
@@ -620,6 +678,7 @@ sudo test/e2e.sh bin                    # Client, Server und LAN in Netzwerk-Nam
 sudo test/fallback.sh bin               # VPN über TLS, wenn UDP gesperrt ist
 sudo test/wireguard.sh bin              # Client mit normalen WireGuard-Servern
 sudo test/device.sh bin                 # Server mit einem normalen WireGuard-Client
+sudo test/basic.sh bin                  # Modus Basic und Import per Einmal-Code
 packaging/linux/build.sh 0.1.0 amd64
 packaging/windows/build.sh 0.1.0        # auf Linux, braucht mingw-w64 und nsis
 packaging/macos/build.sh 0.1.0          # auf einem Mac
