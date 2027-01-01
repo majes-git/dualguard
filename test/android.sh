@@ -108,6 +108,17 @@ tap() { # TEXT
 	cat "$tmp/ui.xml"
 	fail "there is no '$1' on the screen"
 }
+list() { # back to the list of profiles. Android can handle a key after the next start of the app.
+	for _ in {1..5}; do
+		start
+		sleep 1
+		[[ $(at phone-a 2>/dev/null) ]] && return
+		phone input keyevent BACK
+		sleep 1
+	done
+	cat "$tmp/ui.xml"
+	fail "the app does not show its list"
+}
 open() { # PROFILE: its page, as soon as the list is there
 	local where
 	for _ in {1..15}; do
@@ -369,9 +380,7 @@ tap "Log in"
 logged ": connected phone-s" 4
 tap "Disconnect"
 logged ": disconnected phone-s" 4
-phone input keyevent BACK
-phone input keyevent BACK
-start
+list
 
 step "a passkey in the browser instead of the code"
 python3 -I "$here/forward.py" 18080 203.0.113.18 & helpers+=($!)
@@ -422,8 +431,7 @@ sleep 2
 start --es disconnect phone-s
 logged ": disconnected phone-s" 5
 exec 8>&-
-start
-for _ in 1 2; do [[ $(at phone-a 2>/dev/null) ]] || phone input keyevent BACK; done
+list
 
 step "a security key instead of the code"
 "$bin/androidkey" 127.0.0.1:18090 & helpers+=($!)
