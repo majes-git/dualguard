@@ -21,8 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/majes-git/dualguard/internal/totp"
+	"golang.org/x/text/unicode/norm"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
@@ -1070,7 +1072,7 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 		}
 	}
 	err = sections[0].decode([]string{"name", "privatekey", "presharedkey", "serverkey", "endpoint"}, map[string]func(string) error{
-		"name":         func(s string) error { p.Name = s; return CheckName(s) },
+		"name":         profileName(&p.Name),
 		"privatekey":   secret(&p.PrivateKey, func(old *Profile) wgtypes.Key { return old.PrivateKey }),
 		"presharedkey": secret(&p.PresharedKey, func(old *Profile) wgtypes.Key { return old.PresharedKey }),
 		"serverkey":    key(&p.ServerKey),
@@ -1183,12 +1185,42 @@ var (
 	hostPattern = regexp.MustCompile(`^[a-zA-Z0-9._:-]+$`)
 )
 
-// CheckName makes sure that a name is also a harmless file name.
+// CheckName is for names on the server, which are also in URLs and commands. It
+// makes sure that a name is also a harmless file name.
 func CheckName(name string) error {
 	if !namePattern.MatchString(name) {
 		return fmt.Errorf("invalid name %q: use up to 48 letters, digits and _.@-", name)
 	}
 	return nil
+}
+
+// profilePattern has no characters that a file name, a shell or a menu treats
+// specially, except for single spaces inside.
+var profilePattern = regexp.MustCompile(`^[\p{L}\p{N}]( ?[\p{L}\p{M}\p{N}_.@-])*$`)
+
+// CheckProfileName is for names on the client, where only people read them. All
+// names that CheckName allows are valid here, too.
+func CheckProfileName(name string) error {
+	if !profilePattern.MatchString(name) || utf8.RuneCountInString(name) > 48 {
+		return fmt.Errorf("invalid name %q: use up to 48 letters, digits, single spaces and _.@-", name)
+	}
+	return nil
+}
+
+// ProfileName returns the form of a name that is the same on all systems. File
+// names from macOS often have umlauts as two characters.
+func ProfileName(name string) string { return norm.NFC.String(name) }
+
+func profileName(dst *string) func(string) error {
+	return func(s string) error { *dst = ProfileName(s); return CheckProfileName(*dst) }
+}
+
+// NumberedName adds a number to a name that is taken.
+func NumberedName(name string, n int) string {
+	if r := []rune(name); len(r) > 44 {
+		name = strings.TrimRight(string(r[:44]), " ")
+	}
+	return fmt.Sprintf("%s-%d", name, n)
 }
 
 // WriteFile replaces a file with secret content atomically.

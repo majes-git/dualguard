@@ -56,4 +56,17 @@ func TestExport(t *testing.T) {
 	if p, err := m.load("a-2"); err != nil || p.PrivateKey != k || p.Endpoint != profile.Endpoint {
 		t.Errorf("got %+v, %v", p, err)
 	}
+
+	// Spaces and umlauts, also in the form of file names from macOS.
+	name, mac := "Büro Süd", "Bu\u0308ro Su\u0308d"
+	if resp := do(&ipc.Request{Command: ipc.CmdImport, File: mac + ".conf", Profile: wireGuard}, ""); resp.Name != name {
+		t.Errorf("got %q", resp.Name)
+	}
+	do(&ipc.Request{Command: ipc.CmdImport, Name: mac, Profile: wireGuard}, ipc.ErrOther) // exists
+	do(&ipc.Request{Command: ipc.CmdAllowExport, Key: hash[:], Elevated: true}, "")
+	archive = do(export, "").Archive
+	do(&ipc.Request{Command: ipc.CmdRemove, Name: mac}, "")
+	if resp := do(&ipc.Request{Command: ipc.CmdImportArchive, Archive: archive, Password: password}, ""); !slices.Equal(resp.Names, []string{name}) {
+		t.Errorf("got %q", resp.Names)
+	}
 }

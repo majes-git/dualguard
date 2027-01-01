@@ -68,8 +68,13 @@ type Creation struct {
 func NewCreation(profile string, exclude [][]byte) *Creation {
 	challenge := make([]byte, 32) // nobody needs it, the server asks for no attestation
 	rand.Read(challenge)
+	id := []byte(profile)
+	if len(id) > 64 { // the limit of WebAuthn
+		hash := sha256.Sum256(id)
+		id = hash[:]
+	}
 	return &Creation{
-		RPID: RPID, RPName: "DualGuard", UserID: []byte(profile), UserName: profile, Challenge: challenge, Exclude: exclude,
+		RPID: RPID, RPName: "DualGuard", UserID: id, UserName: profile, Challenge: challenge, Exclude: exclude,
 	}
 }
 

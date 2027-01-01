@@ -261,6 +261,7 @@ var messages = []struct{ english, german string }{
 	// profiles
 	{"a profile named * already exists", "ein Profil namens $1 gibt es schon"},
 	{"there is no profile *", "es gibt kein Profil $1"},
+	{"invalid name *: use up to 48 letters, digits, single spaces and _.@-", "ungültiger Name $1: Erlaubt sind bis zu 48 Buchstaben, Ziffern, einzelne Leerzeichen und _.@-"},
 	{"invalid name *: use up to 48 letters, digits and _.@-", "ungültiger Name $1: Erlaubt sind bis zu 48 Buchstaben (ohne Umlaute), Ziffern und _.@-"},
 	{"neither a DualGuard profile nor a WireGuard configuration", "weder ein DualGuard-Profil noch eine WireGuard-Konfiguration"},
 	{"Name is missing", "Name fehlt"},

@@ -148,14 +148,14 @@ printf '\nFallback = https://%s:8443\n' "$address" >>"$tmp/tls.dgconf"
 kill $pid; wait $pid || true
 "$server" -config "$tmp/tls.conf" 2>>"$tmp/log" & pid=$!
 sleep 2
-"$client" import "$tmp/tls.dgconf" smoke-tls
-"$client" up smoke-tls --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "Server: *$address:8443 (TLS)"
+"$client" import "$tmp/tls.dgconf" "Büro Süd"
+"$client" up "Büro Süd" --code "$("$server" -config "$DUALGUARD_CONFIG" -code)" | grep "Server: *$address:8443 (TLS)"
 web
 sleep 12 # one renewal of the key
 web
 "$client" down; sleep 1
 if web 2>/dev/null; then echo "FAILED: still connected"; exit 1; fi
-"$client" remove smoke-tls
+"$client" remove "Büro Süd"
 
 echo "a common WireGuard server"
 kill $pid; wait $pid || true
