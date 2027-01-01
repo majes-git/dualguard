@@ -96,6 +96,10 @@ Unter `advanced`:
 | `client-scripts` | `false` | Den Clients [eigene Skripte](../README.md#skripte-beim-verbinden) erlauben. Die Befehle selbst stehen auf den Clients |
 | `client-metric` | | [Metrik des Tunnels](../README.md#metrik-unter-windows) auf Windows-Clients |
 | `forbidden-factor` | | [Zweite Faktoren](../README.md#zweite-faktoren-verbieten), die für alle verboten sind: `passkey`, `touch-id`, `windows-hello`, `security-key`. Ausnahmen für einzelne Benutzer setzt die REST-API. Ohne `passkey true` gibt es gar keine Passkeys |
+| `basic-subnet` | | [Eigene Netze für Geräte ohne zweiten Faktor](#geräte-ohne-zweiten-faktor) |
+| `basic-route` | | Netze, die Geräte ohne zweiten Faktor durch das VPN erreichen, statt `tunnel-subnet` und `additional-route` |
+| `basic-dns-server` | | DNS-Server für diese Geräte, statt `dns-server` |
+| `basic-dns-domain` | | Domains für diese DNS-Server, nur im Modus Basic, statt `dns-domain` |
 | `session-lifetime` | `12` | Stunden bis zur nächsten Anmeldung |
 | `web-url` | `https://ENDPOINT` | Adresse der Seite für Passkeys |
 
@@ -140,6 +144,29 @@ exit
 
 Vorhandene Benutzer bleiben gültig. Vor dem Wechsel von einem Netz zu einer einzelnen Adresse brauchen ihre Netze einen Eintrag. Bleibt die Adresse des Servers gleich, etwa von `10.0.0.0/24` zu `10.0.0.1/32`, müssen sie sich nicht neu anmelden. Für den Weg zurück müssen alle Benutzer wieder Adressen aus `tunnel-subnet` haben, sonst startet der Server nicht.
 
+## Geräte ohne zweiten Faktor
+
+Geräte im [Modus Basic](../README.md#modus-basic-ohne-zweiten-faktor) und mit der WireGuard-App melden sich ohne zweiten Faktor an. Mit `basic-subnet` bekommen sie eigene Adressen und damit einen eigenen Tenant:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.0/24
+    tunnel-tenant    vpn.corp
+
+    advanced
+        basic-subnet    10.10.30.0/24
+        basic-route     10.20.0.0/24
+
+        tenant-mapping  10.10.30.0/24
+            tenant  phones.corp
+        exit
+    exit
+exit
+```
+
+Was die Geräte erreichen, legen im SSR die Services für diesen Tenant fest. `basic-route` bestimmt nur, was die Clients in den Tunnel schicken. `BasicAllow`, die Liste erlaubter Ziele im Server selbst, bietet das Plugin nicht an. Liegt `basic-subnet` in `tunnel-subnet`, gilt ohne Eintrag in `tenant-mapping` der Tenant aus `tunnel-tenant`.
+
 ## Zertifikat der REST-API
 
 Sind Passkeys aus und weder `tls-cert` noch `tls-key` gesetzt, erzeugt der Conductor beim Commit für jeden Router ein eigenes Zertifikat und verteilt es an alle Nodes. Es gilt für `endpoint` und alle [Service-Adressen](#service-adressen). Liegen auf dem Router schon Dateien am Standardort, benutzt er weiter diese. Passkeys brauchen immer ein eigenes Zertifikat, weil die Browser dem vom Conductor nicht vertrauen.
@@ -165,12 +192,13 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ### Commands
 
-Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node, Benutzername und bei `dualguard-add` die Adresse sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
+Diese Befehle gibt es im PCLI des Conductors und in seiner GUI unter „Plugins“ im Reiter „Commands“. Router, Node, Benutzername und bei `dualguard-add` und `dualguard-add-basic` die Adresse sind Eingabefelder, im PCLI zum Beispiel `dualguard-kick router ROUTER node NODE max`.
 
 | Befehl | Wirkung |
 |---|---|
 | `dualguard-check` | Version, Zertifikat, Verbindung zum anderen Node und Probleme, wie `dualguard-server check` |
 | `dualguard-add` | Legt einen Benutzer an und zeigt einmalig sein Profil und das TOTP-Secret, auch als QR-Code. Die Adresse ist Pflicht: eine IP, ein Netz oder `auto`, siehe [Adressen der Benutzer](../README.md#adressen-der-benutzer) |
+| `dualguard-add-basic` | Legt ein Gerät im [Modus Basic](../README.md#modus-basic-ohne-zweiten-faktor) an und zeigt einmalig seinen [Einmal-Code](../README.md#import-per-einmal-code), auch als QR-Code. Die Adresse ist wie bei `dualguard-add` Pflicht |
 | `dualguard-log` | Letzte Anmeldungen, abgelehnte Versuche und beendete Sitzungen eines Benutzers auf diesem Node |
 | `dualguard-kick` | Beendet die Sitzung. Der Benutzer kann sich neu anmelden |
 | `dualguard-disable`, `dualguard-enable` | Sperrt einen Benutzer und beendet seine Sitzung, oder lässt ihn wieder zu |
