@@ -450,6 +450,8 @@ sudo dualguard down
 sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
 ```
 
+Names of profiles may have up to 48 characters: letters (also umlauts), digits, single spaces and `_.@-`. On the command line, names with spaces need quotes: `sudo dualguard up "Büro Berlin"`. Names of users on the server stay without spaces and umlauts.
+
 The interface of the client is named `dg1`, that of a server on the same computer `dg0`.
 
 Members of the group `dualguard` can use the client without `sudo` if the group exists when the service starts.

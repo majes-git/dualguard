@@ -120,9 +120,9 @@ func (m *Manager) importArchive(req *ipc.Request) (names, ignored []string, skip
 			skipped++
 			continue
 		}
-		first := p.Name[:min(len(p.Name), 44)] // leaves space for a number
+		first := p.Name
 		for i := 2; m.exists(p.Name) || taken[strings.ToLower(p.Name)]; i++ {
-			p.Name = fmt.Sprintf("%s-%d", first, i)
+			p.Name = conf.NumberedName(first, i)
 		}
 		taken[strings.ToLower(p.Name)] = true
 		profiles = append(profiles, p)

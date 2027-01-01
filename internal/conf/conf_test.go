@@ -254,15 +254,38 @@ PersistentKeepalive = off
 func TestNameFromFile(t *testing.T) {
 	for file, want := range map[string]string{
 		"wg0.conf":                        "wg0",
-		"/tmp/Büro (1).conf":              "B-ro--1",
+		"/tmp/Büro (1).conf":              "Büro -1",
 		`C:\Users\max\office.berlin.conf`: "office.berlin",
 		"...":                             "wireguard",
 		"":                                "wireguard",
 		strings.Repeat("a", 60) + ".conf": strings.Repeat("a", 40),
+		strings.Repeat("ü", 60) + ".conf": strings.Repeat("ü", 40),
+		"Bu\u0308ro  Berlin.conf":         "Büro Berlin", // from macOS
 	} {
 		if got := NameFromFile(file); got != want {
 			t.Errorf("%q: %q, want %q", file, got, want)
 		}
+	}
+}
+
+func TestProfileName(t *testing.T) {
+	for _, good := range []string{"a", "max@office_1.x-", "Computer Zentrum Strausberg", "Büro - Süd", "Straße 7", "Київ", "東京", strings.Repeat("ü", 48)} {
+		if err := CheckProfileName(good); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, bad := range []string{"", " a", "a ", "a  b", ".a", "-a", "a/b", `a\b`, "a:b", "a&b", "a\tb", "a\nb", "a#b", "a]", "a\u00a0b", "a\u202eb", "a\xff", strings.Repeat("ü", 49)} {
+		if CheckProfileName(bad) == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+	for _, bad := range []string{"a b", "ü"} {
+		if CheckName(bad) == nil {
+			t.Errorf("%q on the server: no error", bad)
+		}
+	}
+	if got, want := NumberedName(strings.Repeat("ü", 43)+" bcde", 12), strings.Repeat("ü", 43)+"-12"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
