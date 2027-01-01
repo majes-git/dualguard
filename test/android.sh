@@ -430,8 +430,7 @@ sleep 2
 start --es disconnect phone-s
 logged ": disconnected phone-s" 5
 exec 8>&-
-start
-for _ in 1 2; do [[ $(at phone-a 2>/dev/null) ]] || phone input keyevent BACK; done
+list
 
 step "details and camera"
 open phone-a
