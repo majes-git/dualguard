@@ -18,13 +18,27 @@ remove() {
 }
 cleanup() {
 	status=$?
-	if ((status)); then router logread | grep -v "crond\|dnsmasq" | tail -n 40 || true; fi
+	if ((status)); then
+		processes || true
+		router logread | grep -v "crond\|dnsmasq" | tail -n 40 || true
+	fi
 	if [[ -n ${KEEP:-} ]] && ((!status)); then exit; fi
 	remove
 	rm -rf "$tmp"
 	exit $status
 }
 trap cleanup EXIT
+# On GitHub, procd sometimes stops to answer, and then even logread waits for ever. This looks
+# from outside what every process of the router is waiting for.
+processes() {
+	local pid
+	docker top $box -eo pid,ppid,stat,etime,args
+	for pid in $(docker top $box -eo pid,comm | awk '$2 ~ /^(procd|ubusd|logd|ubus|init)$/ {print $1}'); do
+		echo "--- $pid $(tr '\0' ' ' <"/proc/$pid/cmdline"): $(cat "/proc/$pid/wchan")"
+		cat "/proc/$pid/stack"
+		ls -l "/proc/$pid/fd" | awk '{print $9, $10, $11}'
+	done 2>&1
+}
 step() { echo "== $*"; }
 fail() { echo "FAILED: $*"; exit 1; }
 router() { # one of these commands has blocked a whole run on GitHub
