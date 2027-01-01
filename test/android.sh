@@ -15,6 +15,8 @@ cleanup() {
 	if ((status)); then
 		grep -aE -A 30 "FATAL EXCEPTION|WATCHDOG|F/libc|F/DEBUG" "$tmp/everything" | head -200 || true
 		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
+		echo "--- the end of the log, at $(timeout 10 adb shell 'date; pidof logd' </dev/null | tr '\r\n' '  ')"
+		tail -n 10 "$tmp/logcat" || true
 		adb shell "ip addr; ip rule; ip route show table all" | tail -100 || true
 		for s in a b; do echo "--- server $s"; sudo cat "$tmp/$s/log" "$tmp/$s/dns" || true; done
 	fi
@@ -415,9 +417,9 @@ grep -q "isForeground=true" "$tmp/services" || fail "the service does not run in
 step "always-on VPN restores the other tunnel after a restart"
 phone settings put secure always_on_vpn_app $app
 restart
-logged "started by the system" 1 90
-logged ": connected phone-a" 1 60
-logged ": connected phone-b" 1 60
+# Only the start by the system brings phone-a back, see the step before. This does not look into
+# the log: Android 10 once had no line of anyone in it from this moment on.
+for _ in {1..40}; do [[ $(web 10.1.0.53) == "a sees"* ]] && break; sleep 2; done
 expect "a sees 10.99.0.2" web 10.1.0.53
 expect "b sees 10.99.0.2" web 10.2.0.53
 phone settings delete secure always_on_vpn_app
