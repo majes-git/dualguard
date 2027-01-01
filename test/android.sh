@@ -306,6 +306,7 @@ tap "Code from the authenticator app" # waits for the page
 phone input text "$(code "$url" 1)"
 tap "Log in"
 expect "b sees 10.99.0.3" web 10.2.0.53
+for _ in {1..10}; do notified || break; sleep 1; done # Android takes its time
 notified && fail "the notification is still there"
 start --es disconnect phone-s
 logged "disconnected phone-s"
