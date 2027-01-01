@@ -84,6 +84,16 @@ tap() { # TEXT
 	cat "$tmp/ui.xml"
 	fail "there is no '$1' on the screen"
 }
+open() { # PROFILE: its page, as soon as the list is there
+	local where
+	for _ in {1..15}; do
+		where=$(at "$1" 2>/dev/null || true)
+		if [[ $where ]]; then phone input tap 200 ${where#* }; return; fi
+		sleep 1
+	done
+	cat "$tmp/ui.xml"
+	fail "there is no $1 in the list"
+}
 notified() { # whether the app shows a notification for phone-s
 	phone dumpsys notification >"$tmp/notifications"
 	grep -q "NotificationRecord.*pkg=$app.*tag=phone-s" "$tmp/notifications"
@@ -223,7 +233,7 @@ start --es disconnect phone-s
 logged "disconnected phone-s"
 
 step "details and camera"
-for _ in 1; do phone input tap $(at phone-a | awk '{print 200, $2}'); done
+open phone-a
 sleep 2
 shot details
 phone input keyevent BACK
