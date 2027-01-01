@@ -81,14 +81,17 @@ abstract class TunnelActivity extends Activity {
         }
         EditText code = new EditText(this);
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
-        code.setHint(R.string.code_text);
+        code.setContentDescription(getString(R.string.code_text));
+        code.setHint("000000");
         code.setAutofillHints("2faAppOTPCode");
-        code.setTextSize(22);
+        code.setTextSize(24);
+        code.setLetterSpacing(0.2f);
         LinearLayout box = Ui.column(this);
         box.setPadding(Ui.dp(this, 22), Ui.dp(this, 8), Ui.dp(this, 22), 0);
-        box.addView(code);
+        box.addView(Ui.text(this, getString(R.string.code_text), 16, R.color.text_dim));
+        box.addView(code, Ui.wide(this, 8));
         if (error != null) {
-            TextView text = Ui.text(this, error, 14, R.color.bad);
+            TextView text = Ui.text(this, MainActivity.sentence(error), 14, R.color.bad);
             box.addView(text, Ui.wide(this, 4));
         }
         dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.code_title, name)).setView(box)

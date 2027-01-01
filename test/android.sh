@@ -51,8 +51,12 @@ expect() { # WANTED COMMAND...
 	done
 	fail "$*: '$got' instead of '$want'"
 }
-logged() { # TEXT
-	for _ in {1..30}; do adb logcat -d -s DualGuard | grep -qF "$1" && return; sleep 1; done
+logged() { # TEXT [TIMES]
+	for _ in {1..30}; do
+		adb logcat -d -s DualGuard >"$tmp/app.log"
+		(($(grep -cF "$1" "$tmp/app.log") >= ${2:-1})) && return
+		sleep 1
+	done
 	fail "the app does not report: $1"
 }
 
@@ -79,6 +83,10 @@ tap() { # TEXT
 	done
 	cat "$tmp/ui.xml"
 	fail "there is no '$1' on the screen"
+}
+notified() { # whether the app shows a notification for phone-s
+	phone dumpsys notification >"$tmp/notifications"
+	grep -q "NotificationRecord.*pkg=$app.*tag=phone-s" "$tmp/notifications"
 }
 code() { # TOTP_URL STEPS
 	python3 -I - "$@" <<-'PY_'
@@ -120,6 +128,7 @@ step "install the app, import a one-time code and a profile"
 adb logcat -c || true
 adb install -r "$apk" >/dev/null
 start
+sleep 3
 shot empty
 for p in CAMERA POST_NOTIFICATIONS; do phone pm grant $app android.permission.$p >/dev/null 2>&1 || true; done
 phone appops set $app ACTIVATE_VPN allow
@@ -170,8 +179,10 @@ wait $echo || true
 echo "   the connection from before is still there"
 
 step "another network below the VPN"
+adb logcat -d -s DualGuard >"$tmp/app.log"
+changes=$(grep -cF "the network has changed" "$tmp/app.log" || true)
 phone svc wifi disable
-logged "the network has changed"
+logged "the network has changed" $((changes + 1))
 expect "a sees 10.99.0.2" web 10.1.0.53
 phone svc wifi enable
 
@@ -180,12 +191,12 @@ url=$(server b user add phone-s --address auto --out "$tmp/b/strong" | grep -o "
 start --es import "$(sudo base64 -w0 "$tmp/b/strong")"
 logged "imported phone-s"
 tap phone-s
-tap "Code from the authenticator app"
+tap "Code from the authenticator app" # waits for the page
 phone input text 000000
 tap "Log in"
 logged "connecting phone-s"
 shot wrong-code
-tap "Code from the authenticator app"
+tap "Code from the authenticator app" # waits for the page
 phone input text "$(code "$url" 0)"
 tap "Log in"
 logged "connected phone-s"
@@ -197,16 +208,16 @@ shot connected
 step "the end of the session: a notification, and the network stays closed"
 server b kick phone-s >/dev/null
 logged "login required phone-s: the administrator has ended the session"
-phone dumpsys notification --noredact | grep -q "phone-s: login necessary" || fail "no notification"
+notified || fail "no notification"
 [[ $(web 10.2.0.53) != "b sees"* ]] || fail "the network is open without a session"
 expect "a sees 10.99.0.2" web 10.1.0.53
 shot ended
 tap "Log in" # the one in the list
-tap "Code from the authenticator app"
+tap "Code from the authenticator app" # waits for the page
 phone input text "$(code "$url" 1)"
 tap "Log in"
 expect "b sees 10.99.0.3" web 10.2.0.53
-phone dumpsys notification --noredact | grep "NotificationRecord.*$app" | grep -q "tag=phone-s" && fail "the notification is still there"
+notified && fail "the notification is still there"
 start --es disconnect phone-s
 logged "disconnected phone-s"
 

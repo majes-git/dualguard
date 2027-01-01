@@ -117,7 +117,7 @@ public class TunnelService extends VpnService implements Listener {
                 if (last != null && !last.equals(n)) {
                     worker.execute(() -> {
                         if (vpn != null) {
-                            Log.i(TAG, "the network has changed");
+                            Log.i(TAG, "the network has changed: " + n);
                             vpn.networkChanged();
                         }
                     });
