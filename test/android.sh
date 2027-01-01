@@ -292,7 +292,7 @@ new_code "$url"
 phone input text "$code"
 tap "Log in"
 logged "connected phone-s" 2
-phone input tap $(at phone-s | awk '{print 200, $2}')
+open phone-s
 tap "Fingerprint or face"
 tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
 new_code "$url"
