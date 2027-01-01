@@ -110,6 +110,7 @@ The users then log in again. Their profiles stay the same. Only [WireGuard devic
 | `KeyRenewal` | `10m` | Interval of the ML-KEM renewal |
 | `Port`, `LoginPort` | 51820, 51821 | UDP ports |
 | `Routes`, `DNS`, `MTU` | | Sent to the client at login. If `DNS` is set, it answers all queries |
+| `DNSDomains` | | [DNS only for some domains](#dns-only-for-some-domains): Only names in these domains go to the servers in `DNS` |
 | `WebURL`, `WebListen`, `WebTLS` | | See [Passkeys](#passkeys) |
 | `RequireTPM` | `yes` | See [Touch ID and Windows Hello without a browser](#touch-id-and-windows-hello-without-a-browser) |
 | `RequireYubiKey` | `no` | See [Hardware keys without a user](#hardware-keys-without-a-user) |
@@ -510,10 +511,27 @@ Use “Edit…” in the app or `dualguard edit NAME` on Linux. The secret keys 
 | --- | --- |
 | `Routes` | Only these networks go through the tunnel |
 | `DNS` | Your own DNS servers. `none` keeps the DNS servers of the computer |
+| `DNSDomains` | [Only names in these domains](#dns-only-for-some-domains) go to the DNS servers of the VPN. `all` sends every name there |
 | `Fallback` | Address for the VPN over TLS. It comes from the server, `off` turns this path off |
 | `Metric` | Metric of the tunnel on Windows, 1 to 9999. `auto` ignores the one from the server |
 
 Changes apply from the next connection.
+
+### DNS only for some domains
+
+Normally the DNS servers of the VPN answer all queries. With `DNSDomains` on the server or in the profile, they only get names in the listed domains and their subdomains. All other queries go to the DNS servers of the network that the computer is in:
+
+```ini
+DNS = 10.10.20.1
+DNSDomains = corp.local, internal.example.com
+```
+
+- **Full tunnel:** If all traffic goes through the VPN, the setting has no effect. The leak protection on Windows blocks other DNS servers then.
+- **Short names:** `DNSDomains` does not complete them. Enter `server.corp.local` instead of `server`.
+- **Linux:** This needs `systemd-resolved`. Without it, all queries go to the VPN, with a warning in the log.
+- **Windows:** The client adds the domains to the Name Resolution Policy Table (NRPT) and removes them when it disconnects. If a group policy has rules of its own there, Windows ignores those of the client. All queries then go to the VPN, with a warning in the log. `nslookup` never follows these rules, use `Resolve-DnsName` in PowerShell for checks.
+- **Own resolvers:** Programs with their own DNS, such as browsers with “secure DNS”, bypass this setting.
+- **Older clients:** Before 1.6.0 they ignore the setting of the server and ask the VPN for everything. They refuse a profile with this line.
 
 ### Local network on Windows
 
@@ -578,7 +596,7 @@ The client also connects to ordinary WireGuard servers. Import their configurati
 | `PreUp`, `PostUp`, `PreDown`, `PostDown` | Removed on import, because the service does not execute commands from files of others. An administrator can [add them to `commands.conf`](#scripts-when-connecting) |
 | `SaveConfig`, `FwMark` | Removed on import |
 | `Table` | Only `auto`, otherwise the client rejects the file |
-| `Name`, `LocalNetwork`, `Metric` | Additions by DualGuard, shown when editing |
+| `Name`, `DNSDomains`, `LocalNetwork`, `Metric` | Additions by DualGuard, shown when editing |
 
 The client reports a connection only after a server has responded. It resolves hostnames only when connecting. If a name has IPv4 and IPv6 addresses, it uses IPv4, but IPv6 in a network without IPv4. If the server gets a new address, you have to reconnect. As in the official client, the leak protection on Windows requires a single `[Peer]` with `0.0.0.0/0` or `::/0`.
 

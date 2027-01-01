@@ -213,6 +213,7 @@ type Status struct {
 	Addresses     []string   `json:"addresses,omitempty"`
 	Routes        []string   `json:"routes,omitempty"`
 	DNS           []string   `json:"dns,omitempty"`
+	DNSDomains    []string   `json:"dns_domains,omitempty"` // only names in these go there, empty for all
 	KeyExchange   string     `json:"key_exchange,omitempty"`
 	Expires       int64      `json:"expires,omitempty"`
 	Register      bool       `json:"register,omitempty"`   // CmdRegister works

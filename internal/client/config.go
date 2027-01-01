@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/majes-git/dualguard/internal/conf"
@@ -20,10 +21,11 @@ type tunnelConfig struct {
 	Addresses     []netip.Prefix
 	DNS           []netip.Addr
 	SearchDomains []string
-	MTU           int  // 0 for the default
-	LocalNetwork  bool // see conf.Profile
-	Metric        int  // see conf.Profile
-	ServerMetric  bool // Metric comes from the server, not from the profile
+	DNSDomains    []string // see splitDNS
+	MTU           int      // 0 for the default
+	LocalNetwork  bool     // see conf.Profile
+	Metric        int      // see conf.Profile
+	ServerMetric  bool     // Metric comes from the server, not from the profile
 	Peers         []*wg.Peer
 	Path          *path // nil if there is only UDP
 	steps         steps // for problems that do not stop the connection
@@ -40,6 +42,27 @@ func (c *tunnelConfig) AllowedIPs() []netip.Prefix {
 		}
 	}
 	return all
+}
+
+// fullTunnel reports whether the tunnel has a default route.
+func (c *tunnelConfig) fullTunnel() bool {
+	return slices.ContainsFunc(c.AllowedIPs(), func(p netip.Prefix) bool { return p.Bits() == 0 })
+}
+
+// splitDNS returns the domains whose names go to the DNS servers of the VPN, or
+// nothing if these get all names. That is always so with a full tunnel, because
+// Windows blocks the other servers there.
+func (c *tunnelConfig) splitDNS() []string {
+	if len(c.DNS) == 0 || len(c.DNSDomains) == 0 || c.fullTunnel() {
+		return nil
+	}
+	domains := slices.Clone(c.DNSDomains)
+	for _, d := range c.SearchDomains { // these complete short names
+		if d = strings.ToLower(strings.TrimSuffix(d, ".")); !slices.Contains(domains, d) {
+			domains = append(domains, d)
+		}
+	}
+	return domains
 }
 
 // servers returns the addresses that receive the encrypted packets. These must
@@ -85,7 +108,8 @@ func (c *tunnelConfig) mtu() int {
 
 func (s *Session) config() *tunnelConfig {
 	c := &tunnelConfig{
-		PrivateKey: s.PrivateKey, Addresses: s.Addresses, DNS: s.DNS, MTU: s.MTU, LocalNetwork: s.LocalNetwork,
+		PrivateKey: s.PrivateKey, Addresses: s.Addresses, DNS: s.DNS, DNSDomains: s.DNSDomains,
+		MTU: s.MTU, LocalNetwork: s.LocalNetwork,
 		Metric: s.Metric, ServerMetric: !s.ownMetric,
 		Peers: []*wg.Peer{{
 			PublicKey: s.ServerKey, PresharedKey: s.PresharedKey, Endpoint: s.Endpoint(),
@@ -108,7 +132,7 @@ func wireGuardConfig(ctx context.Context, p *conf.Profile) (c *tunnelConfig, qui
 	w := p.WireGuard
 	c = &tunnelConfig{
 		PrivateKey: p.PrivateKey, ListenPort: w.ListenPort, Addresses: w.Addresses, DNS: w.DNS,
-		SearchDomains: w.SearchDomains, MTU: w.MTU, LocalNetwork: p.LocalNetwork, Metric: p.Metric,
+		SearchDomains: w.SearchDomains, DNSDomains: p.DNSDomains, MTU: w.MTU, LocalNetwork: p.LocalNetwork, Metric: p.Metric,
 	}
 	for _, from := range w.Peers {
 		peer := &wg.Peer{

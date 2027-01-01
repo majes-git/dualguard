@@ -71,6 +71,7 @@ func TestProfile(t *testing.T) {
 	}
 
 	p.Routes, p.NoDNS, p.LocalNetwork, p.Metric = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, true, true, 100
+	p.DNSDomains = []string{"corp.example", "lan"}
 	text := string(p.FormatEditable())
 	if strings.Count(text, k.String()) != 1 { // only the server key
 		t.Errorf("the editor shows secrets:\n%s", text)
@@ -217,7 +218,7 @@ PersistentKeepalive = off
 		t.Errorf("got %+v", p.WireGuard)
 	}
 
-	p.Name, p.LocalNetwork, p.Metric = "office", true, 100
+	p.Name, p.LocalNetwork, p.Metric, p.DNSDomains = "office", true, 100, []string{"corp.example"}
 	stored := string(p.Format())
 	if got, err := ParseProfile([]byte(stored)); err != nil || !reflect.DeepEqual(got, p) {
 		t.Errorf("stored: got %+v, %v", got, err)
@@ -348,6 +349,23 @@ Endpoint = [2001:db8::1]:51820
 	}
 	if got := DeviceFile("max@phone-of-the-office"); got != "max-phone-of-th.conf" {
 		t.Errorf("DeviceFile = %q", got)
+	}
+}
+
+func TestDomains(t *testing.T) {
+	for in, want := range map[string]string{
+		"Corp.Example": "corp.example", "~corp.example": "corp.example", "*.corp.example": "corp.example",
+		".corp.example.": "corp.example", "lan": "lan",
+		"~.": "", ".": "", "a..b": "", "corp example": "", "a/b": "", "10.in-addr.arpa\n": "", "büro.de": "", strings.Repeat("a.", 130) + "de": "",
+	} {
+		if got, err := parseDomain(in); got != want || (err == nil) != (want != "") {
+			t.Errorf("%q: got %q, %v", in, got, err)
+		}
+	}
+	k, _ := wgtypes.GeneratePrivateKey()
+	p := Profile{Name: "alice", PrivateKey: k, PresharedKey: k, ServerKey: k, Endpoint: "vpn.example.com:51821", NoDNSDomains: true}
+	if got, err := ParseProfile(p.Format()); err != nil || !reflect.DeepEqual(got, &p) {
+		t.Errorf("all: got %+v, %v", got, err)
 	}
 }
 

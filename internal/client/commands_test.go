@@ -60,6 +60,36 @@ func TestHooks(t *testing.T) {
 	}
 }
 
+func TestSplitDNS(t *testing.T) {
+	for _, test := range []struct {
+		dns, routes, server string
+		profile             conf.Profile
+		want                string
+	}{
+		{"10.0.0.53", "10.0.0.0/8", "", conf.Profile{}, ""},
+		{"10.0.0.53", "10.0.0.0/8", "corp.example", conf.Profile{}, "corp.example"},
+		{"10.0.0.53", "10.0.0.0/8", "corp.example", conf.Profile{DNSDomains: []string{"lan", "a.example"}}, "lan a.example"},
+		{"10.0.0.53", "10.0.0.0/8", "corp.example", conf.Profile{NoDNSDomains: true}, ""},
+		{"10.0.0.53", "10.0.0.0/8", "corp.example", conf.Profile{NoDNS: true}, ""},
+		{"10.0.0.53", "0.0.0.0/0", "corp.example", conf.Profile{}, ""},
+		{"10.0.0.53", "0.0.0.0/0", "corp.example", conf.Profile{Routes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}, "corp.example"},
+	} {
+		s := &Session{}
+		s.Service = netip.MustParseAddr("10.99.0.1")
+		s.DNS = []netip.Addr{netip.MustParseAddr(test.dns)}
+		s.Routes = []netip.Prefix{netip.MustParsePrefix(test.routes)}
+		s.DNSDomains = strings.Fields(test.server)
+		s.customize(&test.profile)
+		if got := strings.Join(s.config().splitDNS(), " "); got != test.want {
+			t.Errorf("%+v: got %q", test, got)
+		}
+	}
+	c := &tunnelConfig{DNS: []netip.Addr{netip.MustParseAddr("10.0.0.53")}, DNSDomains: []string{"lan"}, SearchDomains: []string{"Corp.example.", "lan"}}
+	if got := strings.Join(c.splitDNS(), " "); got != "lan corp.example" {
+		t.Errorf("with search domains: %q", got)
+	}
+}
+
 func TestMetricRoutes(t *testing.T) {
 	prefixes := func(all ...string) (list []netip.Prefix) {
 		for _, p := range all {

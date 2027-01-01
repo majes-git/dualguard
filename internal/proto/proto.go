@@ -145,6 +145,7 @@ type Session struct {
 	Addresses  []netip.Prefix `json:"addresses"`
 	Routes     []netip.Prefix `json:"routes"`
 	DNS        []netip.Addr   `json:"dns,omitempty"`
+	DNSDomains []string       `json:"dns_domains,omitempty"` // names for DNS, empty for all
 	MTU        int            `json:"mtu"`
 	Lifetime   int            `json:"lifetime"`             // seconds
 	RenewEvery int            `json:"renew_every"`          // seconds

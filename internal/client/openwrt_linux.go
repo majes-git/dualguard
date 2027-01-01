@@ -3,7 +3,6 @@ package client
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,10 +38,13 @@ func openWrtRules() [][]string {
 }
 
 // setOpenWrtDNS lets dnsmasq ask the servers of the VPN: for everything if all traffic
-// goes through the tunnel, and otherwise only for the names in DUALGUARD_DOMAINS.
+// goes through the tunnel, and otherwise only for the domains from the server, the
+// profile and DUALGUARD_DOMAINS.
 func (t *linuxTunnel) setOpenWrtDNS(c *tunnelConfig) error {
-	domains := append(strings.Fields(os.Getenv("DUALGUARD_DOMAINS")), c.SearchDomains...)
-	text := dnsmasqSettings(texts(c.DNS), domains, slices.ContainsFunc(c.AllowedIPs(), func(p netip.Prefix) bool { return p.Bits() == 0 }))
+	domains := append(strings.Fields(os.Getenv("DUALGUARD_DOMAINS")), slices.Concat(c.DNSDomains, c.SearchDomains)...)
+	slices.Sort(domains)
+	domains = slices.Compact(domains)
+	text := dnsmasqSettings(texts(c.DNS), domains, c.fullTunnel())
 	if text == "" {
 		return errors.New("the tunnel is not for all traffic, and there are no domains for them in the settings")
 	}

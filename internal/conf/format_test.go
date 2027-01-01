@@ -32,6 +32,7 @@ LoginPort = 1001
 Address = 10.9.0.1/24, fd00::1/64
 Routes = 10.0.0.0/8, fd00::/8
 DNS = 10.9.0.1, fd00::1
+DNSDomains = corp.example, lan
 MTU = 1300
 SessionLifetime = 90m
 KeyRenewal = 30s

@@ -240,6 +240,11 @@ func (n *Netstack) Listen(port uint16) (net.Listener, error) {
 	return n.net.ListenTCPAddrPort(netip.AddrPortFrom(netip.Addr{}, port))
 }
 
+// ListenPacket is for UDP.
+func (n *Netstack) ListenPacket(port uint16) (net.PacketConn, error) {
+	return n.net.ListenUDPAddrPort(netip.AddrPortFrom(netip.Addr{}, port))
+}
+
 func (n *Netstack) Dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
 	return n.net.DialContextTCPAddrPort(ctx, addr)
 }

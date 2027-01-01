@@ -707,7 +707,7 @@ func (s *Server) logIn(u *user, req *proto.Request, now time.Time) *proto.Respon
 		Session: &proto.Session{
 			Token: token, PublicKey: s.publicKey[:], Port: s.conf.Port,
 			Service: s.conf.Addresses[0].Addr(), Addresses: u.Addresses,
-			Routes: s.conf.Routes, DNS: s.conf.DNS, MTU: s.conf.MTU,
+			Routes: s.conf.Routes, DNS: s.conf.DNS, DNSDomains: s.conf.DNSDomains, MTU: s.conf.MTU,
 			Commands: s.conf.ClientCommands, Metric: s.conf.ClientMetric,
 			Lifetime: int(s.conf.Lifetime.Seconds()), RenewEvery: int(s.conf.KeyRenewal.Seconds()),
 			Register: s.passkeys != nil && u.TOTP != nil && !u.Forbids(conf.Passkey, s.forbid), Fallback: s.conf.FallbackURL(),

@@ -210,6 +210,10 @@ var messages = []struct{ english, german string }{
 	{"the server does not allow the commands in *, they do not run", "der Server erlaubt die Befehle in $1 nicht, sie laufen nicht"},
 	{"the tunnel is up: interface *, networks *", "der Tunnel steht: Schnittstelle $1, Netze $2"},
 	{"DNS servers of the VPN: *", "DNS-Server des VPN: $1"},
+	{"only names in these domains go there: *", "nur Namen aus diesen Domains gehen dorthin: $1"},
+	{"DNSDomains has no effect, because all traffic goes through the VPN", "DNSDomains bleibt ohne Wirkung, weil der gesamte Verkehr durch das VPN geht"},
+	{"all names go to the DNS servers of the VPN, because DNSDomains needs systemd-resolved", "alle Namen gehen an die DNS-Server des VPN, denn DNSDomains braucht systemd-resolved"},
+	{"all names go to the DNS servers of the VPN, because a group policy has DNS rules of its own (NRPT) and Windows ignores others", "alle Namen gehen an die DNS-Server des VPN, denn eine Gruppenrichtlinie enthält eigene DNS-Regeln (NRPT) und Windows ignoriert andere"},
 	{"the metric of the tunnel is *, chosen automatically", "Metrik des Tunnels: $1, automatisch gewählt"},
 	{"the metric of the tunnel is *, set by the server", "Metrik des Tunnels: $1, vom Server vorgegeben"},
 	{"the metric of the tunnel is *, set in the profile", "Metrik des Tunnels: $1, im Profil eingestellt"},
@@ -283,6 +287,7 @@ var messages = []struct{ english, german string }{
 	{"must be host:port", "erwartet wird Host:Port"},
 	{"must be like *", "erwartet wird etwas wie $1"},
 	{"must be between * and *", "der Wert muss zwischen $1 und $2 liegen"},
+	{"* is not a domain", "$1 ist keine Domain"},
 	{"must be off, or up to 65535 seconds", "erlaubt sind off oder bis zu 65535 Sekunden"},
 
 	// the standard library and wgctrl
@@ -294,6 +299,10 @@ var messages = []struct{ english, german string }{
 	// comments in a profile that the user edits
 	{`# These replace the values from the server. "DNS = none" keeps the DNS servers of this computer.`,
 		`# Diese Zeilen ersetzen die Werte vom Server. "DNS = none" behält die DNS-Server dieses Computers.`},
+	{`# Only names in these domains go to the DNS servers of the VPN. "all" sends every name there.`,
+		`# Nur Namen aus diesen Domains gehen an die DNS-Server des VPN. "all" schickt alle dorthin.`},
+	{"# Only names in these domains go to the DNS servers above.",
+		"# Nur Namen aus diesen Domains gehen an die DNS-Server darüber."},
 	{"# Windows: Devices with private addresses stay reachable beside the tunnel.",
 		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar."},
 	{"# Windows: Networks with a smaller number come first, for example for DNS.",

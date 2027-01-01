@@ -113,6 +113,9 @@ func cleanUp() {
 	if err := removeTunnelService(); err != nil {
 		log.Printf("removing the old tunnel: %v", err)
 	}
+	if err := RemoveDNSRules(); err != nil {
+		log.Printf("removing the old DNS rules: %v", err)
+	}
 	if dir, err := DataDir(); err == nil {
 		os.Remove(filepath.Join(dir, tunnelName+".conf"))
 		for _, name := range []string{pathFile, checkFile, checkedFile} {
@@ -209,11 +212,20 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 		return nil, err
 	}
 	t := &windowsTunnel{configPath: filepath.Join(dir, tunnelName+".conf"), peer: c.Peers[0].PublicKey}
+	domains := c.splitDNS()
+	if len(domains) > 0 && policyHasDNSRules() {
+		c.steps.warn("all names go to the DNS servers of the VPN, because a group policy has DNS rules of its own (NRPT) and Windows ignores others")
+		c.DNSDomains, domains = nil, nil
+	}
+	interfaceDNS := c.DNS
+	if len(domains) > 0 {
+		interfaceDNS = nil // Windows would also ask them for other names
+	}
 	config := &wgconf.Config{
 		Name: tunnelName,
 		Interface: wgconf.Interface{
 			PrivateKey: wgconf.Key(c.PrivateKey), ListenPort: c.ListenPort, Addresses: c.Addresses,
-			MTU: uint16(c.MTU), DNS: c.DNS, DNSSearch: c.SearchDomains,
+			MTU: uint16(c.MTU), DNS: interfaceDNS, DNSSearch: c.SearchDomains,
 		},
 	}
 	for _, p := range c.Peers {
@@ -251,6 +263,12 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	}
 	if err := startTunnelService(t.configPath); err != nil {
 		return nil, err
+	}
+	if len(domains) > 0 {
+		if err := addDNSRules(domains, texts(c.DNS)); err != nil {
+			c.steps.warn("DNS servers of the VPN are not in use: %v", err)
+			c.DNS = nil // for the status
+		}
 	}
 	var ctx context.Context
 	ctx, t.stopMetric = context.WithCancel(context.Background())
@@ -418,7 +436,7 @@ func (t *windowsTunnel) Close() error {
 	if t.stopMetric != nil {
 		t.stopMetric()
 	}
-	err := removeTunnelService()
+	err := errors.Join(RemoveDNSRules(), removeTunnelService())
 	os.Remove(t.configPath)
 	os.Remove(filepath.Join(filepath.Dir(t.configPath), pathFile))
 	return err

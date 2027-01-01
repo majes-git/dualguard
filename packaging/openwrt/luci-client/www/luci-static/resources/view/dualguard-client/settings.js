@@ -11,7 +11,7 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.option(form.DynamicList, 'domain', _('Domains in the VPN'), _('The router asks the DNS servers of the VPN for these names. If all traffic goes through the VPN, they answer everything, but only these domains may have private addresses.'));
+		o = s.option(form.DynamicList, 'domain', _('Domains in the VPN'), _('The router asks the DNS servers of the VPN for these names, and for those in the domains that come from the server. If all traffic goes through the VPN, they answer everything, but only these domains may have private addresses.'));
 		o.datatype = 'hostname';
 		o.placeholder = 'corp.example.com';
 

@@ -323,6 +323,9 @@ SessionLifetime = 12h
 # Priority of the VPN on Windows. With 100, other networks usually come first,
 # for example for DNS.
 #ClientMetric = 100
+# The clients ask the servers in DNS only for names in these domains, and their own
+# ones for the others. With a full tunnel it has no effect.
+#DNSDomains = corp.example.com, lan
 # Shell commands, here for access to other networks through eth0. The rules in
 # the table nat are NAT. The others let the traffic pass where the firewall drops
 # forwarded packets, as Docker sets it up. %%i is the interface of the VPN.

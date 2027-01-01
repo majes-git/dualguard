@@ -57,7 +57,7 @@ DEFAULTS = {
 }
 LISTS = {
     "router", "node", "device-interface", "network-interface", "address",
-    "service-address", "additional-route", "dns-server", "api-access",
+    "service-address", "additional-route", "dns-server", "dns-domain", "api-access",
     "forbidden-factor", "tenant-mapping",
 }
 API_PORT = 8444
@@ -220,6 +220,7 @@ def server_settings(s):
         "Address": "%s/%d" % (s.server_address, s.subnet.prefixlen),
         "Routes": ", ".join([str(s.subnet)] + s["additional-route"]),
         "DNS": ", ".join(s["dns-server"]),
+        "DNSDomains": ", ".join(s["dns-domain"]),
         "MTU": s["mtu"],
         "ClientCommands": "yes" if s["client-scripts"] else None,
         "ClientMetric": s["client-metric"],

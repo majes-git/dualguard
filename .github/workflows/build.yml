@@ -74,6 +74,11 @@ jobs:
           sudo bin/dualguard service & sleep 2
           sudo test/ipv6.sh bin/dualguard bin/dualguard-server bin/server
           sudo pkill -x dualguard
+      - name: DNS only for some domains
+        run: |
+          sudo bin/dualguard service & sleep 2
+          sudo test/dns.sh bin/dualguard bin/dualguard-server bin/server
+          sudo pkill -x dualguard
       - name: Security key in software
         run: go build -o bin/ ./test/virtualkey && sudo modprobe uhid && sudo test/securitykey.sh bin
       - name: Management UI in Chrome
@@ -144,6 +149,8 @@ jobs:
         run: sleep 3; sudo test/smoke.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
       - name: IPv4 and IPv6 in one client
         run: sudo test/ipv6.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
+      - name: DNS only for some domains
+        run: sudo test/dns.sh /usr/local/bin/dualguard bin/dualguard-server bin/server || { sudo cat /var/log/dualguard.log; exit 1; }
       - name: Without a security key
         run: echo '{"action":"find"}' | /Library/PrivilegedHelperTools/io.github.majes-git.dualguard security-key-helper | tee /dev/stderr | grep "there is no security key"
       - name: Update while the old service takes long to stop
@@ -215,6 +222,11 @@ jobs:
       - name: IPv4 and IPv6 in one client
         run: |
           test/ipv6.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe ||
+            { cat /c/ProgramData/dualguard/service.log; exit 1; }
+      - name: DNS only for some domains
+        run: |
+          address=$(powershell -c "(Get-NetIPConfiguration | ? IPv4DefaultGateway | select -First 1).IPv4Address.IPAddress" | tr -d '\r')
+          test/dns.sh "/c/Program Files/dualguard/dualguard.exe" bin/dualguard-server.exe bin/server.exe "$address" ||
             { cat /c/ProgramData/dualguard/service.log; exit 1; }
       - name: Local network beside a full tunnel
         run: |

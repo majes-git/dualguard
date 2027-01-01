@@ -89,6 +89,7 @@ Below `advanced`:
 | `tenant-mapping` | | [Tenants for networks of the users](#tenants-by-department) |
 | `additional-route` | | More networks that the clients reach through the VPN. `0.0.0.0/0` sends all traffic there |
 | `dns-server` | | DNS servers for the clients |
+| `dns-domain` | | [Only names in these domains](../README.en.md#dns-only-for-some-domains) go to `dns-server`. Without an entry or with a full tunnel, all of them do |
 | `api-access` | | Tenants that may reach the REST API. Without an entry, nobody can |
 | `issuer` | `VPN` | Name in the authenticator app |
 | `mtu` | `1420` | MTU of the VPN |
