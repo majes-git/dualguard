@@ -426,7 +426,7 @@ new_code "$url"
 phone input text "$code"
 tap "Log in"
 logged ": connected phone-s" 6
-phone input tap $(at phone-s | awk '{print 200, $2}')
+open phone-s
 tap "Add a security key"
 hold 654321 1
 sleep 2
