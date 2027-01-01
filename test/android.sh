@@ -15,6 +15,8 @@ cleanup() {
 	if ((status)); then
 		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
 		adb shell "ip addr; ip rule; ip route show table all" | tail -100 || true
+		echo "--- packets of the old connection"
+		cat "$tmp/packets" || true
 		for s in a b; do echo "--- server $s"; sudo cat "$tmp/$s/log" "$tmp/$s/dns" || true; done
 	fi
 	adb uninstall $app >/dev/null || true
@@ -28,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 step() { echo "== $*"; }
-phone_log='DualGuard|GoLog|AndroidRuntime: |Vpn'
+phone_log='DualGuard|GoLog|AndroidRuntime: |Vpn|estroyed .*sockets'
 fail() { echo "FAILED: $*"; exit 1; }
 server() { # NAME COMMAND...
 	local d=$tmp/$1 ns=an-$1
@@ -149,8 +151,9 @@ expect 10.1.0.53 address www.a.example
 [[ -z $(address www.b.example) ]] || fail "b.example has an address without the tunnel"
 
 step "a connection through the first tunnel, which has to survive what follows"
+sudo ip netns exec an-a tcpdump -ni any -tttt -l port 7 >"$tmp/packets" 2>&1 &
 # The last sleep is for nc, which does not wait for an answer after the end of its input.
-timeout 120 adb shell "(echo before; sleep 25; echo after; sleep 2) | toybox nc 10.1.0.53 7" >"$tmp/echo" 2>&1 </dev/null & echo=$!
+timeout 120 adb shell "(echo before; sleep 25; echo after; sleep 2) | (toybox nc 10.1.0.53 7; log -t DualGuard nc has ended)" >"$tmp/echo" 2>&1 </dev/null & echo=$!
 sleep 2
 
 step "the second tunnel beside it"
