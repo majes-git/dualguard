@@ -1,214 +1,300 @@
 package io.github.majesgit.dualguard;
 
-import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
-import android.net.VpnService;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.text.format.Formatter;
+import android.provider.OpenableColumns;
+import android.text.InputType;
 import android.util.Base64;
 import android.util.Log;
-import android.widget.Button;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-/** One switch for each profile. This is only for the prototype. */
-public class MainActivity extends Activity {
+/** The list of all profiles, each with a switch. */
+public class MainActivity extends TunnelActivity {
     private static final String TAG = "DualGuard";
-    private static final int ALLOW_VPN = 1;
+    private static final int SCAN = 1, OPEN = 2;
+    private static final int MAX_FILE = 64 * 1024;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Map<String, TextView> states = new HashMap<>();
-    private final Map<String, Switch> switches = new HashMap<>();
-    private final Set<String> waiting = new HashSet<>();
-    private Profiles profiles;
+    private final List<Card> cards = new ArrayList<>();
+    private List<String> shown; // the names in the list
     private LinearLayout list;
-    private TextView message;
-    private String wanted; // until the user has allowed the VPN
+    private View add, importing;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        profiles = new Profiles(this);
-
-        EditText text = new EditText(this);
-        text.setHint(R.string.hint);
-        text.setMinLines(3);
-        text.setMaxLines(6);
-        Button add = new Button(this);
-        add.setText(R.string.add);
-        add.setOnClickListener(v -> {
-            importText(text.getText().toString());
-            text.setText("");
-        });
-        message = new TextView(this);
-        list = column();
-
-        LinearLayout all = column();
-        int space = (int) (16 * getResources().getDisplayMetrics().density);
-        all.setPadding(space, space, space, space);
+        LinearLayout all = Ui.column(this);
+        TextView title = Ui.title(this, getString(R.string.app_name), 28);
+        title.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, Ui.dp(this, 8));
+        all.addView(title);
+        list = Ui.column(this);
         all.addView(list);
-        all.addView(text);
-        all.addView(add);
-        all.addView(message);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(all);
-        setContentView(scroll);
-
-        showProfiles();
+        LinearLayout bottom = Ui.column(this);
+        importing = Ui.text(this, getString(R.string.importing), 14, R.color.text_dim);
+        ((TextView) importing).setGravity(Gravity.CENTER);
+        importing.setVisibility(View.GONE);
+        bottom.addView(importing, Ui.wide(this, 0));
+        add = Ui.button(this, R.string.add, true, v -> chooseImport());
+        bottom.addView(add, Ui.wide(this, 8));
+        Ui.show(this, all, bottom);
         if (state == null) {
-            onTestIntent(getIntent());
+            onIntent(getIntent());
         }
     }
 
-    private LinearLayout column() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        return l;
-    }
+    /** The views of one profile. */
+    private final class Card {
+        final String name;
+        final TextView state, error;
+        final View dot, login;
+        final Switch toggle;
 
-    private void showProfiles() {
-        list.removeAllViews();
-        states.clear();
-        switches.clear();
-        for (String name : profiles.names()) {
-            Switch s = new Switch(this);
-            s.setText(name);
-            s.setTextSize(18);
-            s.setOnClickListener(v -> {
-                if (s.isChecked()) {
+        Card(String name) {
+            this.name = name;
+            MainActivity a = MainActivity.this;
+            Profiles.Info info = profiles.info(name);
+            LinearLayout card = Ui.card(a);
+            LinearLayout top = Ui.row(a), texts = Ui.column(a), line = Ui.row(a);
+            texts.addView(Ui.oneLine(Ui.title(a, name, 18)));
+            dot = Ui.dot(a, 0);
+            state = Ui.oneLine(Ui.text(a, "", 14, R.color.text_dim));
+            line.addView(dot);
+            line.addView(state);
+            texts.addView(line, Ui.wide(a, 4));
+            toggle = new Switch(a);
+            toggle.setContentDescription(name);
+            toggle.setMinHeight(Ui.dp(a, 48));
+            toggle.setMinWidth(Ui.dp(a, 56));
+            toggle.setOnClickListener(v -> {
+                if (toggle.isChecked()) {
                     connect(name);
                 } else {
-                    TunnelService.disconnect(this, name);
+                    disconnect(name);
                 }
+                refreshNow(); // the switch shows the state, not the wish
             });
-            s.setOnLongClickListener(v -> {
-                if (!s.isChecked()) {
-                    new android.app.AlertDialog.Builder(this).setTitle(name)
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .setPositiveButton(R.string.remove, (d, which) -> {
-                                profiles.remove(name);
-                                showProfiles();
-                            }).show();
-                }
-                return true;
-            });
-            TextView state = new TextView(this);
-            list.addView(s);
-            list.addView(state);
-            switches.put(name, s);
-            states.put(name, state);
+            top.addView(texts, Ui.rest());
+            top.addView(toggle);
+            card.addView(top);
+            error = Ui.text(a, "", 14, R.color.bad);
+            card.addView(error, Ui.wide(a, 8));
+            login = Ui.button(a, R.string.login_again, true, v -> connect(name));
+            card.addView(login, Ui.wide(a, 12));
+            mode = info == null ? "" : getString(info.modeText());
+            Ui.clickable(card, v -> startActivity(new Intent(a, DetailActivity.class).putExtra(DetailActivity.NAME, name)));
+            list.addView(card, Ui.wide(a, 12));
         }
-        showStatus();
-    }
 
-    private void importText(String text) {
-        message.setText(R.string.importing);
-        new Thread(() -> {
-            String result = "";
-            try {
-                Log.i(TAG, "imported " + profiles.add(text));
-            } catch (Exception e) {
-                Log.e(TAG, "import", e);
-                result = e.getMessage();
+        final String mode;
+
+        void show(Status s) {
+            Boolean busy = TunnelService.busy(name);
+            Ui.setDot(dot, Status.color(MainActivity.this, name, s));
+            set(state, Status.text(MainActivity.this, name, s) + (mode.isEmpty() ? "" : " · " + mode));
+            toggle.setChecked(busy == null ? s != null : busy);
+            toggle.setEnabled(busy == null);
+            boolean ended = busy == null && s != null && s.state().equals(Status.LOGIN);
+            String problem = TunnelService.error(name);
+            if (problem == null && ended) {
+                problem = TunnelService.translate(s.reason()) + ". " + getString(R.string.login_hint);
             }
-            String shown = result;
-            runOnUiThread(() -> {
-                message.setText(shown);
-                showProfiles();
-            });
-        }).start();
+            set(error, problem == null ? "" : sentence(problem));
+            error.setVisibility(problem == null ? View.GONE : View.VISIBLE);
+            login.setVisibility(ended ? View.VISIBLE : View.GONE);
+        }
     }
 
-    private void connect(String name) {
-        Intent ask = VpnService.prepare(this);
-        if (ask != null) {
-            wanted = name;
-            startActivityForResult(ask, ALLOW_VPN);
-            return;
+    /** Without this, a screen reader repeats the text every second. */
+    static void set(TextView view, String text) {
+        if (!text.contentEquals(view.getText())) {
+            view.setText(text);
         }
-        waiting.add(name);
-        message.setText("");
-        TunnelService.connect(this, name);
+    }
+
+    static String sentence(String text) {
+        return text.isEmpty() ? text : text.substring(0, 1).toUpperCase() + text.substring(1);
+    }
+
+    @Override
+    void refresh(Map<String, Status> status) {
+        List<String> names = profiles.names();
+        if (!names.equals(shown)) {
+            shown = names;
+            list.removeAllViews();
+            cards.clear();
+            for (String name : names) {
+                cards.add(new Card(name));
+            }
+            if (names.isEmpty()) {
+                showEmpty();
+            }
+        }
+        for (Card c : cards) {
+            c.show(status.get(c.name));
+        }
+    }
+
+    private void showEmpty() {
+        LinearLayout box = Ui.column(this);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(Ui.dp(this, 24), Ui.dp(this, 96), Ui.dp(this, 24), 0);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.icon);
+        box.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
+        TextView title = Ui.title(this, getString(R.string.empty_title), 20);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, Ui.wide(this, 24));
+        TextView text = Ui.text(this, getString(R.string.empty_text), 16, R.color.text_dim);
+        text.setGravity(Gravity.CENTER);
+        box.addView(text, Ui.wide(this, 8));
+        list.addView(box);
+    }
+
+    private void chooseImport() {
+        String[] ways = {getString(R.string.add_scan), getString(R.string.add_file), getString(R.string.add_text)};
+        new AlertDialog.Builder(this).setTitle(R.string.add).setItems(ways, (d, which) -> {
+            switch (which) {
+                case 0 -> startActivityForResult(new Intent(this, ScanActivity.class), SCAN);
+                case 1 -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN);
+                default -> askForText();
+            }
+        }).show();
+    }
+
+    private void askForText() {
+        EditText text = new EditText(this);
+        text.setHint(R.string.text_hint);
+        text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        text.setMinLines(5);
+        text.setMaxLines(10);
+        text.setGravity(Gravity.TOP);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(Ui.dp(this, 22), Ui.dp(this, 8), Ui.dp(this, 22), 0);
+        box.addView(text);
+        new AlertDialog.Builder(this).setTitle(R.string.add_text).setView(box)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.import_button, (d, which) -> importFrom(() -> new Source(text.getText().toString(), "")))
+                .show();
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == ALLOW_VPN && result == RESULT_OK && wanted != null) {
-            connect(wanted);
+        if (result != RESULT_OK || data == null) {
+            return;
         }
-        wanted = null;
+        if (request == SCAN) {
+            String text = data.getStringExtra(ScanActivity.TEXT);
+            importFrom(() -> new Source(text, ""));
+        } else if (request == OPEN && data.getData() != null) {
+            importFrom(() -> open(data.getData()));
+        }
     }
 
-    private final Runnable refresh = new Runnable() {
-        @Override
-        public void run() {
-            showStatus();
-            handler.postDelayed(this, 1000);
-        }
-    };
-
-    private void showStatus() {
-        Map<String, String[]> connected = new HashMap<>();
-        for (String line : TunnelService.status().split("\n")) {
-            String[] fields = line.split("\t");
-            if (fields.length == 4) {
-                connected.put(fields[0], fields);
-            }
-        }
-        String error = TunnelService.error();
-        if (!error.isEmpty()) {
-            message.setText(error);
-            waiting.clear();
-        }
-        states.forEach((name, view) -> {
-            String[] f = connected.get(name);
-            if (f != null) {
-                waiting.remove(name);
-            }
-            boolean pending = waiting.contains(name) || f != null && f[1].equals("-1");
-            switches.get(name).setChecked(f != null || pending);
-            if (pending) {
-                view.setText(R.string.waiting);
-            } else if (f == null) {
-                view.setText(R.string.off);
-            } else {
-                view.setText(getString(R.string.on, Long.parseLong(f[1]),
-                        Formatter.formatFileSize(this, Long.parseLong(f[2])),
-                        Formatter.formatFileSize(this, Long.parseLong(f[3]))));
-            }
-        });
+    private record Source(String text, String file) {
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        handler.post(refresh);
+    private interface Reader {
+        Source read() throws Exception;
     }
 
-    @Override
-    protected void onPause() {
-        handler.removeCallbacks(refresh);
-        super.onPause();
+    /** Needs the network for a one-time code, so it does not run on the main thread. */
+    private void importFrom(Reader reader) {
+        add.setEnabled(false);
+        importing.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+            String name = null, error = null;
+            try {
+                Source s = reader.read();
+                name = new Profiles(getApplicationContext()).add(s.text, s.file);
+                Log.i(TAG, "imported " + name);
+            } catch (Exception e) {
+                Log.e(TAG, "import", e);
+                error = sentence(TunnelService.translate(e.getMessage()));
+            }
+            String added = name, problem = error;
+            runOnUiThread(() -> {
+                if (isDestroyed()) { // the page that replaces this one shows the list anyway
+                    return;
+                }
+                add.setEnabled(true);
+                importing.setVisibility(View.GONE);
+                if (problem != null) {
+                    message(R.string.import_failed, problem);
+                } else {
+                    Toast.makeText(this, getString(R.string.imported, added), Toast.LENGTH_SHORT).show();
+                }
+                refreshNow();
+            });
+        }).start();
+    }
+
+    /** A file with a profile or a picture of a QR code. */
+    private Source open(Uri uri) throws Exception {
+        String type = getContentResolver().getType(uri);
+        if (type != null && type.startsWith("image/")) {
+            Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int larger = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                decoder.setTargetSampleSize(Math.max(1, larger / 2000));
+            });
+            String text = QrCode.find(picture);
+            if (text == null) {
+                throw new IOException(getString(R.string.no_code_in_picture));
+            }
+            return new Source(text, "");
+        }
+        String name = "";
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) {
+                name = c.getString(0);
+            }
+        }
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            byte[] data = new byte[MAX_FILE + 1];
+            int size = 0;
+            for (int n; size < data.length && (n = in.read(data, size, data.length - size)) > 0; ) {
+                size += n;
+            }
+            if (size > MAX_FILE) {
+                throw new IOException(getString(R.string.too_large));
+            }
+            return new Source(new String(data, 0, size, StandardCharsets.UTF_8), name);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        onIntent(intent);
+    }
+
+    private void onIntent(Intent intent) {
+        String login = intent.getStringExtra(TunnelService.LOGIN); // a tap on the notification
+        if (login != null && profiles.names().contains(login)) {
+            connect(login);
+        }
         onTestIntent(intent);
     }
 
@@ -219,13 +305,13 @@ public class MainActivity extends Activity {
         }
         String text = intent.getStringExtra("import"), on = intent.getStringExtra("connect"), off = intent.getStringExtra("disconnect");
         if (text != null) {
-            importText(new String(Base64.decode(text, Base64.DEFAULT), StandardCharsets.UTF_8));
+            importFrom(() -> new Source(new String(Base64.decode(text, Base64.DEFAULT), StandardCharsets.UTF_8), ""));
         }
         if (on != null) {
             connect(on);
         }
         if (off != null) {
-            TunnelService.disconnect(this, off);
+            disconnect(off);
         }
     }
 }
