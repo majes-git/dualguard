@@ -98,7 +98,7 @@ func parseWireGuard(sections []*section, old *Profile) (*Profile, []string, erro
 		case "interface":
 			interfaces++
 			err = s.decode([]string{"privatekey", "address"}, map[string]func(string) error{
-				"name": func(s string) error { p.Name = s; return CheckName(s) },
+				"name": profileName(&p.Name),
 				"privatekey": func(s string) error {
 					if s == Hidden && old != nil {
 						p.PrivateKey = old.PrivateKey
@@ -250,19 +250,19 @@ func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
 // NameFromFile makes a valid profile name from the name of a file, because
 // WireGuard configurations have no name inside.
 func NameFromFile(file string) string {
-	name := filepath.Base(strings.ReplaceAll(file, `\`, "/"))
+	name := ProfileName(filepath.Base(strings.ReplaceAll(file, `\`, "/")))
 	name = strings.TrimSuffix(name, filepath.Ext(name))
 	name = strings.Map(func(r rune) rune {
-		if r < 128 && namePattern.MatchString("x"+string(r)) {
+		if r == ' ' || profilePattern.MatchString("x"+string(r)) {
 			return r
 		}
 		return '-'
 	}, name)
-	name = strings.Trim(name, "-._@")
-	if len(name) > 40 { // leaves space for a number
-		name = name[:40]
+	name = strings.Trim(strings.Join(strings.Fields(name), " "), "-._@ ")
+	if r := []rune(name); len(r) > 40 { // leaves space for a number
+		name = strings.TrimRight(string(r[:40]), " ")
 	}
-	if CheckName(name) != nil {
+	if CheckProfileName(name) != nil {
 		return "wireguard"
 	}
 	return name

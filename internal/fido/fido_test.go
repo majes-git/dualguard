@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/fxamacker/cbor/v2"
@@ -158,5 +159,15 @@ func TestKey(t *testing.T) {
 				t.Error("no PIN:", err)
 			}
 		})
+	}
+}
+
+func TestNewCreation(t *testing.T) {
+	long := strings.Repeat("ü", 48)
+	if c := NewCreation(long, nil); len(c.UserID) > 64 || c.UserName != long {
+		t.Errorf("got an ID with %d bytes for %q", len(c.UserID), c.UserName)
+	}
+	if c := NewCreation("anna", nil); string(c.UserID) != "anna" {
+		t.Errorf("got the ID %q", c.UserID)
 	}
 }

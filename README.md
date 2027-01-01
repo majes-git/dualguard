@@ -449,6 +449,8 @@ sudo dualguard down
 sudo dualguard on-demand NAME  # verbindet ein WireGuard-Profil in fremden Netzen von selbst
 ```
 
+Namen von Profilen dürfen bis zu 48 Zeichen haben: Buchstaben (auch Umlaute), Ziffern, einzelne Leerzeichen und `_.@-`. In der Befehlszeile gehören Namen mit Leerzeichen in Anführungszeichen: `sudo dualguard up "Büro Berlin"`. Benutzernamen auf dem Server bleiben ohne Leerzeichen und Umlaute.
+
 Die Schnittstelle des Clients heißt `dg1`, die eines Servers auf demselben Rechner `dg0`.
 
 Mitglieder der Gruppe `dualguard` können den Client ohne `sudo` bedienen, wenn es die Gruppe beim Start des Dienstes gibt.

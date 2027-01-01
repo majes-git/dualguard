@@ -115,7 +115,7 @@ func (m *Manager) profiles() []string {
 }
 
 func (m *Manager) path(name string) (string, error) {
-	return filepath.Join(m.dir, name+profileExt), conf.CheckName(name)
+	return filepath.Join(m.dir, name+profileExt), conf.CheckProfileName(name)
 }
 
 // Handle answers a request of a user interface.
@@ -130,6 +130,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	var archive []byte
 	var skipped int
 	var hardware *ipc.Hardware
+	req.Name = conf.ProfileName(req.Name)
 	switch req.Command {
 	case ipc.CmdStatus:
 	case ipc.CmdImport:
@@ -202,7 +203,7 @@ func (m *Manager) Handle(req *ipc.Request) *ipc.Response {
 	case ipc.CmdConnect, ipc.CmdBiometric, ipc.CmdPasskey:
 		if err != nil {
 			profile := req.Name
-			if conf.CheckName(profile) != nil {
+			if conf.CheckProfileName(profile) != nil {
 				profile = ""
 			}
 			var refused *ServerError
@@ -264,7 +265,7 @@ func (m *Manager) importProfile(req *ipc.Request) (name string, ignored []string
 		first := conf.NameFromFile(req.File)
 		p.Name = first
 		for i := 2; m.exists(p.Name); i++ {
-			p.Name = fmt.Sprintf("%s-%d", first, i)
+			p.Name = conf.NumberedName(first, i)
 		}
 	}
 	return p.Name, ignored, m.add(p)

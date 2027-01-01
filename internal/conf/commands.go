@@ -42,8 +42,8 @@ func ParseCommands(data []byte, profile string) (*Commands, error) {
 			continue
 		}
 		if line[0] == '[' && line[len(line)-1] == ']' {
-			name := line[1 : len(line)-1]
-			if err := CheckName(name); err != nil {
+			name := ProfileName(line[1 : len(line)-1])
+			if err := CheckProfileName(name); err != nil {
 				return nil, fmt.Errorf("line %d: %w", n+1, err)
 			}
 			if seen[name] {
