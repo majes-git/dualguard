@@ -10,6 +10,15 @@ import (
 // stands for a part that varies. It may be an error itself and gets translated,
 // too. In German $1 is the first such part. The first match counts.
 var messages = []struct{ english, german string }{
+	// apps for smartphones
+	{"this is the QR code for the authenticator app, scan the other one here",
+		"das ist der QR-Code für die Authenticator-App, scanne hier den anderen"},
+	{"* and * both want the network *, disconnect one of them", "$1 und $2 wollen beide das Netz $3, trenne eines davon"},
+	{"* and * both have DNS servers for all names, disconnect one of them", "$1 und $2 haben beide DNS-Server für alle Namen, trenne eines davon"},
+	{"* and * both have DNS servers for *, disconnect one of them", "$1 und $2 haben beide DNS-Server für $3, trenne eines davon"},
+	{"* is connected already", "$1 ist schon verbunden"},
+	{"* is not connected", "$1 ist nicht verbunden"},
+	{"the tunnel has no address for the service", "der Tunnel hat keine Adresse für die Anfragen an den Server"},
 	// login
 	{"the code is wrong", "der Code ist falsch"},
 	{"the server refused the code, and its clock differs from the one of this computer: check the time on the server",

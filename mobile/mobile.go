@@ -1,13 +1,11 @@
 // Package mobile is the core of the apps for smartphones. gomobile makes a library for
 // Java, Kotlin and Swift from it, so its API has only simple types. Lists are strings
-// with one item per line.
-//
-// This is a prototype for the modes WireGuard and Basic. There is no second factor, no
-// VPN over TLS and no reaction to a new network yet.
+// with one item per line, and everything with more parts is JSON.
 package mobile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -18,12 +16,16 @@ import (
 
 	"github.com/majes-git/dualguard/internal/client"
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/lang"
 	"github.com/majes-git/dualguard/internal/mux"
 	"github.com/majes-git/dualguard/internal/wg"
 	"golang.zx2c4.com/wireguard/tun"
 )
 
-const timeout = 30 * time.Second
+const (
+	timeout       = 60 * time.Second // also for a second address of the server and TLS
+	logoutTimeout = 3 * time.Second
+)
 
 // Resolver sends a DNS query to the servers of the network below the VPN and returns
 // the answer.
@@ -31,17 +33,30 @@ type Resolver interface {
 	Query(query []byte) ([]byte, error)
 }
 
+// Listener gets what the app has to tell the user.
+type Listener interface {
+	// LoginRequired means that the session of a tunnel has ended. The tunnel stays and
+	// blocks its networks until Connect or Disconnect.
+	LoginRequired(name, reason string)
+}
+
+// Translate returns an error in the language with this code, if it is known.
+func Translate(language, message string) string { return lang.Translate(language, message) }
+
 // ImportProfile returns the profile for the text of a file or a QR code. It exchanges a
-// one-time code for the keys of this device, which works only once.
-func ImportProfile(text, name string) (string, error) {
+// one-time code for the keys of this device, which works only once. file is the name of
+// the file, if there is one, because a WireGuard configuration has no name inside. A name
+// in the list taken gets a number.
+func ImportProfile(text, file, taken string) (string, error) {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(text)), "otpauth:") {
+		return "", errors.New("this is the QR code for the authenticator app, scan the other one here")
+	}
 	code, err := conf.ParseImport([]byte(text))
 	if err != nil {
 		return "", err
 	}
 	if code != nil {
-		if name != "" {
-			code.Name = name
-		}
+		code.Name = free(code.Name, taken)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		p, err := client.Import(ctx, code)
@@ -50,46 +65,85 @@ func ImportProfile(text, name string) (string, error) {
 		}
 		return string(p.Format()), nil
 	}
-	p, err := conf.ParseProfile([]byte(text))
+	p, _, err := conf.ParseImported([]byte(text))
 	if err != nil {
 		return "", err
 	}
-	if name != "" {
-		p.Name = name
+	if p.Name == "" {
+		p.Name = conf.NameFromFile(file)
 	}
+	p.Name = free(p.Name, taken)
 	if err := conf.CheckProfileName(p.Name); err != nil {
 		return "", err
 	}
 	return string(p.Format()), nil
 }
 
-// Name returns the name in a profile.
-func Name(profile string) (string, error) {
+func free(name, taken string) string {
+	all := strings.Split(taken, "\n")
+	first := name
+	for i := 2; slices.ContainsFunc(all, func(t string) bool { return strings.EqualFold(t, name) }); i++ {
+		name = conf.NumberedName(first, i)
+	}
+	return name
+}
+
+// Rename returns the profile with another name.
+func Rename(profile, name string) (string, error) {
 	p, err := conf.ParseProfile([]byte(profile))
 	if err != nil {
 		return "", err
 	}
-	return p.Name, nil
+	p.Name = conf.ProfileName(strings.TrimSpace(name))
+	if err := conf.CheckProfileName(p.Name); err != nil {
+		return "", err
+	}
+	return string(p.Format()), nil
+}
+
+// info is for the list of the profiles.
+type info struct {
+	Name   string `json:"name"`
+	Mode   string `json:"mode"` // wireguard, basic or strong
+	Server string `json:"server"`
+}
+
+// Info returns the parts of a profile that the app shows.
+func Info(profile string) (string, error) {
+	p, err := conf.ParseProfile([]byte(profile))
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(info{p.Name, client.Mode(p), client.Servers(p)})
+	return string(b), err
 }
 
 // VPN is the one VPN of the system with all tunnels in it. After Connect and
 // Disconnect, the app creates an interface with Settings and passes it to SetDevice.
 type VPN struct {
-	mu      sync.Mutex
-	mux     *mux.Mux
-	tunnels []*tunnel
+	listener Listener
+	mu       sync.Mutex
+	mux      *mux.Mux
+	tunnels  []*tunnel
 }
 
 type tunnel struct {
+	*client.External
 	name      string
+	mode      string
 	addresses []netip.Addr
-	routes    []netip.Prefix
-	mtu       int
 	device    wg.Device
+	stop      context.CancelFunc
+	ended     error // why it needs a new login, under VPN.mu
+}
+
+func (t *tunnel) close() {
+	t.stop()
+	t.device.Close()
 }
 
 // NewVPN starts without a tunnel.
-func NewVPN(system Resolver) (*VPN, error) {
+func NewVPN(system Resolver, listener Listener) (*VPN, error) {
 	m, err := mux.New(func(ctx context.Context, query []byte) ([]byte, error) {
 		// The app has a timeout of its own, but do not rely on it.
 		type result struct {
@@ -111,56 +165,121 @@ func NewVPN(system Resolver) (*VPN, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &VPN{mux: m}, nil
+	return &VPN{mux: m, listener: listener}, nil
 }
 
-// Connect adds the tunnel of a profile to those that run already.
-func (v *VPN) Connect(profile string) error {
+// Connect adds the tunnel of a profile to those that run already. code is for a profile
+// with a second factor. The result is the profile to store if the server has changed it,
+// or else empty.
+func (v *VPN) Connect(profile, code string) (string, error) {
 	p, err := conf.ParseProfile([]byte(profile))
 	if err != nil {
-		return err
+		return "", err
 	}
-	if v.find(p.Name) != nil {
-		return fmt.Errorf("%s is connected already", p.Name)
+	if v.connected(p.Name) {
+		return "", fmt.Errorf("%s is connected already", p.Name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c, err := client.Prepare(ctx, p)
+	e, err := client.Prepare(ctx, p, client.Credential{Code: strings.ReplaceAll(code, " ", "")})
+	if err != nil {
+		return "", err
+	}
+	t := &tunnel{External: e, name: p.Name, mode: client.Mode(p)}
+	for _, a := range e.Addresses {
+		t.addresses = append(t.addresses, a.Addr())
+	}
+	if err := v.add(t); err != nil {
+		return "", err
+	}
+	if p.Fallback != e.Fallback {
+		p.Fallback = e.Fallback
+		return string(p.Format()), nil
+	}
+	return "", nil
+}
+
+func (v *VPN) connected(name string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	t := v.find(name)
+	return t != nil && t.ended == nil
+}
+
+// add starts a tunnel. It replaces one with the same name whose session has ended.
+func (v *VPN) add(t *tunnel) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	old := v.find(t.name)
+	if old != nil && old.ended == nil {
+		return fmt.Errorf("%s is connected already", t.name)
+	}
+	for _, o := range v.tunnels {
+		if o != old {
+			if err := conflict(t, o); err != nil {
+				return err
+			}
+		}
+	}
+	in, err := v.mux.Add(mux.Config{
+		Addresses: t.addresses, Routes: t.Routes, MTU: t.MTU, DNS: t.DNS, Domains: t.DNSDomains, Service: t.Service,
+	})
 	if err != nil {
 		return err
 	}
-	t := &tunnel{name: p.Name, mtu: c.MTU}
-	for _, a := range c.Addresses {
-		t.addresses = append(t.addresses, a.Addr())
-	}
-	for _, peer := range c.Peers {
-		t.routes = append(t.routes, peer.AllowedIPs...)
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if slices.ContainsFunc(v.tunnels, func(o *tunnel) bool { return o.name == t.name }) {
-		return fmt.Errorf("%s is connected already", p.Name)
-	}
-	t.device = wg.NewWithTUN(t.name, v.mux.Add(mux.Config{
-		Addresses: t.addresses, Routes: t.routes, MTU: t.mtu, DNS: c.DNS, Domains: c.DNSDomains,
-	}))
-	for _, peer := range c.Peers {
-		if err := t.device.SetPeer(peer); err != nil {
-			t.device.Close()
-			return err
-		}
-	}
-	if err := t.device.Configure(c.PrivateKey, c.ListenPort, 0); err != nil {
-		t.device.Close()
+	t.device = wg.NewWithTUN(t.name, in)
+	var ctx context.Context
+	ctx, t.stop = context.WithCancel(context.Background())
+	if err := t.Start(ctx, t.device, in.Dial); err != nil {
+		t.close()
 		return err
 	}
-	v.tunnels = append(v.tunnels, t)
+	if old != nil {
+		v.tunnels[slices.Index(v.tunnels, old)] = t
+		old.close()
+	} else {
+		v.tunnels = append(v.tunnels, t)
+	}
+	go func() {
+		ended := t.Watch(ctx)
+		if ended == nil {
+			return
+		}
+		v.mu.Lock()
+		t.ended = ended
+		current := slices.Contains(v.tunnels, t)
+		v.mu.Unlock()
+		if current {
+			v.listener.LoginRequired(t.name, ended.Error())
+		}
+	}()
 	return nil
 }
 
+// conflict returns an error if two tunnels want the same. Otherwise, the longest route
+// and the longest domain win.
+func conflict(t, other *tunnel) error {
+	for _, r := range t.Routes {
+		if slices.Contains(other.Routes, r) {
+			return fmt.Errorf("%s and %s both want the network %s, disconnect one of them", t.name, other.name, r)
+		}
+	}
+	if len(t.DNS) == 0 || len(other.DNS) == 0 {
+		return nil
+	}
+	if len(t.DNSDomains) == 0 && len(other.DNSDomains) == 0 {
+		return fmt.Errorf("%s and %s both have DNS servers for all names, disconnect one of them", t.name, other.name)
+	}
+	for _, d := range t.DNSDomains {
+		if slices.ContainsFunc(other.DNSDomains, func(o string) bool { return strings.EqualFold(o, d) }) {
+			return fmt.Errorf("%s and %s both have DNS servers for %s, disconnect one of them", t.name, other.name, d)
+		}
+	}
+	return nil
+}
+
+// find needs the lock.
 func (v *VPN) find(name string) *tunnel {
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	for _, t := range v.tunnels {
 		if t.name == name {
 			return t
@@ -169,16 +288,27 @@ func (v *VPN) find(name string) *tunnel {
 	return nil
 }
 
-// Disconnect ends one tunnel. The others go on.
+// Disconnect ends one tunnel and its session. The others go on.
 func (v *VPN) Disconnect(name string) error {
+	v.mu.Lock()
 	t := v.find(name)
+	ended := t != nil && t.ended != nil
+	v.tunnels = slices.DeleteFunc(v.tunnels, func(o *tunnel) bool { return o == t })
+	v.mu.Unlock()
 	if t == nil {
 		return fmt.Errorf("%s is not connected", name)
 	}
-	v.mu.Lock()
-	v.tunnels = slices.DeleteFunc(v.tunnels, func(o *tunnel) bool { return o == t })
-	v.mu.Unlock()
-	return t.device.Close()
+	t.end(!ended)
+	return nil
+}
+
+func (t *tunnel) end(logout bool) {
+	if logout {
+		ctx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
+		defer cancel()
+		t.Logout(ctx) // without it, the session ends by itself
+	}
+	t.close()
 }
 
 // Close ends everything.
@@ -187,10 +317,21 @@ func (v *VPN) Close() {
 	tunnels := v.tunnels
 	v.tunnels = nil
 	v.mu.Unlock()
+	var wait sync.WaitGroup
 	for _, t := range tunnels {
-		t.device.Close()
+		wait.Go(func() { t.end(true) })
 	}
+	wait.Wait()
 	v.mux.Close()
+}
+
+// NetworkChanged tells the servers the new address of this device.
+func (v *VPN) NetworkChanged() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, t := range v.tunnels {
+		wg.Refresh(t.device)
+	}
 }
 
 // Settings is what the interface of the system needs.
@@ -211,17 +352,17 @@ func (v *VPN) Settings() *Settings {
 	if len(v.tunnels) == 0 {
 		return nil
 	}
-	s := &Settings{DNS: mux.DNS.String(), MTU: v.tunnels[0].mtu}
+	s := &Settings{DNS: mux.DNS.String(), MTU: v.tunnels[0].MTU}
 	addresses := []netip.Prefix{netip.PrefixFrom(mux.Address4, 32)}
 	routes := []netip.Prefix{netip.PrefixFrom(mux.DNS, 32)}
 	for _, t := range v.tunnels {
-		s.MTU = min(s.MTU, t.mtu)
+		s.MTU = min(s.MTU, t.MTU)
 		for _, a := range t.addresses {
 			if six := netip.PrefixFrom(mux.Address6, 128); a.Is6() && !slices.Contains(addresses, six) {
 				addresses = append(addresses, six)
 			}
 		}
-		for _, r := range t.routes {
+		for _, r := range t.Routes {
 			s.Full = s.Full || r.Bits() == 0
 			if !slices.Contains(routes, r.Masked()) {
 				routes = append(routes, r.Masked())
@@ -233,11 +374,7 @@ func (v *VPN) Settings() *Settings {
 }
 
 func lines(prefixes []netip.Prefix) string {
-	var all []string
-	for _, p := range prefixes {
-		all = append(all, p.String())
-	}
-	return strings.Join(all, "\n")
+	return strings.Join(texts(prefixes), "\n")
 }
 
 // SetDevice takes over the file descriptor of a new interface. Connections through
@@ -253,27 +390,59 @@ func (v *VPN) SetDevice(fd int) error {
 
 func (v *VPN) setDevice(d tun.Device) { v.mux.SetDevice(d) }
 
-// Status has one line for each tunnel: name, seconds since the last handshake or -1,
-// received and sent bytes.
+// status describes one tunnel.
+type status struct {
+	Name      string   `json:"name"`
+	State     string   `json:"state"`            // connecting, connected, interrupted or login
+	Reason    string   `json:"reason,omitempty"` // for login
+	Handshake int64    `json:"handshake"`        // Unix time, 0 if there was none
+	Expires   int64    `json:"expires"`          // Unix time, 0 for never
+	Received  uint64   `json:"received"`
+	Sent      uint64   `json:"sent"`
+	TLS       bool     `json:"tls"` // because UDP is blocked
+	Servers   []string `json:"servers"`
+	Addresses []string `json:"addresses"`
+	Routes    []string `json:"routes"`
+	DNS       []string `json:"dns"`
+	Domains   []string `json:"domains"`
+}
+
+// Status returns a list of all tunnels.
 func (v *VPN) Status() (string, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	var all []string
-	var failed error
+	all := []status{}
 	for _, t := range v.tunnels {
-		peers, err := t.device.Stats()
-		failed = errors.Join(failed, err)
-		age, rx, tx := -1, uint64(0), uint64(0)
-		for _, s := range peers {
-			rx, tx = rx+s.Rx, tx+s.Tx
-			if s.LastHandshake.IsZero() {
-				continue
-			}
-			if since := max(0, int(time.Since(s.LastHandshake).Seconds())); age < 0 || since < age {
-				age = since
-			}
+		stats, _ := t.Stats() // empty while the tunnel closes
+		s := status{
+			Name: t.name, State: "connected", Received: stats.Rx, Sent: stats.Tx, TLS: t.UsesTLS(stats),
+			Servers: t.Endpoints(), Addresses: texts(t.addresses), Routes: texts(t.Routes), DNS: texts(t.DNS),
+			Domains: append([]string{}, t.DNSDomains...),
 		}
-		all = append(all, fmt.Sprintf("%s\t%d\t%d\t%d", t.name, age, rx, tx))
+		if !stats.LastHandshake.IsZero() {
+			s.Handshake = stats.LastHandshake.Unix()
+		}
+		if !t.Expires.IsZero() {
+			s.Expires = t.Expires.Unix()
+		}
+		switch works, starting := t.Works(stats, time.Now()); {
+		case t.ended != nil:
+			s.State, s.Reason = "login", t.ended.Error()
+		case starting:
+			s.State = "connecting"
+		case !works:
+			s.State = "interrupted"
+		}
+		all = append(all, s)
 	}
-	return strings.Join(all, "\n"), failed
+	b, err := json.Marshal(all)
+	return string(b), err
+}
+
+func texts[T fmt.Stringer](items []T) []string {
+	all := []string{}
+	for _, item := range items {
+		all = append(all, item.String())
+	}
+	return all
 }

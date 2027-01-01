@@ -86,6 +86,18 @@ func NewWithTUN(name string, t tun.Device) Device {
 	return &userspace{name, device.NewDevice(t, conn.NewDefaultBind(), logger(name))}
 }
 
+// Refresh tells the servers a new address at once after a change of the network. It does
+// nothing for other devices than those of NewWithTUN and NewUserspace.
+func Refresh(d Device) error {
+	u, ok := d.(*userspace)
+	if !ok {
+		return nil
+	}
+	err := u.dev.BindUpdate() // with new sockets
+	u.dev.SendKeepalivesToPeersWithCurrentKeypair()
+	return err
+}
+
 func (u *userspace) Name() string { return u.name }
 func (u *userspace) Kind() string { return "wireguard-go" }
 func (u *userspace) Close() error { u.dev.Close(); return nil }

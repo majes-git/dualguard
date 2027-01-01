@@ -154,6 +154,8 @@ type Config struct {
 	MTU       int
 	DNS       []netip.Addr
 	Domains   []string // names for DNS, or nothing for all names
+	// Service is only for Dial, so the apps of the device do not reach it.
+	Service netip.AddrPort
 }
 
 // Tunnel is the interface of one WireGuard device.
@@ -164,6 +166,8 @@ type Tunnel struct {
 	mtu     int
 	dns     []netip.Addr
 	domains []string
+	service netip.AddrPort
+	local   *localStack // for Dial, nil without a service
 
 	queue  chan []byte
 	events chan tun.Event
@@ -175,9 +179,9 @@ type Tunnel struct {
 }
 
 // Add starts to send packets to a new tunnel. Close on the result ends that.
-func (m *Mux) Add(c Config) *Tunnel {
+func (m *Mux) Add(c Config) (*Tunnel, error) {
 	t := &Tunnel{
-		mux: m, routes: c.Routes, mtu: c.MTU, dns: c.DNS, domains: c.Domains,
+		mux: m, routes: c.Routes, mtu: c.MTU, dns: c.DNS, domains: c.Domains, service: c.Service,
 		queue: make(chan []byte, queueSize), events: make(chan tun.Event, 1), done: make(chan struct{}),
 		flows: make(map[flow]time.Time),
 	}
@@ -186,11 +190,17 @@ func (m *Mux) Add(c Config) *Tunnel {
 			t.address[i] = a
 		}
 	}
+	if c.Service.IsValid() {
+		var err error
+		if t.local, err = newLocalStack(t, t.address[family(c.Service.Addr())]); err != nil {
+			return nil, err
+		}
+	}
 	t.events <- tun.EventUp
 	m.mu.Lock()
 	m.tunnels = append(m.tunnels, t)
 	m.mu.Unlock()
-	return t
+	return t, nil
 }
 
 func family(a netip.Addr) int {
@@ -258,6 +268,10 @@ func (t *Tunnel) Write(bufs [][]byte, from int) (int, error) {
 		if !ok || p.dst != t.address[family(p.dst)] {
 			continue
 		}
+		if t.local != nil && t.forLocal(&p) {
+			t.local.tun.Write([][]byte{p.data}, 0)
+			continue
+		}
 		if t.forDNS(&p) {
 			p.setDestination(pick(p.dst, DNS, dns6))
 			t.mux.dns.write(p.data)
@@ -293,6 +307,9 @@ func (t *Tunnel) Close() error {
 		t.mux.mu.Lock()
 		t.mux.tunnels = slices.DeleteFunc(t.mux.tunnels, func(o *Tunnel) bool { return o == t })
 		t.mux.mu.Unlock()
+		if t.local != nil {
+			t.local.tun.Close()
+		}
 		close(t.done)
 		close(t.events)
 	})

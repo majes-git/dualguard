@@ -72,8 +72,7 @@ func (s *Session) waitForEnd(ctx context.Context, t tunnel) *ServerError {
 // watchOnce waits on one connection through the tunnel. It returns a ServerError if
 // the session has ended or the server refuses to tell, and whether it was willing to.
 func (s *Session) watchOnce(ctx context.Context) (watched bool, err error) {
-	d := net.Dialer{Timeout: proto.Timeout, KeepAliveConfig: watchKeepAlive}
-	conn, err := d.DialContext(ctx, "tcp", netip.AddrPortFrom(s.Service, proto.Port).String())
+	conn, err := s.connect(ctx, watchKeepAlive)
 	if err != nil {
 		return false, err
 	}
