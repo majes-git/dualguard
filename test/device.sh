@@ -88,7 +88,7 @@ reach dev-client 2 || fail "the user lost the connection"
 connect "$tmp/phone.conf"
 reach dev-phone || fail "the device is not connected"
 server status
-server status | grep -q "^phone .*203.0.113.6:.*never (WireGuard device)" || fail "the status does not show the device"
+grep -q "^phone .*203.0.113.6:.*never (WireGuard device)" <<<"$(server status)" || fail "the status does not show the device"
 
 step "a device has no session to end and no second factor"
 if out=$(server kick phone 2>&1); then fail "kicked a device"; fi
