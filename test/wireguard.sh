@@ -27,12 +27,12 @@ fail() { echo "FAILED: $*"; exit 1; }
 in_client() { ip netns exec wg-client "$@"; }
 in_server() { ip netns exec wg-server "$@"; }
 # The server also answers outside of the tunnel, so the route counts, too.
-reach() { in_client ip route get "$1" | grep -q "dev dg1" && in_client ping -c 2 -i 0.2 -W 1 "$1" >/dev/null; }
+reach() { grep -q "dev dg1" <<<"$(in_client ip route get "$1")" && in_client ping -c 2 -i 0.2 -W 1 "$1" >/dev/null; }
 status() { "$bin/dualguard" status; }
 keepalive() { # only the kernel tells
-	[[ -n ${DUALGUARD_USERSPACE:-} ]] || in_client wg show dg1 persistent-keepalive | grep -qP "\t$1$" || fail "the keepalive is not $1"
+	[[ -n ${DUALGUARD_USERSPACE:-} ]] || grep -qP "\t$1$" <<<"$(in_client wg show dg1 persistent-keepalive)" || fail "the keepalive is not $1"
 }
-is() { status | grep -q "State: *$1" || fail "not $1: $(status)"; }
+is() { grep -q "State: *$1" <<<"$(status)" || fail "not $1: $(status)"; }
 
 step "network and servers"
 ip netns add wg-client; ip netns add wg-server
@@ -83,7 +83,7 @@ step "one network, with a pre-shared key and commands that must not run"
 grep -q "ignored: PostUp, PreUp" "$tmp/out" || fail "the ignored commands are not named"
 "$bin/dualguard" up wg-a
 reach 10.8.0.1 || fail "the server is not reachable"
-in_client ip route get 192.0.2.1 | grep -q "dev c0" || fail "other traffic goes through the tunnel"
+grep -q "dev c0" <<<"$(in_client ip route get 192.0.2.1)" || fail "other traffic goes through the tunnel"
 keepalive 7
 "$bin/dualguard" down
 in_client ip link show dg1 &>/dev/null && fail "the interface stays after disconnecting"
@@ -117,7 +117,7 @@ step "switching to two servers at once"
 } >"$tmp/both.conf"
 "$bin/dualguard" import "$tmp/both.conf"
 "$bin/dualguard" up both >/dev/null
-in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
+grep -q 0x77673266 <<<"$(in_client ip rule)" && fail "routing rules are left over"
 reach 10.8.0.1 || fail "the first server is not reachable"
 reach 10.9.0.1 || fail "the second server is not reachable"
 
@@ -136,7 +136,7 @@ reach 192.0.2.1 || fail "nothing is reachable with the changed profile"
 if out=$("$bin/dualguard" up wrong 2>&1); then fail "connected with a wrong key"; fi
 [[ $out == *"does not respond"* ]] || fail "unexpected error: $out"
 in_client ip link show dg1 &>/dev/null && fail "the interface stays"
-in_client ip rule | grep -q 0x77673266 && fail "routing rules are left over"
+grep -q 0x77673266 <<<"$(in_client ip rule)" && fail "routing rules are left over"
 is disconnected
 
 if [[ -z ${QUICK:-} ]]; then
@@ -148,7 +148,7 @@ if [[ -z ${QUICK:-} ]]; then
 	in_server ip link set s0 down
 	in_client ping -i 1 -w 40 10.9.0.1 >/dev/null || true
 	is interrupted
-	in_client ip route get 192.0.2.1 | grep -q "dev dg1" || fail "traffic leaks"
+	grep -q "dev dg1" <<<"$(in_client ip route get 192.0.2.1)" || fail "traffic leaks"
 	in_server ip link set s0 up
 	in_client ping -i 1 -w 12 10.9.0.1 >/dev/null || true
 	is connected
