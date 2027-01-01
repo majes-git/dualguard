@@ -143,6 +143,10 @@ says "Added dora with address 10.0.0.77" add --user-name dora --address 10.0.0.7
 in_one dualguard-server user remove dora >/dev/null
 says "Failed: address is not valid" add --user-name dora --address=--out
 in_one dualguard-server user remove carol >/dev/null
+says "Added gina with address" add-basic --user-name gina --address auto
+grep -q '^Code = ' "$tmp/out" && grep -q '██████████████' "$tmp/out" && ! grep -q "PrivateKey\|Secret" "$tmp/out" || { cat "$tmp/out"; fail "no one-time code"; }
+in_one dualguard-server user list | has "gina" || fail "the device is missing"
+in_one dualguard-server user remove gina >/dev/null
 says "Failed: user-name is not valid" kick --user-name 'a;b'
 
 # A router without the package of the conductor gets the description of the commands from Salt.
@@ -173,6 +177,17 @@ says "Failed: auto needs a network" add --user-name frida --address auto
 in_one ip -n dualguard route show dev dg0 | has "^10.1.21.1 " || fail "no route to the user"
 in_one ip -n dualguard route show dev dg0 | has "^10.0.0.2 " || fail "no route to a user from before"
 in_one dualguard-server user remove erik >/dev/null # does not fit into the next network
+
+echo "== a network for devices without a second factor"
+before=$(pid)
+commit $one "$(config ', "advanced": {"basic-subnet": ["10.5.0.0/24"], "basic-route": ["10.20.0.0/24"], "tenant-mapping": [{"subnet": "10.5.0.0/24", "tenant": "phones"}]}')" >/dev/null
+in_one grep -q '"source-address": \["10.5.0.0/24"\]' /tmp/generated.json || fail "no tenant for the devices"
+apply $one
+wait_for in_one dualguard-server status
+[[ $(pid) != "$before" ]] || fail "no restart"
+says "Added gina with address 10.5.0.1" add-basic --user-name gina --address auto
+in_one ip -n dualguard route show dev dg0 | has "^10.5.0.1 " || fail "no route to the device"
+in_one dualguard-server user remove gina >/dev/null
 commit $one "$(config "$(advanced Other)")" >/dev/null
 apply $one
 wait_for in_one dualguard-server status

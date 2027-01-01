@@ -17,6 +17,7 @@ SERVER = "/usr/local/sbin/dualguard-server"
 COMMANDS = {
     "dualguard-check": ([], ["check"]),
     "dualguard-add": (["user-name", "address"], ["user", "add", "{user-name}", "--address", "{address}", "--show"]),
+    "dualguard-add-basic": (["user-name", "address"], ["user", "add", "{user-name}", "--address", "{address}", "--basic", "--code", "--show"]),
     "dualguard-log": (["user-name"], ["user", "log", "{user-name}"]),
     "dualguard-kick": (["user-name"], ["kick", "{user-name}"]),
     "dualguard-disable": (["user-name"], ["user", "disable", "{user-name}"]),

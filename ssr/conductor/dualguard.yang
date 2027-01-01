@@ -178,7 +178,8 @@ module dualguard {
                         type inet:ip-prefix;
                         description
                           "Network of users, like 10.0.21.0/24. It must be in
-                          tunnel-subnet, unless that is a single address.";
+                          tunnel-subnet or basic-subnet, unless tunnel-subnet is a
+                          single address.";
                     }
 
                     leaf tenant {
@@ -210,6 +211,40 @@ module dualguard {
                       for names in the domains, and their own servers for the
                       others. Without this setting, or if all traffic goes
                       through the VPN, they ask them for all names.";
+                }
+
+                leaf-list basic-subnet {
+                    type inet:ip-prefix;
+                    description
+                      "Networks for devices without a second factor, in the modes
+                      Basic and WireGuard. With auto, they get an address in them,
+                      and the other users do not. Tenants in tenant-mapping decide
+                      what the devices reach. Without this setting, the devices
+                      have addresses in tunnel-subnet.";
+                }
+
+                leaf-list basic-route {
+                    type inet:ip-prefix;
+                    description
+                      "Networks that devices without a second factor reach through
+                      the VPN, instead of tunnel-subnet and additional-route.";
+                }
+
+                leaf-list basic-dns-server {
+                    type inet:ip-address;
+                    description
+                      "DNS servers for devices without a second factor, instead of
+                      dns-server.";
+                }
+
+                leaf-list basic-dns-domain {
+                    type string {
+                        length "1..253";
+                        pattern '[a-zA-Z0-9_]([a-zA-Z0-9_\-]*[a-zA-Z0-9_])?(\.[a-zA-Z0-9_]([a-zA-Z0-9_\-]*[a-zA-Z0-9_])?)*';
+                    }
+                    description
+                      "Domains for the DNS servers of devices in the mode Basic,
+                      instead of dns-domain.";
                 }
 
                 leaf-list api-access {

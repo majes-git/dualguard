@@ -20,6 +20,7 @@ return view.extend({
 		s.addremove = false;
 		s.tab('general', _('General'));
 		s.tab('factors', _('Second factors'));
+		s.tab('basic', _('Devices without a second factor'), _('These settings are for the modes Basic and WireGuard. Without an entry, the devices get the same as all users.'));
 		s.tab('tls', _('TLS'));
 		s.tab('advanced', _('Advanced'));
 		let o;
@@ -80,6 +81,23 @@ return view.extend({
 
 		o = s.taboption('factors', form.Flag, 'require_yubikey', _('Hardware keys only in a YubiKey'), _('The certificate of Yubico must prove that the key was made in a YubiKey. An ESP32 or TPM cannot do that. Which users may use hardware keys is up to their rules.'));
 		o.rmempty = false;
+
+		o = s.taboption('basic', form.DynamicList, 'basic_address', _('Networks for the devices'), _('With auto, the devices get addresses from these networks, and the other users do not.'));
+		o.validate = networks;
+		o.placeholder = '10.99.1.0/24';
+
+		o = s.taboption('basic', form.DynamicList, 'basic_allow', _('Allowed destinations'), _('The devices reach only these addresses and networks through the VPN, and the DNS servers. Without an entry, only the firewall limits them.'));
+		o.datatype = 'ipaddr';
+		o.placeholder = '10.20.0.15';
+
+		o = s.taboption('basic', form.DynamicList, 'basic_route', _('Networks for the clients'), _('Without an entry, these are the allowed destinations, or else the networks for all clients. WireGuard devices need a new file after a change.'));
+		o.datatype = 'ipaddr';
+
+		o = s.taboption('basic', form.DynamicList, 'basic_dns', _('DNS servers for the clients'));
+		o.datatype = 'ipaddr("nomask")';
+
+		o = s.taboption('basic', form.DynamicList, 'basic_dns_domain', _('Domains for these DNS servers'), _('Only for the mode Basic, because the WireGuard app does not know this.'));
+		o.datatype = 'hostname';
 
 		o = s.taboption('tls', form.Flag, 'fallback', _('VPN over TLS'), _('For clients in networks that block UDP. They then use TCP port 443.'));
 

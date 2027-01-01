@@ -117,6 +117,74 @@
       ]
     },
     {
+      "id": "dualguard.basic-subnet",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.basic-subnet",
+          "label": "Subnets for Devices without a Second Factor",
+          "columnLabels": [
+            {
+              "id": "basic-subnet",
+              "label": "Prefix"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.basic-route",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.basic-route",
+          "label": "Routes for Devices without a Second Factor",
+          "columnLabels": [
+            {
+              "id": "basic-route",
+              "label": "Prefix"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.basic-dns-server",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.basic-dns-server",
+          "label": "DNS Servers for Devices without a Second Factor",
+          "columnLabels": [
+            {
+              "id": "basic-dns-server",
+              "label": "Address"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dualguard.basic-dns-domain",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.basic-dns-domain",
+          "label": "DNS Domains for Devices in the Mode Basic",
+          "columnLabels": [
+            {
+              "id": "basic-dns-domain",
+              "label": "Domain"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "dualguard.forbidden-factor",
       "title": null,
       "type": "list-table",

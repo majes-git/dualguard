@@ -138,6 +138,27 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(self.problems(tunnel_subnet="10.0.0.1/32", advanced=mapping(("169.254.0.0/16", "a"))),
                          ["loopback-address"])
 
+    def test_basic(self):
+        def basic(tenant=True, **changes):
+            return dict({"basic-subnet": ["10.5.0.0/24"]},
+                        **({"tenant-mapping": [{"subnet": "10.5.0.0/24", "tenant": "phones"}]} if tenant else {}), **changes)
+
+        self.assertEqual(self.problems(advanced=basic()), [])
+        interface = plugin.generate_config(config(advanced=basic()))[0]["value"]["network-interface"][0]
+        self.assertEqual(interface["tenant-prefixes"], [
+            {"tenant": "phones", "source-address": ["10.5.0.0/24"]}, {"tenant": "vpn", "source-address": ["10.0.0.0/24"]}])
+        self.assertEqual(self.problems(advanced=basic(False)), ["advanced/basic-subnet"])
+        self.assertEqual(self.problems(advanced={"basic-subnet": "10.0.0.128/25"}), [])  # has the tenant of the others
+        self.assertEqual(self.problems(advanced={"basic-subnet": "10.0.0.5/32"}), ["advanced/basic-subnet"])
+        self.assertEqual(self.problems(advanced={"basic-subnet": "fd00::/64"}), ["advanced/basic-subnet"])
+        self.assertEqual(self.problems(loopback_address="10.5.0.4/30", advanced=basic()), ["loopback-address"])
+
+        server = settings(advanced=basic(**{"basic-route": ["10.20.0.0/24", "10.21.0.0/24"], "basic-dns-server": "10.20.0.53",
+                                            "basic-dns-domain": "mail.example"}))
+        self.assertEqual([server[k] for k in ("BasicAddress", "BasicRoutes", "BasicDNS", "BasicDNSDomains")],
+                         ["10.5.0.0/24", "10.20.0.0/24, 10.21.0.0/24", "10.20.0.53", "mail.example"])
+        self.assertFalse([k for k in settings() if k.startswith("Basic")])
+
     def test_interface_names(self):
         operations = plugin.generate_config(config(nodes=("node0", "node1")))
         devices = [o["value"] for o in operations if "/device-interface/" in o["path"]]
