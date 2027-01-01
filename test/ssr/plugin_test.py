@@ -324,5 +324,34 @@ class PluginTest(unittest.TestCase):
             self.assertIsNotNone(data("node0", tls_cert=plugin.DEFAULTS["tls-cert"]))
 
 
+class State(unittest.TestCase):
+    def test_sessions_without_a_client(self):
+        def user(name, **values):
+            return {"Name": name, "Address": "10.0.0.2", "WireGuard": False, "LoggedIn": False, "Connected": False,
+                    "Expires": "0001-01-01T00:00:00Z", "Endpoint": "", "Rx": 0, "Tx": 0, **values}
+        ends = {"LoggedIn": True, "Expires": "2027-01-01T14:54:41Z"}
+        users = [user("here", Connected=True, Endpoint="192.0.2.1:5", Rx=7, Tx=8, **ends), user("asleep", **ends), user("out"),
+                 user("phone", WireGuard=True, Connected=True, Endpoint="192.0.2.1:6"), user("phone-off", WireGuard=True)]
+        router = path.parent.parent / "router" / "state.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            server = pathlib.Path(tmp, "server")
+            server.write_text("#!/bin/sh\ncat <<'END'\n%s\nEND\n" % json.dumps(users))
+            server.chmod(0o755)
+            script = pathlib.Path(tmp, "state.py")
+            script.write_text(router.read_text().replace("/usr/local/sbin/dualguard-server", str(server)))
+
+            def show(*options):
+                return subprocess.run(["python3", str(script), *options], stdout=subprocess.PIPE, check=True, universal_newlines=True).stdout
+            self.assertEqual(show("--detail").splitlines()[1:], [
+                "here,10.0.0.2,connected,192.0.2.1:5,7,8,2027-01-01 14:54:41",
+                "asleep,10.0.0.2,logged in,-,0,0,2027-01-01 14:54:41",
+                "out,10.0.0.2,disconnected,-,-,-,-",
+                "phone,10.0.0.2,connected,192.0.2.1:6,0,0,never",
+                "phone-off,10.0.0.2,disconnected,-,-,-,-",
+            ])
+            self.assertEqual(show("--summary").splitlines()[1], "running,5,2")
+            self.assertEqual(set(json.loads(show())["dualguard"]["connected users"]), {"here", "phone"})
+
+
 if __name__ == "__main__":
     unittest.main()

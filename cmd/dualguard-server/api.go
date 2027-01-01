@@ -129,7 +129,8 @@ type apiUser struct {
 	Allow         []string         `json:"allow_2fa"`      // although they are forbidden for all
 	Forbidden     []string         `json:"forbidden_2fa"`  // the result, with the rules for all
 	ProfileStored bool             `json:"profile_stored"` // for the management UI
-	Connected     bool             `json:"connected"`
+	LoggedIn      bool             `json:"logged_in"`      // has a session
+	Connected     bool             `json:"connected"`      // was there a moment ago
 	SessionEnds   *time.Time       `json:"session_ends,omitempty"`
 	Endpoint      string           `json:"endpoint,omitempty"`
 	LastHandshake *time.Time       `json:"last_handshake,omitempty"`
@@ -485,7 +486,7 @@ func (d *daemon) users() ([]*apiUser, error) {
 			if st.Biometrics != nil {
 				u.Biometrics = st.Biometrics
 			}
-			u.Passkeys, u.Connected, u.Endpoint = st.Passkeys, st.Connected, st.Endpoint
+			u.Passkeys, u.LoggedIn, u.Connected, u.Endpoint = st.Passkeys, st.LoggedIn, st.Connected, st.Endpoint
 			u.SessionEnds, u.LastHandshake = optional(st.Expires), optional(st.LastHandshake)
 			u.BytesReceived, u.BytesSent = st.Rx, st.Tx
 		}

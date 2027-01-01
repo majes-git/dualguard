@@ -162,7 +162,7 @@ step "a restart keeps the session"
 router /etc/init.d/dualguard-server restart
 sleep 3
 wait_for in_client ping -c 1 -W 1 $lan.3
-[[ $(rpc status | field 'v["users"][0]["connected"]') == True ]] || fail "the session is gone"
+[[ $(rpc status | field 'v["users"][0]["logged_in"]') == True ]] || fail "the session is gone"
 
 step "update"
 before=$(router dualguard-server check | sed -n 's/^Version: *//p')
@@ -175,7 +175,7 @@ after=$(router dualguard-server check | sed -n 's/^Version: *//p')
 router sh -c 'uci show dualguard; uci show firewall' | cmp - "$tmp/settings" || fail "the update changes settings"
 wait_for in_client ping -c 1 -W 1 $lan.3
 wait_for rpc status
-[[ $(rpc status | field 'v["users"][0]["connected"]') == True ]] || fail "the update ends the session"
+[[ $(rpc status | field 'v["users"][0]["logged_in"]') == True ]] || fail "the update ends the session"
 
 step "changed settings"
 echo "[Sync]
