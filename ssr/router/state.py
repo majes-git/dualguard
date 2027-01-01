@@ -42,9 +42,11 @@ def main():
     elif args.detail:
         table.writerow(["User", "Address", "Status", "Endpoint", "Received", "Sent", "Session Ends"])
         for u in users:
-            if u["Connected"]:
+            if u["Connected"] or u["LoggedIn"]:
+                # A session goes on without the client, for example while the computer sleeps.
+                status = "connected" if u["Connected"] else "logged in"
                 ends = "never" if u["WireGuard"] else u["Expires"][:19].replace("T", " ")
-                table.writerow([u["Name"], u["Address"], "connected", u["Endpoint"], u["Rx"], u["Tx"], ends])
+                table.writerow([u["Name"], u["Address"], status, u["Endpoint"] or "-", u["Rx"], u["Tx"], ends])
             else:
                 table.writerow([u["Name"], u["Address"], "disconnected", "-", "-", "-", "-"])
     else:
