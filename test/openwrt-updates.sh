@@ -27,7 +27,12 @@ cleanup() {
 trap cleanup EXIT
 step() { echo "== $*"; }
 fail() { echo "FAILED: $*"; exit 1; }
-router() { docker exec -i $box "$@"; }
+router() { # one of these commands has blocked a whole run on GitHub
+	local status=0
+	timeout 120 docker exec -i $box "$@" || status=$?
+	((status != 124)) || echo "no answer after 120 s: $*" >&2
+	return $status
+}
 wait_for() { for _ in {1..80}; do "$@" >/dev/null 2>&1 && return; sleep 0.5; done; fail "timeout: $*"; }
 version() { router apk query --installed --fields version --format json "$1" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)[0]["version"])'; }
 serve() { rm -rf "$tmp/web/dualguard/openwrt"; cp -r "$tmp/$1" "$tmp/web/dualguard/openwrt"; }
