@@ -345,6 +345,8 @@ start
 step "a passkey in the browser instead of the code"
 python3 -I "$here/forward.py" 18080 203.0.113.18 & helpers+=($!)
 adb reverse tcp:18080 tcp:18080 >/dev/null
+# Chrome shows its welcome page otherwise.
+phone "echo 'chrome --disable-fre --no-first-run --no-default-browser-check' >/data/local/tmp/chrome-command-line; am set-debug-app --persistent com.android.chrome" || true
 mkfifo "$tmp/pages"
 node "$here/android-passkey.js" <"$tmp/pages" >"$tmp/browser" 2>&1 & helpers+=($!)
 exec 8>"$tmp/pages"
@@ -365,14 +367,14 @@ confirm "$(server b user passkey phone-s | grep -o 'http[^ ]*')" 1
 start --es connect phone-s
 tap "Use a passkey"
 logged "opening http://localhost:18080/login/"
-sleep 2
+sleep 8
 shot browser
 confirm "$(page login)" 2
 logged ": connected phone-s" 5
 expect "b sees 10.99.0.3" web 10.2.0.53
-sleep 1
 shot after-browser
-start
+phone dumpsys activity activities >"$tmp/activities"
+grep -qi "ResumedActivity.*$app" "$tmp/activities" || fail "the browser is still in front"
 phone input tap $(at phone-s | awk '{print 200, $2}')
 tap "Add a passkey"
 tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
