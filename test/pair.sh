@@ -118,8 +118,8 @@ manage 2 user remove second >/dev/null
 unknown 1 second || fail "a removed user is still there"
 token=$(manage 2 token add tool 2>/dev/null)
 api() { client curl -ksS --noproxy '*' -H "Authorization: Bearer $token" "$@"; }
-api -X POST https://198.51.100.1:8444/v1/users -d '{"name": "api", "addresses": "auto"}' | grep -q totp_url || fail "API"
-api https://198.51.100.2:8444/v1/users/api | grep -q '"name":"api"' || fail "the user is missing in the API of the other server"
+grep -q totp_url <<<"$(api -X POST https://198.51.100.1:8444/v1/users -d '{"name": "api", "addresses": "auto"}')" || fail "API"
+grep -q '"name":"api"' <<<"$(api https://198.51.100.2:8444/v1/users/api)" || fail "the user is missing in the API of the other server"
 
 step "login"
 ip netns exec pair-client "$bin/dualguard" service 2>"$tmp/client.log" &
