@@ -34,6 +34,9 @@ const (
 	maxPacket = 65535
 	// The DNS server remembers that long which answers are its own.
 	flowTimeout = time.Minute
+	// Android assigns a new interface to its network a moment after the app gets it. If
+	// the old one with the same address ends before, it also ends all connections.
+	handover = 5 * time.Second
 )
 
 // flow is a connection of the DNS server to another one in a tunnel. Its packets have
@@ -47,7 +50,8 @@ type flow struct {
 // Mux connects tunnels with the interface.
 type Mux struct {
 	mu      sync.RWMutex
-	device  tun.Device // nil while there is none
+	device  tun.Device   // nil while there is none
+	old     []tun.Device // wait for their end
 	tunnels []*Tunnel
 	dns     *dnsServer
 }
@@ -60,23 +64,46 @@ func New(system Resolver) (*Mux, error) {
 	return m, err
 }
 
-// SetDevice replaces the interface. The old one is closed.
+// SetDevice replaces the interface. The old one is closed a bit later.
 func (m *Mux) SetDevice(d tun.Device) {
 	m.mu.Lock()
 	old := m.device
 	m.device = d
-	m.mu.Unlock()
 	if old != nil {
-		old.Close()
+		m.old = append(m.old, old)
+		time.AfterFunc(handover, func() { m.retire(old) })
 	}
+	m.mu.Unlock()
 	if d != nil {
 		go m.readDevice(d)
 	}
 }
 
+// retire closes an old interface once.
+func (m *Mux) retire(d tun.Device) {
+	m.mu.Lock()
+	i := slices.Index(m.old, d)
+	if i >= 0 {
+		m.old = slices.Delete(m.old, i, i+1)
+	}
+	m.mu.Unlock()
+	if i >= 0 {
+		d.Close()
+	}
+}
+
 // Close also closes the interface, but not the WireGuard devices of the tunnels.
 func (m *Mux) Close() {
-	m.SetDevice(nil)
+	m.mu.Lock()
+	all := m.old
+	if m.device != nil {
+		all = append(all, m.device)
+	}
+	m.device, m.old = nil, nil
+	m.mu.Unlock()
+	for _, d := range all {
+		d.Close()
+	}
 	m.dns.close()
 }
 
