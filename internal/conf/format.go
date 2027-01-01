@@ -42,6 +42,7 @@ func (c *Server) Format(secrets bool) []byte {
 	line("Address", join(c.Addresses))
 	line("Routes", join(c.Routes))
 	line("DNS", join(c.DNS))
+	line("DNSDomains", strings.Join(c.DNSDomains, ", "))
 	line("MTU", strconv.Itoa(c.MTU))
 	line("SessionLifetime", formatDuration(c.Lifetime))
 	line("KeyRenewal", formatDuration(c.KeyRenewal))

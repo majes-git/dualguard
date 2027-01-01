@@ -99,6 +99,7 @@ struct Status: Decodable, Equatable {
     var addresses: [String]?
     var routes: [String]?
     var dns: [String]?
+    var dnsDomains: [String]?
     var keyExchange: String?
     var expires: Int64?
     var register: Bool?
@@ -110,6 +111,7 @@ struct Status: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case state, active, profiles, wireguard, details, notice, server, addresses, routes, dns, expires, register, biometrics, keys, rx, tx
+        case dnsDomains = "dns_domains"
         case keyExchange = "key_exchange"
         case onDemand = "on_demand"
         case loginURL = "login_url"

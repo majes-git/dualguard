@@ -162,6 +162,9 @@ func (a *app) details(name string) [][2]string {
 	if len(st.DNS) > 0 {
 		dns = strings.Join(st.DNS, ", ")
 	}
+	if len(st.DNSDomains) > 0 {
+		dns += tr(", only for ", ", nur für ") + strings.Join(st.DNSDomains, ", ")
+	}
 	add(tr("DNS servers", "DNS-Server"), dns)
 	add(tr("Routes", "Netze"), strings.Join(st.Routes, ", "))
 	add(tr("Key exchange", "Schlüsseltausch"), st.KeyExchange)

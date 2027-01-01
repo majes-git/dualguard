@@ -41,6 +41,7 @@ local_settings() {
 	line_list Address address
 	line_list Routes route
 	line_list DNS dns
+	line_list DNSDomains dns_domain
 	line_from MTU mtu
 	line_from SessionLifetime session_lifetime
 	line_from KeyRenewal key_renewal

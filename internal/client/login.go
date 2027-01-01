@@ -113,6 +113,9 @@ func (s *Session) customize(p *conf.Profile) {
 	if p.NoDNS || len(p.DNS) > 0 {
 		s.DNS = p.DNS
 	}
+	if p.NoDNSDomains || len(p.DNSDomains) > 0 {
+		s.DNSDomains = p.DNSDomains
+	}
 	if p.NoMetric || p.Metric != 0 {
 		s.Metric, s.ownMetric = p.Metric, true
 	}
@@ -425,7 +428,8 @@ func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Sessio
 	if err != nil {
 		return nil, err
 	}
-	if resp.Session == nil || !resp.Session.Valid() {
+	if resp.Session == nil || !resp.Session.Valid() ||
+		slices.ContainsFunc(resp.Session.DNSDomains, func(d string) bool { return !conf.ValidDomain(d) }) {
 		return nil, errors.New("invalid response from the server")
 	}
 	s := &Session{

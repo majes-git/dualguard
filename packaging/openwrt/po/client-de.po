@@ -205,8 +205,8 @@ msgstr "Der letzte Schlüssel wurde nicht erzeugt: %s"
 msgid "The management key must have hexadecimal digits."
 msgstr "Der Management-Key muss aus hexadezimalen Ziffern bestehen."
 
-msgid "The router asks the DNS servers of the VPN for these names. If all traffic goes through the VPN, they answer everything, but only these domains may have private addresses."
-msgstr "Nach diesen Namen fragt der Router die DNS-Server des VPN. Geht der ganze Verkehr durch das VPN, beantworten sie alles, aber nur diese Domains dürfen private Adressen haben."
+msgid "The router asks the DNS servers of the VPN for these names, and for those in the domains that come from the server. If all traffic goes through the VPN, they answer everything, but only these domains may have private addresses."
+msgstr "Nach diesen Namen fragt der Router die DNS-Server des VPN, ebenso nach denen aus den Domains, die vom Server kommen. Geht der ganze Verkehr durch das VPN, beantworten sie alles, aber nur diese Domains dürfen private Adressen haben."
 
 msgid "There are no profiles yet."
 msgstr "Es gibt noch keine Profile."

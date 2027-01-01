@@ -210,6 +210,7 @@ wait_for 10 status 'bool(v["hardware"].get("job", {}).get("error"))'
 
 step "server"
 manage init --endpoint $wan.3 --address 10.77.0.1/24 --routes 10.77.0.0/24,10.50.0.0/24 --dns 10.50.0.1 >/dev/null
+sed -i 's/^#DNSDomains.*/DNSDomains = server.example/' "$tmp/server/server.conf"
 manage user add router --address auto --out "$tmp/router.dgconf" >/dev/null
 sed -n 's/^TOTP = //p' "$tmp/server/server.conf" >"$tmp/totp"
 serve() { DUALGUARD_USERSPACE=1 DUALGUARD_CONFIG="$tmp/server/server.conf" DUALGUARD_SOCKET="$tmp/server/sock" DUALGUARD_STATE="$tmp/server/state" DUALGUARD_RUNTIME="$tmp/server/run" \
@@ -268,6 +269,7 @@ wait_for 40 status 'v["status"].get("state")' connected # by itself, without a c
 wait_for 20 office
 router 'cat /tmp/dnsmasq*.d/dualguard-client.conf'
 wait_for 15 router 'nslookup srv.corp.example 127.0.0.1 | grep 10.50.0.1'
+router 'grep -x server=/server.example/10.50.0.1 /tmp/dnsmasq*.d/dualguard-client.conf' || fail "the domain of the server is missing"
 
 logins() { router 'logread | grep -c "login with the hardware key" || true'; }
 again() { (($(logins) > $1)) && status 'v["status"].get("state")' connected; } # by itself

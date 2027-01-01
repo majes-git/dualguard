@@ -367,6 +367,12 @@ msgstr "Netze für die Clients"
 msgid "The clients send traffic for these networks through the VPN. 0.0.0.0/0 and ::/0 stand for everything. Without them, only the listed networks go through the VPN."
 msgstr "Den Verkehr zu diesen Netzen schicken die Clients durch das VPN. 0.0.0.0/0 und ::/0 stehen für alles. Ohne sie gehen nur die aufgeführten Netze durch das VPN."
 
+msgid "Domains for these DNS servers"
+msgstr "Domains für diese DNS-Server"
+
+msgid "The clients ask these DNS servers only for names in these domains, and their own ones for the others. If this is empty, or if all traffic goes through the VPN, they ask them for everything."
+msgstr "Die Clients fragen diese DNS-Server nur nach Namen aus diesen Domains, für andere nehmen sie ihre eigenen. Ist das Feld leer oder geht der gesamte Verkehr durch das VPN, fragen sie sie nach allem."
+
 msgid "DNS servers for the clients"
 msgstr "DNS-Server für die Clients"
 

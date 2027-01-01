@@ -63,7 +63,7 @@ Danach meldet sich der Router selbst an, auch nach einem Neustart und nach dem E
 - **ESP32-C3:** Ein solches Board geht als günstiger Ersatz, die Firmware schreibt die Seite „ESP32-C3“. Mehr dazu steht in der [Beschreibung der Firmware](../../firmware/esp32c3/README.md).
 - **Abziehen:** Eine laufende Sitzung geht ohne den Schlüssel weiter, bis sie abläuft. Eine neue gibt es erst, wenn er wieder steckt.
 - **Netz hinter dem Router:** Die Zone `vpn` lässt anfangs `lan` ins VPN. Der Server kennt nur die Adresse des Routers, deshalb bekommt der Verkehr NAT, und aus dem VPN kommt niemand auf den Router oder in sein Netz. Gibt es schon eine andere Zone mit diesem Namen, heißt sie `dgclient`.
-- **DNS:** Geht der ganze Verkehr durch das VPN, fragt der Router die DNS-Server des VPN. Sonst fragt er sie nur nach den Domains aus den Einstellungen.
+- **DNS:** Geht der ganze Verkehr durch das VPN, fragt der Router die DNS-Server des VPN. Sonst fragt er sie nur nach den Domains aus den Einstellungen und denen aus `DNSDomains` des Servers.
 
 Ohne LuCI:
 

@@ -206,14 +206,31 @@ func (t *linuxTunnel) setDNS(c *tunnelConfig) error {
 	}
 	servers := texts(c.DNS)
 	if _, err := os.Stat("/run/systemd/resolve/resolv.conf"); err == nil {
-		if err := run("", append([]string{"resolvectl", "dns", interfaceName}, servers...)...); err != nil {
+		// resolved forgets the settings together with the interface.
+		routing := []string{"~."}
+		if domains := c.splitDNS(); len(domains) > 0 {
+			routing = nil
+			for _, d := range domains {
+				routing = append(routing, "~"+d)
+			}
+		}
+		// The servers come last, so that they never get other names.
+		domains := append(append([]string{"resolvectl", "domain", interfaceName}, routing...), c.SearchDomains...)
+		if err := run("", domains...); err != nil {
 			return err
 		}
-		// resolved forgets the settings together with the interface.
-		return run("", append([]string{"resolvectl", "domain", interfaceName, "~."}, c.SearchDomains...)...)
+		if routing[0] != "~." {
+			// systemd before 240 lacks this, but does the same because of the domains.
+			run("", "resolvectl", "default-route", interfaceName, "false")
+		}
+		return run("", append([]string{"resolvectl", "dns", interfaceName}, servers...)...)
 	}
 	if _, err := exec.LookPath("resolvconf"); err != nil {
 		return errors.New("neither systemd-resolved nor resolvconf is available")
+	}
+	if len(c.splitDNS()) > 0 {
+		c.steps.warn("all names go to the DNS servers of the VPN, because DNSDomains needs systemd-resolved")
+		c.DNSDomains = nil // for the status
 	}
 	var text strings.Builder
 	for _, server := range servers {

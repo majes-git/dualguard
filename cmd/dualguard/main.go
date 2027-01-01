@@ -475,6 +475,9 @@ func printStatus(st *ipc.Status) {
 	line("Server", "Server", st.Server)
 	line("Address", "Adresse", strings.Join(st.Addresses, ", "))
 	line("Routes", "Netze", strings.Join(st.Routes, ", "))
+	if len(st.DNSDomains) > 0 {
+		line("DNS", "DNS", strings.Join(st.DNS, ", ")+tr(", only for ", ", nur für ")+strings.Join(st.DNSDomains, ", "))
+	}
 	line("Key exchange", "Schlüsseltausch", st.KeyExchange)
 	if st.LastHandshake > 0 {
 		ago := time.Since(time.Unix(st.LastHandshake, 0)).Round(time.Second)

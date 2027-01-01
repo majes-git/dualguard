@@ -114,6 +114,7 @@ func uninstall() error {
 	}
 	err = s.Delete()
 	s.Close()
+	client.RemoveDNSRules() // if the service was killed
 	if err != nil {
 		return err
 	}

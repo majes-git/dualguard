@@ -651,6 +651,11 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	steps.info("the tunnel is up: interface %s, networks %s", t.Name(), strings.Join(texts(config.AllowedIPs()), ", "))
 	if len(config.DNS) > 0 {
 		steps.info("DNS servers of the VPN: %s", strings.Join(texts(config.DNS), ", "))
+		if domains := config.splitDNS(); len(domains) > 0 {
+			steps.info("only names in these domains go there: %s", strings.Join(domains, ", "))
+		} else if len(config.DNSDomains) > 0 && config.fullTunnel() {
+			steps.info("DNSDomains has no effect, because all traffic goes through the VPN")
+		}
 	}
 
 	// Report success only if the tunnel really works. Without a server there
@@ -941,6 +946,7 @@ func (m *Manager) status() *ipc.Status {
 	if c := m.config; c != nil {
 		st.Server = endpoints(c)
 		st.Addresses, st.Routes, st.DNS = texts(c.Addresses), texts(c.AllowedIPs()), texts(c.DNS)
+		st.DNSDomains = c.splitDNS()
 		st.KeyExchange = keyExchange(c, m.session)
 		if s := m.session; s != nil {
 			st.Expires = s.Expires.Unix()

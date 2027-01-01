@@ -169,6 +169,24 @@ func list[T any](dst *[]T, parse func(string) (T, error)) func(string) error {
 	}
 }
 
+// parseDomain also accepts the ways in which other programs write a domain with
+// all names below it.
+func parseDomain(s string) (string, error) {
+	d := strings.ToLower(strings.TrimSuffix(s, "."))
+	for _, prefix := range []string{"~", "*.", "."} {
+		d = strings.TrimPrefix(d, prefix)
+	}
+	if !ValidDomain(d) {
+		return "", fmt.Errorf("%q is not a domain", s)
+	}
+	return d, nil
+}
+
+// ValidDomain reports whether the client can give this domain to the system.
+func ValidDomain(s string) bool {
+	return len(s) < 254 && domainPattern.MatchString(s) && !strings.Contains(s, "..") && !strings.HasSuffix(s, ".")
+}
+
 func route(s string) (netip.Prefix, error) {
 	p, err := address(s)
 	return p.Masked(), err
@@ -263,6 +281,7 @@ type Server struct {
 	Addresses  []netip.Prefix
 	Routes     []netip.Prefix
 	DNS        []netip.Addr
+	DNSDomains []string // the clients ask DNS only for names in these, empty for all
 	MTU        int
 	Lifetime   time.Duration
 	KeyRenewal time.Duration // interval of the ML-KEM exchange in a session
@@ -395,6 +414,7 @@ func ParseServerWithLocal(data, local []byte) (*Server, error) {
 				"address":    list(&c.Addresses, address),
 				"routes":     list(&c.Routes, route),
 				"dns":        list(&c.DNS, netip.ParseAddr),
+				"dnsdomains": list(&c.DNSDomains, parseDomain),
 				"mtu": func(s string) error {
 					n, err := strconv.Atoi(s)
 					if err != nil || n < 576 || n > 9000 {
@@ -1007,6 +1027,9 @@ type Profile struct {
 	Routes []netip.Prefix
 	DNS    []netip.Addr
 	NoDNS  bool // keep the DNS servers of the computer
+	// DNSDomains limits the DNS servers of the VPN to names in these domains.
+	DNSDomains   []string
+	NoDNSDomains bool // ask them for all names
 
 	// LocalNetwork allows the local network beside a full tunnel on Windows.
 	// The other systems never block it.
@@ -1097,6 +1120,12 @@ func parseProfile(data []byte, old *Profile) (*Profile, []string, error) {
 			}
 			return list(&p.DNS, netip.ParseAddr)(s)
 		},
+		"dnsdomains": func(s string) error {
+			if p.NoDNSDomains = strings.EqualFold(s, "all"); p.NoDNSDomains {
+				return nil
+			}
+			return list(&p.DNSDomains, parseDomain)(s)
+		},
 		"endpoint": endpoint(&p.Endpoint),
 	})
 	if err != nil {
@@ -1110,10 +1139,11 @@ func (p *Profile) Format() []byte {
 }
 
 // profileComments are the comments in English and German.
-var profileComments = map[bool]struct{ secret, server, fallback, local, metric string }{
+var profileComments = map[bool]struct{ secret, server, domains, fallback, local, metric string }{
 	false: {
 		"# Keep this file secret.",
 		`# These replace the values from the server. "DNS = none" keeps the DNS servers of this computer.`,
+		`# Only names in these domains go to the DNS servers of the VPN. "all" sends every name there.`,
 		`# For networks that block the VPN. It comes from the server, "off" disables it.`,
 		"# Windows: Devices with private addresses stay reachable beside the tunnel.",
 		"# Windows: Networks with a smaller number come first, for example for DNS.",
@@ -1121,6 +1151,7 @@ var profileComments = map[bool]struct{ secret, server, fallback, local, metric s
 	true: {
 		"# Diese Datei geheim halten.",
 		`# Diese Werte ersetzen die vom Server. "DNS = none" behält die DNS-Server dieses Computers.`,
+		`# Nur Namen aus diesen Domains gehen an die DNS-Server des VPN. "all" schickt alle dorthin.`,
 		`# Für Netze, die das VPN blockieren. Der Wert kommt vom Server, "off" schaltet es ab.`,
 		"# Windows: Geräte mit privaten Adressen bleiben neben dem Tunnel erreichbar.",
 		"# Windows: Netze mit einer kleineren Zahl haben Vorrang, zum Beispiel bei DNS.",
@@ -1144,6 +1175,13 @@ func (p *Profile) format(secret func(wgtypes.Key) string) []byte {
 		dns = "DNS = none"
 	} else if len(p.DNS) > 0 {
 		dns = "DNS = " + join(p.DNS)
+	}
+	domains := strings.Join(p.DNSDomains, ", ")
+	if p.NoDNSDomains {
+		domains = "all"
+	}
+	if domains != "" {
+		domains = "\n" + profileComments[p.German].domains + "\nDNSDomains = " + domains + "\n"
 	}
 	fallback := ""
 	if p.NoFallback {
@@ -1177,7 +1215,7 @@ Endpoint = %s
 %s
 %s
 %s
-%s%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, fallback, local, metric)
+%s%s%s%s`, p.Name, secret(p.PrivateKey), secret(p.PresharedKey), p.ServerKey, p.Endpoint, profileComments[p.German].server, routes, dns, domains, fallback, local, metric)
 }
 
 var (

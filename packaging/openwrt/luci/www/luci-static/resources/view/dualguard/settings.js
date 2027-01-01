@@ -49,6 +49,10 @@ return view.extend({
 		o = s.taboption('general', form.DynamicList, 'dns', _('DNS servers for the clients'), _('The address of the router in the VPN is right for the DNS server of the router. If this is empty, the clients keep their own.'));
 		o.datatype = 'ipaddr("nomask")';
 
+		o = s.taboption('general', form.DynamicList, 'dns_domain', _('Domains for these DNS servers'), _('The clients ask these DNS servers only for names in these domains, and their own ones for the others. If this is empty, or if all traffic goes through the VPN, they ask them for everything.'));
+		o.datatype = 'hostname';
+		o.placeholder = 'corp.example.com';
+
 		o = s.taboption('general', form.Value, 'session_lifetime', _('Length of a session'), _('After this time, the users have to log in again.'));
 		o.placeholder = '12h';
 		o.validate = duration;

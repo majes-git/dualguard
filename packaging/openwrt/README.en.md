@@ -63,7 +63,7 @@ From then on, the router logs in by itself, also after a reboot and after the en
 - **ESP32-C3:** Such a board is a cheap replacement, and the page “ESP32-C3” writes the firmware. The [description of the firmware](../../firmware/esp32c3/README.en.md) has more about it.
 - **Unplugging:** A running session continues without the key until it expires. There is no new one until the key is back.
 - **Network behind the router:** At first, the zone `vpn` lets `lan` into the VPN. The server only knows the address of the router, so the traffic gets NAT, and nobody in the VPN reaches the router or its network. If there is another zone with this name already, it is called `dgclient`.
-- **DNS:** If all traffic goes through the VPN, the router asks the DNS servers of the VPN. Otherwise it asks them only for the domains in the settings.
+- **DNS:** If all traffic goes through the VPN, the router asks the DNS servers of the VPN. Otherwise it asks them only for the domains in the settings and those in `DNSDomains` of the server.
 
 Without LuCI:
 

@@ -172,7 +172,8 @@ struct ProfilesView: View {
             bytes.countStyle = .binary
             add(tr("Last handshake", "Letzter Handshake"), s.lastHandshake.map(agoText) ?? tr("none yet", "noch keiner"))
             add(tr("Address", "Adresse"), s.addresses?.joined(separator: ", "))
-            add(tr("DNS servers", "DNS-Server"), s.dns?.isEmpty == false ? s.dns?.joined(separator: ", ") : tr("those of this Mac", "die dieses Macs"))
+            let only = s.dnsDomains.map { tr(", only for ", ", nur für ") + $0.joined(separator: ", ") } ?? ""
+            add(tr("DNS servers", "DNS-Server"), s.dns?.isEmpty == false ? (s.dns ?? []).joined(separator: ", ") + only : tr("those of this Mac", "die dieses Macs"))
             add(tr("Routes", "Netze"), s.routes?.joined(separator: ", "))
             add(tr("Key exchange", "Schlüsseltausch"), s.keyExchange)
             add(tr("Transfer", "Übertragen"), "↓ \(bytes.string(fromByteCount: Int64(clamping: s.rx)))   ↑ \(bytes.string(fromByteCount: Int64(clamping: s.tx)))")

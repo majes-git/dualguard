@@ -89,6 +89,7 @@ Unter `advanced`:
 | `tenant-mapping` | | [Tenants für einzelne Netze der Benutzer](#tenants-pro-abteilung) |
 | `additional-route` | | Weitere Netze, die die Clients durch das VPN erreichen. `0.0.0.0/0` leitet den gesamten Verkehr hinein |
 | `dns-server` | | DNS-Server für die Clients |
+| `dns-domain` | | [Nur Namen aus diesen Domains](../README.md#dns-nur-für-bestimmte-domains) gehen an `dns-server`. Ohne Eintrag oder bei vollem Tunnel gehen alle dorthin |
 | `api-access` | | Tenants, die die REST-API erreichen dürfen. Ohne Eintrag erreicht sie niemand |
 | `issuer` | `VPN` | Name in der Authenticator-App |
 | `mtu` | `1420` | MTU des VPN |

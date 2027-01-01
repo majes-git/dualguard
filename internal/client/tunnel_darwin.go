@@ -156,14 +156,20 @@ func newTunnel(c *tunnelConfig) (_ tunnel, err error) {
 	return t, nil
 }
 
-// setDNS makes the servers answer all queries, like the WireGuard app does.
+// setDNS makes the servers answer all queries, like the WireGuard app does, or
+// only those for splitDNS.
 func setDNS(c *tunnelConfig) error {
 	search := ""
 	if len(c.SearchDomains) > 0 {
 		search = "\nd.add SearchDomains * " + strings.Join(c.SearchDomains, " ")
 	}
+	// Without the last setting, macOS also completes short names with the domains.
+	match := `""`
+	if domains := c.splitDNS(); len(domains) > 0 {
+		match = strings.Join(domains, " ") + "\nd.add SupplementalMatchDomainsNoSearch # 1"
+	}
 	return run("d.init\nd.add ServerAddresses * "+strings.Join(texts(c.DNS), " ")+search+
-		"\nd.add SupplementalMatchDomains * \"\"\nd.add SupplementalMatchOrder # 1\nset "+dnsKey+"\n", "scutil")
+		"\nd.add SupplementalMatchDomains * "+match+"\nd.add SupplementalMatchOrder # 1\nset "+dnsKey+"\n", "scutil")
 }
 
 // updateServerRoutes makes sure that the encrypted packets do not go into the

@@ -142,6 +142,7 @@ func parseWireGuard(sections []*section, old *Profile) (*Profile, []string, erro
 					}
 					return nil
 				},
+				"dnsdomains":   list(&p.DNSDomains, parseDomain),
 				"localnetwork": yesNo(&p.LocalNetwork),
 				"metric":       metric(&p.Metric),
 			})
@@ -207,7 +208,7 @@ func (p *Profile) presharedKeyOf(peer wgtypes.Key) (wgtypes.Key, bool) {
 }
 
 // format writes a configuration that wg-quick understands except for Name,
-// LocalNetwork and Metric.
+// DNSDomains, LocalNetwork and Metric.
 func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
 	var b strings.Builder
 	line := func(present bool, name string, value any) {
@@ -221,6 +222,10 @@ func (w *WireGuard) format(p *Profile, secret func(wgtypes.Key) string) []byte {
 	line(true, "Address", join(w.Addresses))
 	dns := append(texts(w.DNS), w.SearchDomains...)
 	line(len(dns) > 0, "DNS", strings.Join(dns, ", "))
+	if len(p.DNSDomains) > 0 {
+		b.WriteString("# Only names in these domains go to the DNS servers above.\n")
+		line(true, "DNSDomains", strings.Join(p.DNSDomains, ", "))
+	}
 	line(w.MTU != 0, "MTU", w.MTU)
 	line(w.ListenPort != 0, "ListenPort", w.ListenPort)
 	if p.LocalNetwork {

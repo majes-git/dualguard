@@ -1,6 +1,7 @@
 // Command server is a VPN server for tests on one computer. It needs no
 // privileges, because its side of the tunnel is a network stack in this
-// process with a web server on the addresses in the configuration. With -code it prints the current
+// process with a web server on the addresses in the configuration. There it also answers
+// every DNS query for an IPv4 address with 10.99.0.77 and logs the name. With -code it prints the current
 // code for a configuration instead. With WebURL in the configuration it serves
 // passkeys without TLS and prints a link that adds one for the first user. With
 // Fallback it offers the VPN over TLS instead. With
@@ -85,6 +86,7 @@ func main() {
 	check(err)
 	go s.ServeTunnel(service)
 	go kick(s, n, c.Users[0].Name, *config+".kick")
+	go serveDNS(n)
 	serveWeb(n)
 }
 
@@ -133,6 +135,38 @@ Endpoint = %s:%d
 AllowedIPs = 0.0.0.0/0
 `, client, server.PublicKey(), psk, endpoint, port), 0o600))
 	serveWeb(n)
+}
+
+func serveDNS(n *wg.Netstack) {
+	c, err := n.ListenPacket(53)
+	check(err)
+	buf := make([]byte, 1500)
+	for {
+		size, from, err := c.ReadFrom(buf)
+		check(err)
+		query := buf[:size]
+		if len(query) < 17 || query[5] != 1 {
+			continue
+		}
+		var name []string
+		pos := 12
+		for pos < size && query[pos] != 0 && pos+1+int(query[pos]) < size {
+			name = append(name, string(query[pos+1:pos+1+int(query[pos])]))
+			pos += 1 + int(query[pos])
+		}
+		if pos+5 > size {
+			continue
+		}
+		kind := int(query[pos+1])<<8 | int(query[pos+2])
+		log.Printf("dns: %s type %d", strings.ToLower(strings.Join(name, ".")), kind)
+		answer := append([]byte(nil), query[:pos+5]...) // without EDNS
+		copy(answer[2:], []byte{0x85, 0x80, 0, 1, 0, 0, 0, 0, 0, 0})
+		if kind == 1 {
+			answer[7] = 1
+			answer = append(answer, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 10, 99, 0, 77)
+		}
+		c.WriteTo(answer, from)
+	}
 }
 
 func serveWeb(n *wg.Netstack) {

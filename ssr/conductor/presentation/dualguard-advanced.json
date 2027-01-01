@@ -100,6 +100,23 @@
       ]
     },
     {
+      "id": "dualguard.dns-domain",
+      "title": null,
+      "type": "list-table",
+      "fields": [
+        {
+          "id": "authority.router.dualguard.advanced.dns-domain",
+          "label": "Domains for These DNS Servers",
+          "columnLabels": [
+            {
+              "id": "dns-domain",
+              "label": "Domain"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "dualguard.forbidden-factor",
       "title": null,
       "type": "list-table",
