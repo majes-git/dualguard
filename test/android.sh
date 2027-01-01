@@ -231,6 +231,7 @@ shot connected
 step "the end of the session: a notification, and the network stays closed"
 server b kick phone-s >/dev/null
 logged "login required phone-s: the administrator has ended the session"
+for _ in {1..10}; do notified && break; sleep 1; done # the line in the log comes first
 notified || fail "no notification"
 [[ $(web 10.2.0.53) != "b sees"* ]] || fail "the network is open without a session"
 expect "a sees 10.99.0.2" web 10.1.0.53
