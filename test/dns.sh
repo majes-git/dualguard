@@ -24,7 +24,7 @@ cleanup() {
 	fi
 	"$client" down || true
 	"$client" remove dns 2>/dev/null || true
-	[[ $system != Windows ]] || powershell -c "Remove-Item -Recurse -ErrorAction Ignore '$policy\\{dualguard-test}'" || true
+	[[ $system != Windows ]] || powershell -c "Remove-Item -Recurse -ErrorAction Ignore '$policy'" || true
 	kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
 	rm -rf "$tmp"
 	exit $status
@@ -90,7 +90,7 @@ if [[ $system == Windows ]]; then
 	echo "== a service that was killed leaves no rules"
 	count() { powershell -c "@(Get-ChildItem -ErrorAction Ignore '$rules' | ? PSChildName -like '{D6A1D6C7*').Count" | tr -d '\r'; }
 	[[ $(count) == 1 ]] || fail "$(count) rules instead of one"
-	powershell -c 'Stop-Process -Force (Get-CimInstance Win32_Service -Filter "Name=\"dualguard\"").ProcessId'
+	powershell -c 'Stop-Process -Force (Get-CimInstance Win32_Service | ? Name -eq dualguard).ProcessId'
 	for i in {1..20}; do [[ $(count) == 0 ]] && break; sleep 1; done
 	[[ $(count) == 0 ]] || fail "the rule is still there"
 else

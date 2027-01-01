@@ -24,9 +24,10 @@ const (
 var flushDNS = windows.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResolverCache")
 
 // policyHasDNSRules reports whether Windows only uses the rules of a group policy.
+// The key is enough for that, even without any rules.
 func policyHasDNSRules() bool {
-	rules, err := subKeys(dnsPolicyRules)
-	return err == nil && len(rules) > 0
+	_, err := subKeys(dnsPolicyRules)
+	return err == nil
 }
 
 func subKeys(path string) ([]string, error) {
