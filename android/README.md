@@ -5,6 +5,7 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 - **Hinzufügen:** QR-Code mit der Kamera scannen, eine Datei oder ein Bild des QR-Codes öffnen oder den Text einfügen. Das gilt für Einmal-Codes, `.dgconf` und die `.conf` von WireGuard.
 - **Strong:** Die App fragt beim Verbinden nach dem Code aus der Authenticator-App. Endet die Sitzung, kommt eine Benachrichtigung. Bis zur neuen Anmeldung bleiben die Netze dahinter gesperrt, andere Tunnel laufen weiter.
 - **Fingerabdruck oder Gesicht:** Ersetzt auf Wunsch den Code. Auf der Seite des verbundenen Profils einschalten und mit einem neuen Code bestätigen. Abbrechen, zu viele Versuche oder geänderte Fingerabdrücke führen zurück zum Code.
+- **Passkey:** „Passkey verwenden“ in der Frage nach dem Code öffnet die Seite des Servers im Browser. Nach der Bestätigung kommt die App von selbst zurück und verbindet sich. Auf der Seite des verbundenen Profils lässt sich ein Passkey hinzufügen.
 - **Basic ohne Login-Port:** Die App speichert die Einstellungen vom Server und verbindet sich beim nächsten Mal sofort damit, auch wenn der Login-Port gerade nicht antwortet. Danach und einmal am Tag fragt sie nach neuen und übernimmt sie in die laufende Verbindung.
 - **Mehrere Tunnel:** Wollen zwei Tunnel genau dasselbe Netz oder dieselbe DNS-Domain, verbindet sich der zweite nicht, und die Meldung nennt beide. Sonst gewinnt der genauere Eintrag.
 - **On-Demand:** Profile für WireGuard und Basic verbinden sich auf Wunsch von selbst, getrennt einstellbar für mobile Daten und WLANs: in allen, in allen außer den genannten oder nur in den genannten. Das gilt pro Profil und auch nach einem Neustart.
@@ -35,6 +36,11 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 - Der Server kennt diese Schlüssel als `android_biometrics` und kann sie mit `Forbid2FA` verbieten. Er prüft nicht, ob der Schlüssel wirklich in Hardware liegt.
 - Wer den Schalter ausschaltet oder das Profil entfernt, löscht den Schlüssel auf dem Smartphone. Der unbrauchbare öffentliche Teil bleibt am Server, bis ihn der Administrator mit `dualguard-server user biometrics NAME --remove ID` entfernt.
 
+## Passkey
+
+- Die Seite öffnet sich als Tab über der App. Der Browser meldet die Bestätigung an einen Port auf dem Smartphone, den nur die App kennt, wie bei den Programmen für macOS, Windows und Linux. Am Server ändert sich nichts.
+- Solange die App wartet, läuft ihr Dienst mit einer stillen Benachrichtigung. Sonst könnte Android sie anhalten, und der Browser käme nicht zurück. Wer den Tab schließt, landet wieder bei der Frage nach dem Code.
+
 ## Bauen und testen
 
 ```sh
@@ -46,7 +52,7 @@ test/android.sh android/app/build/outputs/apk/debug/app-debug.apk bin    # mit l
 
 ## Was noch fehlt
 
-- Passkey und YubiKey als zweiter Faktor
+- YubiKey als zweiter Faktor in der App. Über die Passkey-Seite im Browser geht er, soweit der Browser ihn unterstützt
 - Signatur und Verteilung über Google Play oder als APK
 
 Ist in Android unter „Privates DNS“ ein fester Anbieter eingetragen, können Namen aus dem VPN fehlen. Das ist nicht getestet.

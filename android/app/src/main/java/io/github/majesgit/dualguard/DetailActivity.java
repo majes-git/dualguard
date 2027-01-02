@@ -1,6 +1,7 @@
 package io.github.majesgit.dualguard;
 
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.format.DateUtils;
@@ -174,6 +175,32 @@ public class DetailActivity extends TunnelActivity {
         addFingerprint(null);
     }
 
+    void addPasskey() {
+        addPasskey(null);
+    }
+
+    private void addPasskey(String problem) {
+        askForCode(getString(R.string.passkey_add), R.string.finger_new_code, R.string.proceed, problem, code -> new Thread(() -> {
+            String error = null;
+            try {
+                Browser.open(this, TunnelService.passkeyPage(name, code));
+            } catch (ActivityNotFoundException e) {
+                error = getString(R.string.no_browser);
+            } catch (Exception e) {
+                Log.e("DualGuard", "passkey", e);
+                error = TunnelService.translate(e.getMessage());
+            }
+            String why = error;
+            if (why != null) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) {
+                        addPasskey(why);
+                    }
+                });
+            }
+        }).start(), null);
+    }
+
     private void addFingerprint(String problem) {
         askForCode(getString(R.string.finger), R.string.finger_new_code, R.string.finger_add, problem, code -> {
             adding = true;
@@ -200,7 +227,7 @@ public class DetailActivity extends TunnelActivity {
                     refreshNow();
                 });
             }).start();
-        });
+        }, null);
     }
 
     private String time(long seconds) {

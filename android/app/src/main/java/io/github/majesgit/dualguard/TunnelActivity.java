@@ -3,6 +3,7 @@ package io.github.majesgit.dualguard;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.VpnService;
@@ -27,6 +28,7 @@ import java.util.function.Consumer;
 
 import io.github.majesgit.dualguard.core.mobile.Login;
 import io.github.majesgit.dualguard.core.mobile.Mobile;
+import io.github.majesgit.dualguard.core.mobile.Passkey;
 
 /** A page that shows tunnels and can connect them. */
 abstract class TunnelActivity extends Activity {
@@ -39,6 +41,7 @@ abstract class TunnelActivity extends Activity {
     private String wanted; // until the user has allowed the VPN
     private String asked; // the profile for which this page has sent a code
     private AlertDialog dialog;
+    private volatile boolean inFront;
     private final CancellationSignal leaving = new CancellationSignal();
 
     /** Shows the current state. */
@@ -127,7 +130,7 @@ abstract class TunnelActivity extends Activity {
                 @Override
                 public void signed(byte[] signature) {
                     asked = name;
-                    TunnelService.connect(TunnelActivity.this, name, login, signature);
+                    TunnelService.connect(TunnelActivity.this, name, (vpn, profile) -> vpn.connectSigned(profile, login, signature));
                 }
 
                 @Override
@@ -163,10 +166,55 @@ abstract class TunnelActivity extends Activity {
     }
 
     private void askForCode(String name, String error) {
-        askForCode(getString(R.string.code_title, name), R.string.code_text, R.string.login_again, error, code -> login(name, code));
+        askForCode(getString(R.string.code_title, name), R.string.code_text, R.string.login_again, error, code -> login(name, code),
+                () -> usePasskey(name));
     }
 
-    void askForCode(String title, int text, int button, String error, Consumer<String> then) {
+    /** The server confirms the login on a page in the browser. */
+    private void usePasskey(String name) {
+        TunnelService.prepares(name, true);
+        new Thread(() -> {
+            String error = null;
+            boolean opened = false, canceled = false;
+            try {
+                Passkey passkey = Mobile.startPasskey(profiles.read(name));
+                opened = true;
+                TunnelService.waitsFor(this, passkey);
+                Browser.open(this, passkey.getURL());
+                if (passkey.await()) {
+                    asked = name;
+                    TunnelService.connect(this, name, (vpn, profile) -> vpn.connectPasskey(profile, passkey));
+                } else {
+                    canceled = true;
+                    TunnelService.prepares(name, false);
+                }
+            } catch (Exception e) {
+                Log.e("DualGuard", "connecting " + name, e);
+                error = e instanceof ActivityNotFoundException ? getString(R.string.no_browser) : TunnelService.translate(e.getMessage());
+                TunnelService.cancelBrowser(TunnelService.browser());
+                TunnelService.prepares(name, false);
+            }
+            if (opened) {
+                TunnelService.waitsFor(this, null);
+            }
+            String why = error;
+            boolean away = opened, again = canceled || error != null;
+            runOnUiThread(() -> {
+                if (isDestroyed()) {
+                    return;
+                }
+                if (away && !inFront) {
+                    Browser.close(this);
+                }
+                if (again) {
+                    askForCode(name, why);
+                }
+            });
+        }).start();
+    }
+
+    /** passkey is null if there is no other way. */
+    void askForCode(String title, int text, int button, String error, Consumer<String> then, Runnable passkey) {
         if (dialog != null && dialog.isShowing()) {
             return;
         }
@@ -185,9 +233,13 @@ abstract class TunnelActivity extends Activity {
             TextView problem = Ui.text(this, MainActivity.sentence(error), 14, R.color.bad);
             box.addView(problem, Ui.wide(this, 4));
         }
-        dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(box)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(button, (d, which) -> then.accept(code.getText().toString())).create();
+                .setPositiveButton(button, (d, which) -> then.accept(code.getText().toString()));
+        if (passkey != null) {
+            builder.setNeutralButton(R.string.passkey_use, (d, which) -> passkey.run());
+        }
+        dialog = builder.create();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
         code.requestFocus();
@@ -262,12 +314,18 @@ abstract class TunnelActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        inFront = true;
+        Passkey passkey = TunnelService.browser();
+        if (passkey != null) { // the answer may be on its way
+            handler.postDelayed(() -> TunnelService.cancelBrowser(passkey), 1500);
+        }
         TunnelService.watch(this::refreshNow);
         tick.run(); // before the page appears
     }
 
     @Override
     protected void onPause() {
+        inFront = false;
         handler.removeCallbacks(tick);
         TunnelService.watch(null);
         super.onPause();

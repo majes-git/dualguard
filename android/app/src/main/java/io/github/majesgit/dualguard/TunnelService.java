@@ -32,10 +32,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.majesgit.dualguard.core.mobile.Listener;
-import io.github.majesgit.dualguard.core.mobile.Login;
 import io.github.majesgit.dualguard.core.mobile.Mobile;
 import io.github.majesgit.dualguard.core.mobile.OnDemand;
 import io.github.majesgit.dualguard.core.mobile.Order;
+import io.github.majesgit.dualguard.core.mobile.Passkey;
 import io.github.majesgit.dualguard.core.mobile.Settings;
 import io.github.majesgit.dualguard.core.mobile.VPN;
 
@@ -55,7 +55,8 @@ public class TunnelService extends VpnService implements Listener {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Map<String, Boolean> busy = new ConcurrentHashMap<>();
     private static final Map<String, String> errors = new ConcurrentHashMap<>();
-    private static final Map<String, Signed> signed = new ConcurrentHashMap<>();
+    private static final Map<String, Login> logins = new ConcurrentHashMap<>();
+    private static volatile Passkey browser; // the login that waits for the browser, or null
     private static final OnDemand onDemand = new OnDemand();
     private static final AtomicInteger orders = new AtomicInteger(); // of the user, which are not done yet
     private static volatile VPN vpn; // null without a tunnel
@@ -75,12 +76,13 @@ public class TunnelService extends VpnService implements Listener {
         send(context, CONNECT, name, code);
     }
 
-    private record Signed(Login login, byte[] signature) {
+    /** A login with something else than a code. Returns what VPN.connect does. */
+    interface Login {
+        String connect(VPN vpn, String profile) throws Exception;
     }
 
-    /** With a signature instead of a code. */
-    static void connect(Context context, String name, Login login, byte[] signature) {
-        signed.put(name, new Signed(login, signature));
+    static void connect(Context context, String name, Login login) {
+        logins.put(name, login);
         send(context, CONNECT, name, "");
     }
 
@@ -92,6 +94,35 @@ public class TunnelService extends VpnService implements Listener {
         }
         current.register(name, code, key, Build.MANUFACTURER + " " + Build.MODEL);
         Log.i(TAG, "added a fingerprint for " + name);
+    }
+
+    /** Waits for the server and returns the page that adds a passkey. */
+    static String passkeyPage(String name, String code) throws Exception {
+        VPN current = vpn;
+        if (current == null) {
+            throw new IllegalStateException(name + " is not connected");
+        }
+        return current.passkeyPage(name, code);
+    }
+
+    /**
+     * Keeps the app awake while the browser is in front. Otherwise Android could stop it, and the
+     * browser would not reach it. null means that this is over.
+     */
+    static void waitsFor(Context context, Passkey passkey) {
+        browser = passkey;
+        context.startService(new Intent(context, TunnelService.class));
+    }
+
+    /** For a user who comes back from the browser without a login. */
+    static void cancelBrowser(Passkey passkey) {
+        if (passkey != null && passkey == browser) {
+            passkey.cancel();
+        }
+    }
+
+    static Passkey browser() {
+        return browser;
     }
 
     /** While the app gets ready to log in, before connect. */
@@ -296,7 +327,7 @@ public class TunnelService extends VpnService implements Listener {
     }
 
     private static boolean watches() {
-        return onDemand.active() && !taken;
+        return onDemand.active() && !taken || browser != null;
     }
 
     /** What ran before the restart. Profiles with a code need the user. */
@@ -326,7 +357,7 @@ public class TunnelService extends VpnService implements Listener {
         Set<String> running = new TreeSet<>(status().keySet());
         Notification n = new Notification.Builder(this, WATCH)
                 .setSmallIcon(R.drawable.icon).setColor(getColor(R.color.accent)).setOngoing(true).setShowWhen(false)
-                .setContentTitle(getString(R.string.watching))
+                .setContentTitle(getString(browser != null ? R.string.passkey_waits : R.string.watching))
                 .setContentText(running.isEmpty() ? getString(R.string.state_off)
                         : getString(R.string.watching_connected, String.join(", ", running)))
                 .setContentIntent(openApp()).build();
@@ -386,9 +417,9 @@ public class TunnelService extends VpnService implements Listener {
             }
             if (connect) {
                 Profiles profiles = new Profiles(this);
-                Signed s = signed.remove(name);
-                String updated = s == null && code.isEmpty() ? vpn.connectStored(profiles.read(name), profiles.settings(name))
-                        : s == null ? vpn.connect(profiles.read(name), code) : vpn.connectSigned(profiles.read(name), s.login, s.signature);
+                Login login = logins.remove(name);
+                String updated = login == null && code.isEmpty() ? vpn.connectStored(profiles.read(name), profiles.settings(name))
+                        : login == null ? vpn.connect(profiles.read(name), code) : login.connect(vpn, profiles.read(name));
                 if (!updated.isEmpty()) {
                     profiles.write(name, updated);
                 }

@@ -264,6 +264,44 @@ func noSession(err error) bool {
 	return errors.As(err, &refused) && refused.Code == proto.ErrNoSession
 }
 
+// CanAddPasskey reports whether PasskeyPage works.
+func (e *External) CanAddPasskey() bool { return e.session != nil && e.session.Session.Register }
+
+// PasskeyPage returns the address of a page that adds a passkey. It needs a code that was
+// not used yet.
+func (e *External) PasskeyPage(ctx context.Context, code string) (string, error) {
+	if e.session == nil {
+		return "", errors.New("this profile has no second factor")
+	}
+	return e.session.Register(ctx, code)
+}
+
+// BrowserLogin is a login with a passkey on a page of the server.
+type BrowserLogin struct {
+	URL   string // the page to open
+	login *browserLogin
+}
+
+// StartBrowserLogin waits for the browser from now on, see Wait.
+func StartBrowserLogin(ctx context.Context, p *conf.Profile) (*BrowserLogin, error) {
+	b, err := startBrowserLogin(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return &BrowserLogin{b.url, b}, nil
+}
+
+// Wait returns what Prepare needs as soon as the user has confirmed the login.
+func (b *BrowserLogin) Wait(ctx context.Context) (Credential, error) {
+	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
+	defer cancel()
+	proof, err := b.login.wait(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = errors.New("the login in the browser took too long")
+	}
+	return Credential{Proof: proof}, err
+}
+
 // CanRegister reports whether the user can add a key of this kind, see package biometric.
 func (e *External) CanRegister(kind string) bool {
 	return e.session != nil && slices.Contains(e.session.Biometrics, kind)

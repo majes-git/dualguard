@@ -1,7 +1,7 @@
 name: android
 on:
   pull_request:
-    paths: [android/**, mobile/**, internal/**, test/android.*, .github/workflows/android.yml]
+    paths: [android/**, mobile/**, internal/**, test/android*, .github/workflows/android.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,7 +57,9 @@ jobs:
           nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back emulated >/tmp/emulator.log 2>&1 &
           adb=$ANDROID_HOME/platform-tools/adb
           timeout 300 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { cat /tmp/emulator.log; exit 1; }
-      - run: chmod +x server/dualguard-server && test/android.sh dualguard-android/app-debug.apk server shots
+      - run: npm install --no-save --prefix /tmp/node playwright-core
+      - env: { NODE_PATH: /tmp/node/node_modules }
+        run: chmod +x server/dualguard-server && CHROME=$(which google-chrome) test/android.sh dualguard-android/app-debug.apk server shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
