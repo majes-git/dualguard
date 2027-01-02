@@ -122,6 +122,8 @@ var messages = []struct{ english, german string }{
 	{"the administrator has ended the session", "der Administrator hat die Sitzung beendet"},
 	{"client and server versions do not match", "die Versionen von Client und Server passen nicht zusammen"},
 	{"the server refused the request (*)", "der Server hat die Anfrage abgelehnt ($1)"},
+	{"this device is offline, or its network does not know the name", "dieses Gerät ist offline oder sein Netz kennt den Namen nicht"},
+	{"this device is offline, or its network does not know the name: *", "dieses Gerät ist offline oder sein Netz kennt den Namen nicht: $1"},
 	{"the server does not respond", "der Server antwortet nicht"},
 	{"the server does not respond: *", "der Server antwortet nicht: $1"},
 	{"the server does not respond over TLS: *", "der Server antwortet nicht über TLS: $1"},
