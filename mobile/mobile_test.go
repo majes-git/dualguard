@@ -3,6 +3,11 @@ package mobile
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -429,6 +434,24 @@ func TestStrong(t *testing.T) {
 	}
 	wait("login again", func() bool { return strings.Count(states(), " connected") == 2 })
 
+	key2, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, _ := x509.MarshalPKIXPublicKey(&key2.PublicKey)
+	if l, err := StartLogin(a, public); err != nil || !l.Unknown || l.Refused == "" {
+		t.Errorf("login with an unknown key: %+v, %v", l, err)
+	}
+	if text, _ := v.Status(); strings.Count(text, `"can_add_key":true`) != 2 {
+		t.Errorf("the app cannot add a key: %s", text)
+	}
+	if err := v.Register("a", "000000", public, "Phone"); err == nil || err.Error() != "the code is wrong" {
+		t.Errorf("a key with a wrong code: %v", err)
+	}
+	if err := v.Register("a", codeA(), public, "Phone"); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := v.Disconnect("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -439,4 +462,18 @@ func TestStrong(t *testing.T) {
 	if got := states(); got != "b connected" || len(ended) > 0 {
 		t.Errorf("states: %s", got)
 	}
+
+	login, err := StartLogin(a, public)
+	if err != nil || login.Refused != "" {
+		t.Fatalf("login with a key: %+v, %v", login, err)
+	}
+	if _, err := v.ConnectSigned(a, login, []byte("wrong")); err == nil {
+		t.Error("a wrong signature is enough")
+	}
+	hash := sha256.Sum256(login.Message)
+	signature, _ := ecdsa.SignASN1(rand.Reader, key2, hash[:])
+	if _, err := v.ConnectSigned(a, login, signature); err != nil {
+		t.Fatal(err)
+	}
+	wait("login with a key", func() bool { return strings.Count(states(), " connected") == 2 })
 }

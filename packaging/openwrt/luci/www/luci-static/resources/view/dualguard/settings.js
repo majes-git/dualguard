@@ -73,6 +73,7 @@ return view.extend({
 		o.value('passkey', _('Passkeys in the browser'));
 		o.value('touch_id', 'Touch ID');
 		o.value('windows_hello', 'Windows Hello');
+		o.value('android_biometrics', _('Android biometrics'));
 		o.value('security_key', _('Security keys'));
 
 		o = s.taboption('factors', form.Flag, 'require_tpm', _('Windows Hello only with a TPM'), _('The computer must prove that its key is in a TPM.'));

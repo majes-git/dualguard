@@ -50,6 +50,8 @@ const (
 	// WindowsHello keys are usually in the TPM, but Windows can also keep them in
 	// software. So the server wants an Attestation.
 	WindowsHello = conf.WindowsHello
+	// Android keys are in the secure hardware of a phone, which checks a finger or a face.
+	Android = conf.Android
 	// SecurityKey is a FIDO2 key, which works at any computer. It has a PIN or
 	// checks a finger. See package fido.
 	SecurityKey = conf.SecurityKey
@@ -58,7 +60,7 @@ const (
 )
 
 // Kinds are those that the server accepts. The algorithm follows from the key.
-var Kinds = []string{TouchID, WindowsHello, SecurityKey, HardwareKey}
+var Kinds = []string{TouchID, WindowsHello, Android, SecurityKey, HardwareKey}
 
 var (
 	ErrNone      = errors.New("the user has no such key for biometrics")
@@ -448,7 +450,7 @@ func valid(kind string, publicKey []byte) bool {
 	}
 	switch key := key.(type) {
 	case *ecdsa.PublicKey:
-		return key.Curve == elliptic.P256() && (kind == TouchID || kind == SecurityKey || kind == HardwareKey)
+		return key.Curve == elliptic.P256() && (kind == TouchID || kind == Android || kind == SecurityKey || kind == HardwareKey)
 	case *rsa.PublicKey:
 		return key.N.BitLen() >= 2048 && key.N.BitLen() <= 4096 && (kind == WindowsHello || kind == HardwareKey)
 	}

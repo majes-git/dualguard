@@ -20,7 +20,7 @@ final class Profiles {
     private static final String EXTENSION = ".dgconf";
 
     /** What the app shows of a profile. */
-    record Info(String name, String mode, String server) {
+    record Info(String name, String mode, String server, String key) {
         boolean needsCode() {
             return STRONG.equals(mode);
         }
@@ -63,7 +63,7 @@ final class Profiles {
     Info info(String name) {
         try {
             JSONObject o = new JSONObject(Mobile.info(read(name)));
-            return new Info(name, o.getString("mode"), o.getString("server"));
+            return new Info(name, o.getString("mode"), o.getString("server"), o.getString("key"));
         } catch (Exception e) {
             return null;
         }

@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.text.format.DateUtils;
 import android.text.format.Formatter;
+import android.util.Log;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -26,6 +27,8 @@ public class DetailActivity extends TunnelActivity {
     private TextView state, error, onlyOff;
     private View dot;
     private OnDemandCard onDemand; // null if a login needs the user
+    private FingerprintCard fingerprint; // null if not
+    private boolean adding; // a fingerprint
     private Button toggle, login, rename, remove;
 
     @Override
@@ -71,6 +74,9 @@ public class DetailActivity extends TunnelActivity {
         if (!info.needsCode()) {
             onDemand = new OnDemandCard(this, name);
             all.addView(onDemand.card, Ui.wide(this, 12));
+        } else {
+            fingerprint = new FingerprintCard(this);
+            all.addView(fingerprint.card, Ui.wide(this, 12));
         }
 
         LinearLayout details = Ui.card(this);
@@ -132,6 +138,9 @@ public class DetailActivity extends TunnelActivity {
         if (onDemand != null) {
             onDemand.refresh();
         }
+        if (fingerprint != null) {
+            fingerprint.refresh(s, busy != null);
+        }
         boolean off = s == null && busy == null;
         for (Button b : new Button[]{rename, remove}) {
             b.setEnabled(off);
@@ -151,6 +160,47 @@ public class DetailActivity extends TunnelActivity {
         show(R.string.field_routes, s == null ? "" : s.routes());
         show(R.string.field_dns, s == null ? "" : s.dns());
         show(R.string.field_domains, s == null || s.dns().isEmpty() ? "" : s.domains().isEmpty() ? getString(R.string.all_names) : s.domains());
+    }
+
+    Profiles.Info info() {
+        return info;
+    }
+
+    boolean addsFingerprint() {
+        return adding;
+    }
+
+    void addFingerprint() {
+        addFingerprint(null);
+    }
+
+    private void addFingerprint(String problem) {
+        askForCode(getString(R.string.finger), R.string.finger_new_code, R.string.finger_add, problem, code -> {
+            adding = true;
+            refreshNow();
+            Profiles.Info profile = info;
+            new Thread(() -> {
+                String error = null;
+                try {
+                    TunnelService.addKey(profile.name(), code, Fingerprint.create(profile));
+                } catch (Exception e) {
+                    Log.e("DualGuard", "fingerprint", e);
+                    Fingerprint.remove(profile);
+                    error = TunnelService.translate(e.getMessage());
+                }
+                String why = error;
+                runOnUiThread(() -> {
+                    adding = false;
+                    if (isDestroyed()) {
+                        return;
+                    }
+                    if (why != null) {
+                        addFingerprint(why);
+                    }
+                    refreshNow();
+                });
+            }).start();
+        });
     }
 
     private String time(long seconds) {
@@ -233,6 +283,7 @@ public class DetailActivity extends TunnelActivity {
                     }
                     TunnelService.applyRules(this);
                     TunnelService.forgetError(name);
+                    Fingerprint.remove(info);
                     profiles.remove(name);
                     finish();
                 }).show();

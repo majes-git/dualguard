@@ -11,7 +11,7 @@ import java.util.Map;
 
 /** The state of one tunnel. The fields are those of status in Go. */
 record Status(String state, String reason, long handshake, long expires, long received, long sent,
-              boolean tls, String servers, String addresses, String routes, String dns, String domains) {
+              boolean tls, String servers, String addresses, String routes, String dns, String domains, boolean canAddKey) {
     static final String CONNECTING = "connecting", CONNECTED = "connected", INTERRUPTED = "interrupted", LOGIN = "login";
 
     static Map<String, Status> parse(String json) {
@@ -23,7 +23,7 @@ record Status(String state, String reason, long handshake, long expires, long re
                 all.put(o.getString("name"), new Status(o.getString("state"), o.optString("reason"),
                         o.getLong("handshake"), o.getLong("expires"), o.getLong("received"), o.getLong("sent"),
                         o.getBoolean("tls"), lines(o, "servers"), lines(o, "addresses"), lines(o, "routes"),
-                        lines(o, "dns"), lines(o, "domains")));
+                        lines(o, "dns"), lines(o, "domains"), o.getBoolean("can_add_key")));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e);

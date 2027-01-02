@@ -12,6 +12,7 @@ const factors = [
 	[ 'passkey', _('Passkeys in the browser') ],
 	[ 'touch_id', 'Touch ID' ],
 	[ 'windows_hello', 'Windows Hello' ],
+	[ 'android_biometrics', _('Android biometrics') ],
 	[ 'security_key', _('Security keys') ],
 	[ 'hardware_key', _('Hardware keys without a touch') ]
 ];
@@ -227,7 +228,7 @@ function rules(u) {
 }
 
 function secondFactors(u) {
-	const kinds = { touch_id: 'Touch ID', windows_hello: 'Windows Hello', security_key: _('Security key'), hardware_key: _('Hardware key') };
+	const kinds = { touch_id: 'Touch ID', windows_hello: 'Windows Hello', android_biometrics: _('Android biometrics'), security_key: _('Security key'), hardware_key: _('Hardware key') };
 	const rows = [];
 	rows.push(row(_('Authenticator app'), u.totp ? [
 		button(_('Show QR code'), '', () => request('GET', userPath(u.name, '/profile?language=' + language))

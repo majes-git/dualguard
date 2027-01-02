@@ -724,7 +724,7 @@ func TestForbiddenFactors(t *testing.T) {
 
 	reload(nil, nil, nil)
 	login = must(client.StartBiometricLogin(ctx, &e.profile, public))
-	reload([]string{conf.WindowsHello}, []string{conf.SecurityKey}, nil)
+	reload([]string{conf.WindowsHello, conf.Android}, []string{conf.SecurityKey}, nil)
 	next, err := client.Login(ctx, &e.profile, client.Credential{Biometric: login, Signature: sign(login.Message)})
 	if err != nil {
 		t.Fatal(err)

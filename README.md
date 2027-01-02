@@ -249,7 +249,7 @@ Allow2FA = passkey
 Forbid2FA = security_key
 ```
 
-Die Namen sind `passkey`, `touch_id`, `windows_hello` und `security_key`. `hardware_key` ist immer verboten und braucht `Allow2FA`, siehe [Hardware-Schlüssel ohne Benutzer](#hardware-schlüssel-ohne-benutzer). Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
+Die Namen sind `passkey`, `touch_id`, `windows_hello`, `android_biometrics` (Fingerabdruck oder Gesicht in der App für Android) und `security_key`. `hardware_key` ist immer verboten und braucht `Allow2FA`, siehe [Hardware-Schlüssel ohne Benutzer](#hardware-schlüssel-ohne-benutzer). Die Einstellung am Benutzer geht vor: `Allow2FA` ist eine Ausnahme von der Regel für alle, `Forbid2FA` verbietet zusätzlich etwas. Alles andere richtet sich nach `[Server]`. Im Beispiel verlieren alle Benutzer Passkeys und Touch ID. `max-laptop` behält Passkeys, darf aber keine Sicherheitsschlüssel benutzen.
 
 Nach einer Änderung in der Datei übernimmt `sudo dualguard-server reload` sie. Für einzelne Benutzer gibt es auch einen Befehl. Ohne Optionen zeigt er, was gilt. `none` entfernt eine Regel:
 
@@ -263,7 +263,7 @@ Auch die [REST-API](#rest-api) ändert beides. Die Management-UI zeigt nur an, w
 - **Gelöscht wird nichts:** Schon eingerichtete Passkeys und Schlüssel funktionieren wieder, sobald die Regel weg ist.
 - **Laufende Sitzungen** gehen weiter, bis sie ablaufen. `kick NAME` beendet eine vorzeitig.
 - **TOTP** lässt sich nicht verbieten, weil die Einrichtung der anderen einen Code braucht. Benutzer ohne TOTP brauchen Passkeys. Der Befehl und die API lehnen es deshalb ab, ihnen Passkeys zu verbieten. Nach einer Änderung in der Datei nennt das Protokoll diese Benutzer.
-- **Passkeys auf anderen Geräten:** `passkey` steht für jede Anmeldung im Browser, auch wenn der Browser dafür Touch ID, Windows Hello oder einen Sicherheitsschlüssel benutzt. Die anderen drei Namen stehen nur für die Anmeldung in der App ohne Browser.
+- **Passkeys auf anderen Geräten:** `passkey` steht für jede Anmeldung im Browser, auch wenn der Browser dafür Touch ID, Windows Hello oder einen Sicherheitsschlüssel benutzt. Die anderen vier Namen stehen nur für die Anmeldung in der App ohne Browser.
 
 ## VPN über TLS
 

@@ -37,7 +37,7 @@ trap cleanup EXIT
 ) >"$tmp/everything" 2>&1 & log=$!
 
 step() { echo "== $*"; }
-phone_log='DualGuard|GoLog|AndroidRuntime|Vpn|Destroyed .* sockets on'
+phone_log='DualGuard|Fingerprint|Biometric|GoLog|AndroidRuntime|Vpn|Destroyed .* sockets on'
 fail() { echo "FAILED: $*"; exit 1; }
 server() { # NAME COMMAND...
 	local d=$tmp/$1 ns=an-$1
@@ -105,6 +105,17 @@ tap() { # TEXT
 	cat "$tmp/ui.xml"
 	fail "there is no '$1' on the screen"
 }
+list() { # back to the list of profiles. Android can handle a key after the next start of the app.
+	for _ in {1..5}; do
+		start
+		sleep 1
+		[[ $(at phone-a 2>/dev/null) ]] && return
+		phone input keyevent BACK
+		sleep 1
+	done
+	cat "$tmp/ui.xml"
+	fail "the app does not show its list"
+}
 open() { # PROFILE: its page, as soon as the list is there
 	local where
 	for _ in {1..15}; do
@@ -127,6 +138,52 @@ code() { # TOTP_URL STEPS
 	pos = mac[-1] & 15
 	print("%06d" % ((struct.unpack(">I", mac[pos:pos + 4])[0] & 0x7fffffff) % 10**6))
 	PY_
+}
+
+last=0
+# new_code TOTP_URL: sets code to one that the server has not seen, which can take a minute
+new_code() {
+	while (($(date +%s) / 30 < last)); do sleep 1; done
+	code=$(code "$1" 1)
+	last=$(($(date +%s) / 30 + 1))
+}
+finger() { adb emu finger touch "${1:-1}" >/dev/null; sleep 0.3; adb emu finger remove >/dev/null; }
+# enroll: a fingerprint in the settings of Android, whose pages differ between the versions
+# A page with "Skip" wants the finger.
+enroll() {
+	local where
+	phone locksettings set-pin 1234 >/dev/null
+	phone am start -a android.settings.FINGERPRINT_ENROLL >/dev/null
+	for _ in {1..60}; do
+		phone dumpsys fingerprint >"$tmp/fingerprint"
+		phone "uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" >"$tmp/ui.xml" || true
+		where=$(python3 -I - "$tmp/ui.xml" <<-'PY_' || true
+			import re, sys, xml.etree.ElementTree as tree
+			for n in tree.parse(sys.argv[1]).iter("node"):
+			    if n.get("text").lower() in ("i agree", "agree", "next", "more", "start", "continue", "done"):
+			        if n.get("enabled") == n.get("clickable") == "true":
+			            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
+			            print((a + c) // 2, (b + d) // 2, n.get("text").lower())
+			            break
+			PY_
+		)
+		echo "   ${where:-no button}: $(grep -o ' text="[^"]\+' "$tmp/ui.xml" | head -1 | cut -c8-60)"
+		if grep -q '"count":[1-9]' "$tmp/fingerprint" && [[ ! $where || $where == *"done" ]]; then
+			phone input keyevent HOME
+			return
+		elif grep -q 'password="true"' "$tmp/ui.xml"; then
+			phone input text 1234
+			phone input keyevent ENTER
+			sleep 2
+		elif [[ $where ]]; then
+			phone input tap ${where%% [a-z]*}
+			sleep 1
+		else
+			finger
+		fi
+	done
+	cat "$tmp/ui.xml" "$tmp/fingerprint"
+	fail "Android has no fingerprint"
 }
 
 step "two servers with a network each, and the same address for the phone"
@@ -254,6 +311,54 @@ for _ in {1..10}; do notified || break; sleep 1; done # Android takes its time
 notified && fail "the notification is still there"
 start --es disconnect phone-s
 logged "disconnected phone-s"
+
+step "a fingerprint instead of the code"
+last=$(($(date +%s) / 30 + 1))
+phone svc power stayon true
+enroll
+start
+start --es connect phone-s
+tap "Code from the authenticator app"
+new_code "$url"
+phone input text "$code"
+tap "Log in"
+logged "connected phone-s" 2
+open phone-s
+tap "Fingerprint or face"
+tap "Confirm with a new code from the authenticator app. The one from the login does not work again."
+new_code "$url"
+phone input text "$code"
+tap "Set up"
+logged "added a fingerprint for phone-s"
+sleep 1
+shot fingerprint-on
+server b user biometrics phone-s | tee "$tmp/keys"
+grep -q android_biometrics "$tmp/keys" || fail "the server has no key"
+tap "Disconnect"
+logged ": disconnected phone-s" 2
+tap "Connect"
+sleep 3
+shot fingerprint
+finger 2 # a wrong one
+sleep 1
+finger
+logged ": connected phone-s" 3
+expect "b sees 10.99.0.3" web 10.2.0.53
+tap "Disconnect"
+logged ": disconnected phone-s" 3
+
+step "without the fingerprints of the phone, the code is back"
+phone locksettings clear --old 1234 >/dev/null
+tap "Connect"
+tap "Code from the authenticator app"
+shot fingerprint-gone
+new_code "$url"
+phone input text "$code"
+tap "Log in"
+logged ": connected phone-s" 4
+tap "Disconnect"
+logged ": disconnected phone-s" 4
+list
 
 step "details and camera"
 open phone-a

@@ -4,6 +4,7 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 
 - **Hinzufügen:** QR-Code mit der Kamera scannen, eine Datei oder ein Bild des QR-Codes öffnen oder den Text einfügen. Das gilt für Einmal-Codes, `.dgconf` und die `.conf` von WireGuard.
 - **Strong:** Die App fragt beim Verbinden nach dem Code aus der Authenticator-App. Endet die Sitzung, kommt eine Benachrichtigung. Bis zur neuen Anmeldung bleiben die Netze dahinter gesperrt, andere Tunnel laufen weiter.
+- **Fingerabdruck oder Gesicht:** Ersetzt auf Wunsch den Code. Auf der Seite des verbundenen Profils einschalten und mit einem neuen Code bestätigen. Abbrechen, zu viele Versuche oder geänderte Fingerabdrücke führen zurück zum Code.
 - **Mehrere Tunnel:** Wollen zwei Tunnel genau dasselbe Netz oder dieselbe DNS-Domain, verbindet sich der zweite nicht, und die Meldung nennt beide. Sonst gewinnt der genauere Eintrag.
 - **On-Demand:** Profile für WireGuard und Basic verbinden sich auf Wunsch von selbst, getrennt einstellbar für mobile Daten und WLANs: in allen, in allen außer den genannten oder nur in den genannten. Das gilt pro Profil und auch nach einem Neustart.
 - **Durchgehend aktives VPN:** Ist DualGuard in den Einstellungen von Android so eingetragen, kommen nach einem Neustart auch die Tunnel ohne On-Demand zurück, die vorher liefen. Strong braucht dafür eine neue Anmeldung.
@@ -27,6 +28,12 @@ Die App kann die Modi WireGuard, Basic und Strong und lässt mehrere Tunnel glei
 - Ist eine andere App das VPN, verdrängt On-Demand sie nicht. Übernimmt eine andere App, ruht On-Demand, bis der Benutzer DualGuard öffnet.
 - „Verbindungen ohne VPN blockieren“ ist nicht getestet.
 
+## Fingerabdruck
+
+- Jedes Profil hat einen eigenen Schlüssel (P-256) in der sicheren Hardware des Smartphones, im StrongBox-Chip, wenn es einen gibt. Jede Unterschrift braucht einen Finger oder ein Gesicht der stärksten Klasse. Android löscht ihn, sobald sich die Fingerabdrücke ändern.
+- Der Server kennt diese Schlüssel als `android_biometrics` und kann sie mit `Forbid2FA` verbieten. Er prüft nicht, ob der Schlüssel wirklich in Hardware liegt.
+- Wer den Schalter ausschaltet oder das Profil entfernt, löscht den Schlüssel auf dem Smartphone. Der unbrauchbare öffentliche Teil bleibt am Server, bis ihn der Administrator mit `dualguard-server user biometrics NAME --remove ID` entfernt.
+
 ## Bauen und testen
 
 ```sh
@@ -38,7 +45,7 @@ test/android.sh android/app/build/outputs/apk/debug/app-debug.apk bin    # mit l
 
 ## Was noch fehlt
 
-- Fingerabdruck, Passkey und YubiKey als zweiter Faktor
+- Passkey und YubiKey als zweiter Faktor
 - Gespeicherte Einstellungen bei Basic. Zum Verbinden muss der Login-Port erreichbar sein
 - Signatur und Verteilung über Google Play oder als APK
 

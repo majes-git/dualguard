@@ -18,6 +18,7 @@ import (
 	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/lang"
 	"github.com/majes-git/dualguard/internal/mux"
+	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/wg"
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -106,6 +107,7 @@ type info struct {
 	Name   string `json:"name"`
 	Mode   string `json:"mode"` // wireguard, basic or strong
 	Server string `json:"server"`
+	Key    string `json:"key"` // public, stays the same under another name
 }
 
 // Info returns the parts of a profile that the app shows.
@@ -114,7 +116,7 @@ func Info(profile string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(info{p.Name, client.Mode(p), client.Servers(p)})
+	b, err := json.Marshal(info{p.Name, client.Mode(p), client.Servers(p), p.PrivateKey.PublicKey().String()})
 	return string(b), err
 }
 
@@ -173,6 +175,60 @@ func NewVPN(system Resolver, listener Listener) (*VPN, error) {
 // with a second factor. The result is the profile to store if the server has changed it,
 // or else empty.
 func (v *VPN) Connect(profile, code string) (string, error) {
+	return v.connect(profile, client.Credential{Code: strings.ReplaceAll(code, " ", "")})
+}
+
+// Login waits for the signature of a key in this device.
+type Login struct {
+	// Refused is why the server does not take this key, or empty. Then the user needs
+	// a code. Unknown means that it will never take this key again.
+	Refused string
+	Unknown bool
+	// Message is what the key has to sign, with ECDSA and SHA-256.
+	Message []byte
+	start   *client.BiometricLogin
+}
+
+// StartLogin prepares a login with a key, which is a SubjectPublicKeyInfo.
+func StartLogin(profile string, key []byte) (*Login, error) {
+	p, err := conf.ParseProfile([]byte(profile))
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	// Java may use the array again.
+	b, err := client.StartBiometricLogin(ctx, p, slices.Clone(key))
+	var refused *client.ServerError
+	if errors.As(err, &refused) && refused.Code == proto.ErrNoBiometric {
+		return &Login{Refused: err.Error(), Unknown: !refused.Forbidden}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Login{Message: b.Message, start: b}, nil
+}
+
+// ConnectSigned is Connect with a signature instead of a code.
+func (v *VPN) ConnectSigned(profile string, login *Login, signature []byte) (string, error) {
+	return v.connect(profile, client.Credential{Biometric: login.start, Signature: slices.Clone(signature)})
+}
+
+// Register adds a key of this device for later logins to the profile, which has to be
+// connected. It needs a new code. device is the name that the administrator sees.
+func (v *VPN) Register(name, code string, key []byte, device string) error {
+	v.mu.Lock()
+	t := v.find(name)
+	v.mu.Unlock()
+	if t == nil {
+		return fmt.Errorf("%s is not connected", name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return t.Register(ctx, conf.Android, strings.ReplaceAll(code, " ", ""), slices.Clone(key), device)
+}
+
+func (v *VPN) connect(profile string, credential client.Credential) (string, error) {
 	p, err := conf.ParseProfile([]byte(profile))
 	if err != nil {
 		return "", err
@@ -185,7 +241,7 @@ func (v *VPN) Connect(profile, code string) (string, error) {
 	v.mu.Lock()
 	v.abort = cancel
 	v.mu.Unlock()
-	e, err := client.Prepare(ctx, p, client.Credential{Code: strings.ReplaceAll(code, " ", "")})
+	e, err := client.Prepare(ctx, p, credential)
 	if err != nil {
 		return "", err
 	}
@@ -418,6 +474,7 @@ type status struct {
 	Routes    []string `json:"routes"`
 	DNS       []string `json:"dns"`
 	Domains   []string `json:"domains"`
+	CanAddKey bool     `json:"can_add_key"` // see Register
 }
 
 // Status returns a list of all tunnels.
@@ -430,7 +487,7 @@ func (v *VPN) Status() (string, error) {
 		s := status{
 			Name: t.name, State: "connected", Received: stats.Rx, Sent: stats.Tx, TLS: t.UsesTLS(stats),
 			Servers: t.Endpoints(), Addresses: texts(t.addresses), Routes: texts(t.Routes), DNS: texts(t.DNS),
-			Domains: append([]string{}, t.DNSDomains...),
+			Domains: append([]string{}, t.DNSDomains...), CanAddKey: t.CanRegister(conf.Android),
 		}
 		if !stats.LastHandshake.IsZero() {
 			s.Handshake = stats.LastHandshake.Unix()
