@@ -46,6 +46,8 @@ uci commit dualguard
 dualguard-server user add max-laptop --address auto
 ```
 
+**Geräte ohne zweiten Faktor:** Beim Anlegen eines Benutzers gibt es auch die Modi Basic und WireGuard. Eigene Netze, erlaubte Ziele, Routen und DNS dafür stehen in den Einstellungen unter „Geräte ohne zweiten Faktor“, [Erklärung](../../README.md#einstellungen-für-geräte-ohne-zweiten-faktor).
+
 **Private IPv6-Adressen:** Das NAT ins Internet richtet das Paket nur für die Netze des VPN ein. Hat der Server stattdessen eine einzelne Adresse mit `/128`, brauchen die Netze der Benutzer in LuCI unter Netzwerk → Firewall → NAT-Regeln eine eigene Regel. Bei IPv4 übernimmt das die Zone `wan`.
 
 Alle anderen Befehle aus der [README](../../README.md) gehen auch, das Protokoll zeigt `logread -e dualguard-server`.

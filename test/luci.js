@@ -34,16 +34,18 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt",
 
     console.log("== settings");
     await shot("einstellungen");
-    for (const [tab, text] of [["Zweite Faktoren", "Hardware-Schlüssel nur im YubiKey"], ["TLS", "VPN über TLS"], ["Erweitert", "Port für die Anmeldung"]]) {
+    for (const [tab, text] of [["Zweite Faktoren", "Hardware-Schlüssel nur im YubiKey"], ["Geräte ohne zweiten Faktor", "Erlaubte Ziele"], ["TLS", "VPN über TLS"], ["Erweitert", "Port für die Anmeldung"]]) {
       await page.locator(".cbi-tabmenu a", { hasText: tab }).click();
       await page.getByText(text, { exact: true }).waitFor();
     }
+    await page.locator("[data-name=basic_address] .add-item input").first().evaluate((i) => { i.value = "10.55.1.0/24"; i.dispatchEvent(new Event("change", { bubbles: true })); i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true })); });
     await page.locator("[data-name=mtu] input").first().fill("1380");
     await page.locator("[data-name=client_metric] input").first().fill("100");
     await page.locator(".cbi-page-actions .cbi-button-apply, .cbi-page-actions .cbi-button-positive").first().click();
     for (let i = 0; ; i++) {
       await page.waitForTimeout(500);
-      if (/MTU = 1380[^]*ClientMetric = 100/.test(router("dualguard-server config || true"))) break;
+      const config = router("dualguard-server config || true");
+      if (/MTU = 1380[^]*ClientMetric = 100/.test(config) && config.includes("BasicAddress = 10.55.1.0/24")) break;
       assert(i < 40, "the settings do not reach the server");
     }
 
@@ -76,6 +78,22 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt",
     await modal.getByRole("button", { name: "max-phone.conf herunterladen" }).waitFor();
     await press("Schließen");
 
+    await page.getByRole("button", { name: "Benutzer anlegen…" }).click();
+    await modal.locator("input").first().fill("max-tablet");
+    await modal.locator("select").selectOption("basic");
+    await modal.locator("#dualguard-once").check();
+    await shot("basic");
+    await press("Anlegen");
+    await modal.locator("img").waitFor();
+    const [once] = await Promise.all([page.waitForEvent("download"), press("max-tablet.dgconf herunterladen")]);
+    assert.match(fs.readFileSync(await once.path(), "utf8"), /^\[Import\][^]*Code = /);
+    await press("Schließen");
+    assert.match(router("dualguard-server user list"), /max-tablet.*10\.55\.1\.2\tBasic/);
+    await page.locator("#dualguard-users tr", { hasText: "max-tablet" }).getByRole("button").click();
+    await modal.getByText("keiner, Modus Basic").waitFor();
+    await modal.getByText("noch nicht benutzt, gilt bis").waitFor();
+    await press("Schließen");
+
     console.log("== details");
     const row = page.locator("#dualguard-users tr", { hasText: "max-laptop" });
     await page.locator("#dualguard-users tr", { hasText: "max-phone" }).waitFor();
@@ -98,7 +116,7 @@ const router = (command) => execFileSync("docker", ["exec", "dualguard-openwrt",
     await press("Zurücksetzen");
     await modal.getByRole("button", { name: "max-laptop.dgconf herunterladen" }).waitFor();
     await press("Schließen");
-    for (const name of ["max-laptop", "max-phone"]) {
+    for (const name of ["max-laptop", "max-phone", "max-tablet"]) {
       await page.locator("#dualguard-users tr", { hasText: name }).getByRole("button").click();
       await press("Entfernen…");
       await press("Entfernen");

@@ -58,7 +58,7 @@ DEFAULTS = {
 LISTS = {
     "router", "node", "device-interface", "network-interface", "address",
     "service-address", "additional-route", "dns-server", "dns-domain", "api-access",
-    "forbidden-factor", "tenant-mapping",
+    "forbidden-factor", "tenant-mapping", "basic-subnet", "basic-route", "basic-dns-server", "basic-dns-domain",
 }
 API_PORT = 8444
 log = logging.getLogger(NAME)
@@ -96,6 +96,11 @@ class Settings:
     @property
     def manual(self):
         return self.subnet.num_addresses == 1
+
+    @property
+    def basic_subnets(self):
+        """The networks of the devices without a second factor."""
+        return [ipaddress.ip_network(n, strict=False) for n in self["basic-subnet"]]
 
     @property
     def mappings(self):
@@ -221,6 +226,10 @@ def server_settings(s):
         "Routes": ", ".join([str(s.subnet)] + s["additional-route"]),
         "DNS": ", ".join(s["dns-server"]),
         "DNSDomains": ", ".join(s["dns-domain"]),
+        "BasicAddress": ", ".join(map(str, s.basic_subnets)),
+        "BasicRoutes": ", ".join(s["basic-route"]),
+        "BasicDNS": ", ".join(s["basic-dns-server"]),
+        "BasicDNSDomains": ", ".join(s["basic-dns-domain"]),
         "MTU": s["mtu"],
         "ClientCommands": "yes" if s["client-scripts"] else None,
         "ClientMetric": s["client-metric"],
@@ -529,14 +538,21 @@ def validate(config):
                 error("tenant-mapping has %s twice" % network, "advanced/tenant-mapping")
             if network.version != s.subnet.version:
                 error("%s in tenant-mapping needs the IP version of tunnel-subnet" % network, "advanced/tenant-mapping")
-            elif not s.manual and not inside(network, s.subnet):
-                error("%s in tenant-mapping is outside of tunnel-subnet. Users can only have such addresses with a "
+            elif not s.manual and not any(inside(network, n) for n in [s.subnet] + s.basic_subnets):
+                error("%s in tenant-mapping is outside of tunnel-subnet and basic-subnet. Users can only have such addresses with a "
                       "single address in tunnel-subnet, like 10.0.0.1/32" % network, "advanced/tenant-mapping")
+        for network in s.basic_subnets:
+            if network.num_addresses < 4:
+                error("basic-subnet %s needs room for several devices" % network, "advanced/basic-subnet")
+            elif network.version != s.subnet.version:
+                error("basic-subnet %s needs the IP version of tunnel-subnet" % network, "advanced/basic-subnet")
+            elif not inside(network, s.subnet) and not any(network.overlaps(n) for n in networks if n.version == network.version):
+                error("the devices in basic-subnet %s need a tenant in tenant-mapping" % network, "advanced/basic-subnet")
         loopback = ipaddress.ip_network(s["loopback-address"], strict=False)
         if loopback.prefixlen > 31:
             error("loopback-address needs at least two addresses", "loopback-address")
-        elif any(loopback.version == n.version and loopback.overlaps(n) for n in [s.subnet] + networks):
-            error("loopback-address overlaps with tunnel-subnet or tenant-mapping", "loopback-address")
+        elif any(loopback.version == n.version and loopback.overlaps(n) for n in [s.subnet] + networks + s.basic_subnets):
+            error("loopback-address overlaps with tunnel-subnet, basic-subnet or tenant-mapping", "loopback-address")
         if s["passkey"] and not s["web-url"] and is_address(s["endpoint"]):
             error("passkeys need a name, so endpoint cannot be an address without web-url", "passkey")
     return {"errors": errors, "warnings": []}

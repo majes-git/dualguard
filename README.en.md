@@ -307,15 +307,79 @@ A smartphone or another device can also connect with the ordinary WireGuard app.
 sudo dualguard-server user add max-phone --address auto --wireguard    # writes max-phone.conf and shows the QR code
 ```
 
-Scan the QR code with the app, or import the `.conf` there. The management UI has a check box for this when you add a user, the REST API has the field `wireguard`.
+Scan the QR code with the app, or import the `.conf` there. In the management UI, choose the mode WireGuard when you add a user. The REST API has the field `wireguard`.
 
 - **No second factor:** Whoever has the file, the QR code or the unlocked device gets into the VPN. The device stays admitted until you disable it with `user disable` or remove it with `user remove`. There is no `kick`, no TOTP and no passkey for it. All other users still need their second factor.
 - **Keys:** The pre-shared key is fixed. DualGuard does not negotiate new ML-KEM keys with the device. Whoever knows the `.conf` also knows this key, which then no longer protects against quantum computers.
 - **`TunnelKey`:** With the first device, the data tunnel gets a permanent key in `server.conf`. Existing sessions continue. Removing or changing this line makes all `.conf` files invalid.
-- **Settings of the server:** `Endpoint`, `Port`, `Routes`, `DNS` and `MTU` are fixed in the `.conf`. If they change on the server, you have to update them on the device. If the server has not stored the private key, add the device again instead.
+- **Settings of the server:** `Endpoint`, `Port`, `Routes`, `DNS` and `MTU` are fixed in the `.conf`. For addresses, reachable destinations, routes and DNS, the [settings for devices without a second factor](#settings-for-devices-without-a-second-factor) apply if they are set. If they change on the server, you have to update them on the device. If the server has not stored the private key, add the device again instead.
 - **Standby server:** The devices work there without a new setup as soon as the hostname points to it. The app only looks up the name when it connects, so it has to be switched off and on once. Both servers need a version that knows WireGuard devices.
 
 For devices, `status` shows `never (WireGuard device)` instead of the end of the session.
+
+## Basic mode without a second factor
+
+Every profile has one of three modes:
+
+| Mode | Client | Second factor | Settings |
+| --- | --- | --- | --- |
+| WireGuard | the ordinary WireGuard app | none | fixed in the `.conf` |
+| Basic | DualGuard 2.0 or newer | none, the connection never expires | come from the server with every connection |
+| Strong | DualGuard | with every login | come from the server with every login |
+
+Basic suits services that would also be safe enough without a VPN, such as email. Every device gets its own user:
+
+```sh
+sudo dualguard-server user add max-phone --address auto --basic    # writes max-phone.dgconf
+```
+
+Whoever has the profile or the unlocked device gets into the VPN, until you disable the user with `user disable` or remove it with `user remove`. As with WireGuard devices, the pre-shared key is fixed and there is a `TunnelKey` in `server.conf`. After an [import with a one-time code](#import-with-a-one-time-code), the pre-shared key comes from an exchange with ML-KEM.
+
+### Settings for devices without a second factor
+
+These settings in `[Server]` apply to the modes Basic and WireGuard. All of them are optional and take effect after a restart:
+
+```ini
+[Server]
+BasicAddress = 10.99.1.0/24
+BasicAllow = 10.20.0.15, 10.20.0.16
+BasicRoutes = 10.20.0.0/24
+BasicDNS = 10.20.0.53
+BasicDNSDomains = mail.example.com
+```
+
+| Setting | Effect |
+| --- | --- |
+| `BasicAddress` | Networks from which `auto` takes the addresses for these devices. Other users get no address from them with `auto`. A network outside of `Address` is possible, too. Without this line, the addresses come from `Address`. By hand, you can choose any free address in both |
+| `BasicAllow` | Addresses and networks that these devices reach through the VPN. The server drops everything else, even if somebody changes the routes in the client. Port 53 of the DNS servers is always allowed as well. Without this line, DualGuard restricts nothing |
+| `BasicRoutes` | Replaces `Routes`. Without this line, the destinations in `BasicAllow` are used, or else `Routes`. The DNS servers are added automatically |
+| `BasicDNS` | Replaces `DNS`. With `none`, the device keeps its own DNS servers |
+| `BasicDNSDomains` | Replaces [`DNSDomains`](#dns-only-for-some-domains). `all` sends every name into the VPN. Only works in Basic mode, because the WireGuard app does not know it |
+
+**WireGuard devices:** `BasicRoutes` and `BasicDNS` go into the `.conf` when you add the device or use `user reset`. Later changes only take effect there with a new file. `BasicAllow` is enforced by the server, also for devices that exist already. They keep their address.
+
+**Restriction only on the firewall:** Without `BasicAllow`, a network of its own in `BasicAddress` is enough for the firewall behind the server to recognize the devices. The server must not hide their addresses with NAT then, so there must be no `MASQUERADE` rule in `PostUp`. With NAT, a network outside of `Address` needs its own rule there.
+
+**`BasicAllow` needs `nft`** from the package `nftables`. The rules are in a table of their own, `dualguard-dg0`, and only drop packets, so other rules on the server still apply. If they cannot be set, the server does not start.
+
+### Import with a one-time code
+
+A profile contains the private key. With `--code`, that key never leaves the device. This works with Basic and Strong:
+
+```sh
+sudo dualguard-server user add max-phone --address auto --basic --code    # shows a text and a QR code
+sudo dualguard-server user reset max-phone --code                         # new code, the old access ends
+```
+
+In the [management UI](#management-ui), the button “One-time code with QR code…” of the user does the same. Scan the QR code with DualGuard on the phone.
+
+Save the text as a file with the extension `.dgconf` (or use `--out FILE`) and import it like a profile. The client then makes its keys and exchanges the code for them on the server.
+
+- The code works **once and for 24 hours**. Until the import, anybody who sees it can use it, afterwards it is worthless. If somebody was faster, the client reports that the code was already used. Then use `user reset`.
+- For the import, the login port of the server or the [VPN over TLS](#vpn-over-tls) has to be reachable.
+- The server cannot show the code or the profile again later, not even in the management UI.
+- For Strong, scan the TOTP code separately with the authenticator app as before. A link for a passkey only works after the import.
+- Older clients know neither one-time codes nor Basic and refuse both when importing.
 
 ## Management UI
 
@@ -375,12 +439,12 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"name": "max-laptop", "addresses": [
 | --- | --- |
 | `GET /v1/users` | All users with address, number of passkeys, Touch ID, Windows Hello and security keys (`biometric_keys`) and connection. `connected` means that the client was there within the last three minutes or so. `logged_in` means that a session is open, even if the client is not reachable at the moment. `enabled` is `false` for disabled ones. `forbidden_2fa` lists the second factors that the user may not use, with the rules for all |
 | `GET /v1/users/NAME` | One user |
-| `POST /v1/users` | Creates a user. `name` and `addresses` are required. `addresses` is a list of [addresses, networks and `auto`](#addresses-of-the-users), and `"addresses": "auto"` also works for a single value. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
+| `POST /v1/users` | Creates a user. `name` and `addresses` are required. `addresses` is a list of [addresses, networks and `auto`](#addresses-of-the-users), and `"addresses": "auto"` also works for a single value. `"totp": false` allows only passkeys. `"wireguard": true` adds a [WireGuard device](#wireguard-app-without-a-second-factor) without a second factor, and so does `"mode": "wireguard"`. `"mode": "basic"` adds a device in [Basic mode](#basic-mode-without-a-second-factor). With `"import_code": true`, the response has a [one-time code](#import-with-a-one-time-code) in `import` instead of `profile`. `"language": "de"` writes the comments in the profile in German, otherwise they are in English. `forbid_2fa` and `allow_2fa` work as with `PATCH` |
 | `PATCH /v1/users/NAME` | `{"enabled": false}` locks the user out and ends their session, `{"enabled": true}` lets them in again. Keys, TOTP, passkeys, Touch ID, Windows Hello and security keys stay. `addresses` changes the addresses as in `POST`, and ends the session if they are then different. `forbid_2fa` and `allow_2fa` are lists of [second factors](#forbidding-second-factors) and replace the ones of the user, for example `{"forbid_2fa": ["passkey"], "allow_2fa": []}` |
 | `DELETE /v1/users/NAME` | Removes the user and ends their session |
-| `POST /v1/users/NAME/reset` | For a lost device: ends the session, replaces the keys and the TOTP secret, and deletes passkeys, Touch ID, Windows Hello and security keys. The response contains `profile` and `totp_url` as for a new user. `"language": "de"` is possible |
+| `POST /v1/users/NAME/reset` | For a lost device: ends the session, replaces the keys and the TOTP secret, and deletes passkeys, Touch ID, Windows Hello and security keys. The response contains `profile` and `totp_url` as for a new user. `"language": "de"` and `"import_code": true` are possible |
 | `POST /v1/users/NAME/totp` | New TOTP secret, ends the session |
-| `POST /v1/users/NAME/passkey-link` | Link for setting up a passkey, valid for 24 hours |
+| `POST /v1/users/NAME/passkey-link` | Link for setting up a passkey, valid for 24 hours. While the user still waits for the import (`import_until`), the response is 409 |
 | `DELETE /v1/users/NAME/passkeys` | Deletes all passkeys of the user |
 | `DELETE /v1/users/NAME/biometric-keys/ID` | Deletes Touch ID or Windows Hello of one computer, or a security key. Without `/ID`, it deletes all of the user |
 | `DELETE /v1/users/NAME/session` | Ends the session |
@@ -448,7 +512,7 @@ sudo dualguard security-key  # sets up a security key while connected
 sudo dualguard reset-2fa     # removes Touch ID, Windows Hello and security keys of the connected profile
 sudo dualguard status
 sudo dualguard down
-sudo dualguard on-demand NAME  # a WireGuard profile connects by itself in other networks
+sudo dualguard on-demand NAME  # a profile without a second factor connects by itself in other networks
 ```
 
 Names of profiles may have up to 48 characters: letters (also umlauts), digits, single spaces and `_.@-`. On the command line, names with spaces need quotes: `sudo dualguard up "Büro Berlin"`. Names of users on the server stay without spaces and umlauts.
@@ -495,7 +559,7 @@ Install the package and import the profile (`.dgconf` or `.conf`) through the ic
 - The question only comes when the server is reachable, so in guest networks often after their login page. If you cancel it or disconnect, the client stays quiet until the next network. When a session ends, the app asks again.
 - The client recognizes a network by the IP and hardware address of its router, not by the name of the WLAN. So it needs no access to your location, another WLAN with the same name counts as another network, and it also works with a cable. With a new router or at another site, you have to add the network again. Somebody who knows the hardware address of the router can imitate it.
 - Networks without an IPv4 router do not start a connection.
-- `dualguard on-demand` shows the networks, `dualguard forget NAME` removes one. `dualguard on-demand NAME --selected`, `trust` and `select` are the settings of the window. On Linux, on demand only works with WireGuard profiles, because there is no app that asks for the second factor.
+- `dualguard on-demand` shows the networks, `dualguard forget NAME` removes one. `dualguard on-demand NAME --selected`, `trust` and `select` are the settings of the window. On Linux, on demand only works with WireGuard profiles and in Basic mode, because there is no app that asks for the second factor.
 
 **Log:** It is hidden at first, and the bottom of the window lets you show it. “Clear” only removes the lines so far from the window, until the app starts again. The log file stays as it is. It has the steps of connecting and disconnecting, for example the kind of login, DNS, key exchange, exit codes of [scripts](#scripts-when-connecting), automatic disconnections and errors. This list is only in the memory of the service and starts anew with it. All users of the client can see it, but the output of scripts is only for members of the administrators group. The client replaces keys, passwords and the like with `(hidden)`. It does not recognize every secret, so scripts should not print any.
 
@@ -622,6 +686,7 @@ sudo test/e2e.sh bin                    # client, server and LAN in network name
 sudo test/fallback.sh bin               # VPN over TLS where UDP is blocked
 sudo test/wireguard.sh bin              # client with ordinary WireGuard servers
 sudo test/device.sh bin                 # server with an ordinary WireGuard client
+sudo test/basic.sh bin                  # Basic mode and import with a one-time code
 packaging/linux/build.sh 0.1.0 amd64
 packaging/windows/build.sh 0.1.0        # on Linux, needs mingw-w64 and nsis
 packaging/macos/build.sh 0.1.0          # on a Mac

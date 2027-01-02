@@ -85,6 +85,10 @@ func (e *ServerError) Error() string {
 			return "the administrator has ended the session"
 		}
 		return "the session has ended"
+	case proto.ErrImportUsed:
+		return "the one-time code was already used, ask your administrator for a new one"
+	case proto.ErrImportExpired:
+		return "the one-time code has expired, ask your administrator for a new one"
 	case proto.ErrVersion:
 		return "client and server versions do not match"
 	}
@@ -128,6 +132,9 @@ func (s *Session) Endpoint() netip.AddrPort { return netip.AddrPortFrom(s.Server
 // AllowedIPs returns everything that goes through the tunnel.
 func (s *Session) AllowedIPs() []netip.Prefix {
 	routes := append([]netip.Prefix(nil), s.Routes...)
+	if !s.Service.IsValid() { // a device without a login has nothing to ask for
+		return routes
+	}
 	for _, r := range routes {
 		if r.Contains(s.Service) {
 			return routes
@@ -428,21 +435,31 @@ func Login(ctx context.Context, p *conf.Profile, credential Credential) (*Sessio
 	if err != nil {
 		return nil, err
 	}
-	if resp.Session == nil || !resp.Session.Valid() ||
-		slices.ContainsFunc(resp.Session.DNSDomains, func(d string) bool { return !conf.ValidDomain(d) }) {
-		return nil, errors.New("invalid response from the server")
+	if resp.Session == nil || !resp.Session.Valid() {
+		return nil, errInvalid
 	}
-	s := &Session{
-		Session: *resp.Session, Server: way.LoginEndpoint.Addr(), PrivateKey: keys.private, Path: *way,
-		Expires: time.Now().Add(time.Duration(resp.Session.Lifetime) * time.Second),
+	s, err := newSession(ctx, p, resp.Session, way, keys.private)
+	if err != nil {
+		return nil, err
 	}
+	s.Expires = time.Now().Add(time.Duration(s.Lifetime) * time.Second)
+	s.PresharedKey, err = s.derive(keys.dk, resp.Ciphertext)
+	return s, err
+}
+
+var errInvalid = errors.New("invalid response from the server")
+
+// newSession prepares the tunnel, except for its pre-shared key.
+func newSession(ctx context.Context, p *conf.Profile, settings *proto.Session, way *path, private wgtypes.Key) (*Session, error) {
+	if slices.ContainsFunc(settings.DNSDomains, func(d string) bool { return !conf.ValidDomain(d) }) {
+		return nil, errInvalid
+	}
+	s := &Session{Session: *settings, Server: way.LoginEndpoint.Addr(), PrivateKey: private, Path: *way}
 	s.customize(p)
 	s.Path.Endpoint = s.Endpoint()
 	s.Path.update(ctx, p, s.Fallback)
-	if s.ServerKey, err = proto.Key(s.PublicKey); err != nil {
-		return nil, err
-	}
-	s.PresharedKey, err = s.derive(keys.dk, resp.Ciphertext)
+	var err error
+	s.ServerKey, err = proto.Key(s.PublicKey)
 	return s, err
 }
 

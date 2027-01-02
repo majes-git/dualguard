@@ -66,6 +66,9 @@ func fingerprint(u *conf.User) []byte {
 	if u.WireGuard {
 		text = append(text, " WireGuard"...)
 	}
+	if u.Basic {
+		text = append(text, " Basic"...)
+	}
 	sum := sha256.Sum256(text)
 	return sum[:]
 }
@@ -127,9 +130,9 @@ func (s *Server) resume(state *savedState, now time.Time) {
 		if u == nil || string(fingerprint(u.User)) != string(old.Fingerprint) {
 			continue
 		}
-		if u.WireGuard {
+		if u.Device() {
 			// It is admitted already. Only its address is news.
-			if old.Endpoint.IsValid() {
+			if old.Endpoint.IsValid() && u.session != nil {
 				u.session.endpoint = old.Endpoint
 				if err := s.dev.SetPeer(u.session.peer(u, time.Second)); err != nil {
 					log.Printf("%s: %v", u.Name, err)

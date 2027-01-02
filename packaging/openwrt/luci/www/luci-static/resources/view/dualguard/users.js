@@ -124,10 +124,17 @@ const code = (png, text) => E('p', { 'style': 'text-align:center' },
 // Shows a new profile, which the server does not keep.
 function showAccess(title, access) {
 	const parts = [];
+	if (access.import)
+		parts.push(
+			E('p', _('The user scans this code with DualGuard, or imports the file there. It works once within 24 hours, and is only available now.')),
+			code(access.qr, _('QR code with the one-time code')),
+			E('p', {}, button(_('Download %s').format(access.file), 'action', () => download(access.file, access.import))));
 	if (access.profile) {
 		parts.push(
 			E('p', access.wireguard
 				? _('Scan this code with the WireGuard app, or import the file there. Whoever has one of them gets into the VPN.')
+				: access.mode == 'basic'
+				? _('Import this file in DualGuard. Whoever has it gets into the VPN. It is only available now, because the server does not keep the private key.')
 				: _('Send the profile to the user over a secure channel. It is only available now, because the server does not keep the private key.')),
 			access.qr ? code(access.qr, _('QR code for the WireGuard app')) : '',
 			E('p', {}, button(_('Download %s').format(access.file), 'action', () => download(access.file, access.profile))));
@@ -139,7 +146,7 @@ function showAccess(title, access) {
 			code(access.totp_qr, _('QR code for the authenticator app')),
 			E('p', { 'style': 'word-break:break-all' }, [ _('Or type this secret:'), ' ', E('code', [ access.totp_url.match(/[?&]secret=([^&]*)/)?.[1] ?? '' ]) ]));
 	}
-	else if (!access.wireguard && access.profile)
+	else if (access.mode == 'strong' && (access.profile || access.import))
 		parts.push(E('p', _('This user has no TOTP and needs a link to add a passkey.')));
 	parts.push(errorLine(), buttons([ closeButton(_('Close')) ]));
 	ui.showModal([ title ], parts);
@@ -151,16 +158,23 @@ function addUser() {
 	const kinds = { totp: _('Codes from an authenticator app (TOTP)') };
 	if (state.passkeys)
 		kinds.passkey = _('Only passkeys');
+	kinds.basic = _('Basic: DualGuard without a second factor');
 	kinds.wireguard = _('WireGuard device without a second factor');
 	const kind = new ui.Select('totp', kinds, { widget: 'select', sort: Object.keys(kinds) });
 	const warning = E('div', { 'class': 'alert-message warning', 'style': 'display:none' },
 		_('Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.'));
+	const once = E('input', { 'type': 'checkbox', 'id': 'dualguard-once' });
+	const onceRow = row(_('One-time code'), E('label', {}, [ once, ' ', _('The device makes its keys itself. Needs DualGuard 2.0.') ]));
 	const kindNode = kind.render();
-	kindNode.addEventListener('change', () => { warning.style.display = kind.getValue() == 'wireguard' ? '' : 'none'; });
+	kindNode.addEventListener('change', () => {
+		warning.style.display = [ 'basic', 'wireguard' ].includes(kind.getValue()) ? '' : 'none';
+		onceRow.style.display = kind.getValue() == 'wireguard' ? 'none' : '';
+	});
 
 	ui.showModal(_('Add user'), [
 		row(_('Name'), [ name.render(), E('div', { 'class': 'cbi-value-description' }, _('Every device needs its own user, because a new login ends the old session.')) ]),
 		row(_('Second factor'), kindNode),
+		onceRow,
 		row(_('Addresses'), [ addresses.render(), E('div', { 'class': 'cbi-value-description' }, _('An address, a network like 10.10.21.0/24 for the next free address in it, or auto for the next free ones of the server. Separate several with commas.')) ]),
 		warning,
 		errorLine(),
@@ -169,8 +183,10 @@ function addUser() {
 			if (!/^[A-Za-z0-9][A-Za-z0-9_.@-]*$/.test(user))
 				throw new Error(_('The name can have letters, digits and _ . @ -'));
 			const body = { name: user, language, addresses: (addresses.getValue() ?? '').split(/[\s,]+/).filter(a => a) };
-			if (kind.getValue() == 'wireguard')
-				body.wireguard = true;
+			if (once.checked && kind.getValue() != 'wireguard')
+				body.import_code = true;
+			if ([ 'basic', 'wireguard' ].includes(kind.getValue()))
+				body.mode = kind.getValue();
 			else if (kind.getValue() == 'passkey')
 				body.totp = false;
 			return request('POST', '/v1/users', body).then(access => refresh().then(() => showAccess(_('User %s').format(user), access)));
@@ -252,8 +268,9 @@ function showUser(name) {
 		row(_('Status'), [ badge(u), ' ', u.logged_in ? button(_('End session'), '', () => change(name, 'DELETE', userPath(name, '/session'))) : '' ]),
 		active(u) ? row(_('Connected from'), u.endpoint || '-') : '',
 		active(u) ? row(_('Last handshake'), date(u.last_handshake)) : '',
-		u.wireguard ? row(_('Second factor'), _('none, WireGuard device')) : '',
-		...(u.wireguard ? [] : [ ...secondFactors(u), rules(u) ]),
+		u.import_until ? row(_('One-time code'), _('not used yet, valid until %s').format(date(u.import_until))) : '',
+		u.mode != 'strong' ? row(_('Second factor'), u.wireguard ? _('none, WireGuard device') : _('none, mode Basic')) : '',
+		...(u.mode != 'strong' ? [] : [ ...secondFactors(u), rules(u) ]),
 		errorLine(),
 		buttons([
 			closeButton(_('Close')), ' ',
@@ -264,7 +281,7 @@ function showUser(name) {
 				: button(_('Enable'), 'positive', () => change(name, 'PATCH', userPath(name), { enabled: true })), ' ',
 			button(_('Reset…'), 'negative', () => ask(_('Reset %s?').format(name),
 				_('For a lost device: the session ends, and the old profile and all second factors stop working. The user gets a new profile and a new QR code.'),
-				_('Reset'), 'negative', () => request('POST', userPath(name, '/reset'), { language }).then(access => refresh().then(() => showAccess(_('User %s').format(name), access))))), ' ',
+				_('Reset'), 'negative', () => request('POST', userPath(name, '/reset'), { language, import_code: !!u.import_until }).then(access => refresh().then(() => showAccess(_('User %s').format(name), access))))), ' ',
 			button(_('Remove…'), 'negative', () => ask(_('Remove %s?').format(name),
 				_('The session ends and the profile stops working. This cannot be undone.'),
 				_('Remove'), 'negative', () => request('DELETE', userPath(name)).then(refresh).then(ui.hideModal)))
@@ -303,7 +320,7 @@ function content() {
 		badge(u),
 		active(u) ? u.endpoint || '-' : '-',
 		active(u) ? '%1024.1mB / %1024.1mB'.format(u.bytes_received, u.bytes_sent) : '-',
-		u.wireguard ? _('never, WireGuard device') : u.logged_in ? date(u.session_ends) : '-',
+		u.wireguard ? _('never, WireGuard device') : u.mode == 'basic' ? _('never, mode Basic') : u.logged_in ? date(u.session_ends) : '-',
 		button(_('Details…'), 'edit', () => showUser(u.name))
 	]), E('em', _('There are no users yet.')));
 

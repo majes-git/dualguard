@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -83,8 +84,8 @@ type accessWithCodes struct {
 func withCodes(access userAccess) (*accessWithCodes, error) {
 	result := &accessWithCodes{userAccess: access, File: profileFile(access.Name, access.WireGuard)}
 	var err error
-	if access.WireGuard {
-		if result.QR, err = qrcode.Encode(access.Profile, qrcode.Low, -6); err != nil {
+	if access.WireGuard || access.Import != "" {
+		if result.QR, err = qrcode.Encode(cmp.Or(access.Import, access.Profile), qrcode.Low, -6); err != nil {
 			return nil, err
 		}
 	}

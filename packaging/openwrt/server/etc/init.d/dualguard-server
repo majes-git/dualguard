@@ -42,6 +42,11 @@ local_settings() {
 	line_list Routes route
 	line_list DNS dns
 	line_list DNSDomains dns_domain
+	line_list BasicAddress basic_address
+	line_list BasicAllow basic_allow
+	line_list BasicRoutes basic_route
+	line_list BasicDNS basic_dns
+	line_list BasicDNSDomains basic_dns_domain
 	line_from MTU mtu
 	line_from SessionLifetime session_lifetime
 	line_from KeyRenewal key_renewal
@@ -88,6 +93,7 @@ load_settings() {
 	config_get port server port 51820
 	config_get login_port server login_port 51821
 	config_get addresses server address
+	config_get basic_addresses server basic_address
 	config_get web_port server web_port 8446
 	config_get_bool passkeys server passkeys 0
 	config_get_bool fallback server fallback 0
@@ -171,7 +177,7 @@ service_data() {
 		fi
 	fi
 	# Private IPv6 addresses need NAT on the way to the Internet.
-	for network in $addresses; do
+	for network in $addresses $basic_addresses; do
 		case "$network" in f[cd]*:*)
 			json_add_object ""
 			json_add_string type nat

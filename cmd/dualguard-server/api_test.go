@@ -16,6 +16,7 @@ import (
 
 	"github.com/majes-git/dualguard/internal/biometric"
 	"github.com/majes-git/dualguard/internal/conf"
+	"github.com/majes-git/dualguard/internal/proto"
 	"github.com/majes-git/dualguard/internal/server"
 	"github.com/majes-git/dualguard/internal/totp"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -120,7 +121,9 @@ func TestAPIChangesUsersConcurrently(t *testing.T) {
 		old := find()
 		private, preshared, err := newKeys()
 		if err == nil {
-			err = changeConfig(func(data []byte) ([]byte, error) { return setKeys(data, name, private, preshared, true) })
+			err = changeConfig(func(data []byte) ([]byte, error) {
+				return storeKeys(data, &conf.User{Name: name, PublicKey: private.PublicKey(), PresharedKey: preshared, PrivateKey: private})
+			})
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -235,6 +238,76 @@ func TestAPIAddresses(t *testing.T) {
 	}
 	if fmt.Sprint(routes) != "[10.9.2.1/32 10.9.1.2/32]" {
 		t.Errorf("routes: %v", routes)
+	}
+}
+
+func TestAPIBasic(t *testing.T) {
+	dir := t.TempDir()
+	configPath, stateDir, runtimeDir, socketPath = filepath.Join(dir, "server.conf"), dir, dir, filepath.Join(dir, "none")
+	if err := initialize([]string{"--endpoint", "vpn.example.com", "--address", "10.99.0.1/24"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := changeConfig(func(data []byte) ([]byte, error) {
+		data, err := conf.SetServerKey(data, "BasicAddress", "10.99.1.0/24")
+		return append(data, conf.FormatToken("tool", "secret", conf.RoleUsers)...), err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newDaemon(&fakeVPN{}, c).api()
+	var answer userAccess
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+		want               string
+	}{
+		{"POST", "/v1/users", `{"name": "file", "addresses": "auto", "mode": "basic"}`, 201, `Mode = basic`},
+		{"POST", "/v1/users", `{"name": "anna", "addresses": "auto", "import_code": true}`, 201, `"addresses":["10.99.0.2"],"enabled":true,"mode":"strong"`},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "mode": "none"}`, 400, "the mode must be"},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "mode": "basic", "totp": true}`, 400, "no second factor"},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "mode": "basic", "wireguard": true}`, 400, "contradict"},
+		{"POST", "/v1/users", `{"name": "x", "addresses": "auto", "mode": "wireguard", "import_code": true}`, 400, "no one-time codes"},
+		{"POST", "/v1/users/file/totp", "", 409, "without a login"},
+		{"POST", "/v1/users", `{"name": "phone", "addresses": "auto", "mode": "basic", "import_code": true}`, 201, `"import":"[Import]`},
+	} {
+		r := httptest.NewRequest(step.method, step.path, strings.NewReader(step.body))
+		r.Header.Set("Authorization", "Bearer secret")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != step.status || !strings.Contains(w.Body.String(), step.want) {
+			t.Errorf("%s %s %s: %d %s", step.method, step.path, step.body, w.Code, w.Body)
+		}
+		answer = userAccess{apiUser: &apiUser{}}
+		json.Unmarshal(w.Body.Bytes(), &answer)
+	}
+	if answer.Profile != "" || answer.ImportUntil == nil || fmt.Sprint(answer.Addresses) != "[10.99.1.2]" {
+		t.Errorf("user with a one-time code: %+v, %+v", answer, answer.apiUser)
+	}
+
+	code, err := conf.ParseImport([]byte(answer.Import))
+	if err != nil || code == nil || code.Endpoint != "vpn.example.com:51821" {
+		t.Fatalf("one-time code: %+v, %v", code, err)
+	}
+	private, preshared, err := proto.ImportKeys(code.Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, clientPSK, _ := newKeys()
+	if err := importKeys(private.PublicKey(), client.PublicKey(), clientPSK); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = load(); err != nil {
+		t.Fatal(err)
+	}
+	u := c.Users[len(c.Users)-1]
+	if u.PublicKey != client.PublicKey() || u.PresharedKey != clientPSK || u.PresharedKey == preshared || !u.ImportUntil.IsZero() || !u.Basic {
+		t.Errorf("after the import: %+v", u)
+	}
+	if err := importKeys(private.PublicKey(), client.PublicKey(), clientPSK); err == nil {
+		t.Error("the one-time code works twice")
 	}
 }
 

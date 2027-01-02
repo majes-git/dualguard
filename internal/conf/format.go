@@ -43,6 +43,17 @@ func (c *Server) Format(secrets bool) []byte {
 	line("Routes", join(c.Routes))
 	line("DNS", join(c.DNS))
 	line("DNSDomains", strings.Join(c.DNSDomains, ", "))
+	line("BasicAddress", join(c.Basic.Addresses))
+	line("BasicAllow", join(c.Basic.Allow))
+	line("BasicRoutes", join(c.Basic.Routes))
+	line("BasicDNS", join(c.Basic.DNS))
+	if c.Basic.NoDNS {
+		line("BasicDNS", "none")
+	}
+	line("BasicDNSDomains", strings.Join(c.Basic.DNSDomains, ", "))
+	if c.Basic.AllDomains {
+		line("BasicDNSDomains", "all")
+	}
 	line("MTU", strconv.Itoa(c.MTU))
 	line("SessionLifetime", formatDuration(c.Lifetime))
 	line("KeyRenewal", formatDuration(c.KeyRenewal))
@@ -89,6 +100,12 @@ func (c *Server) Format(secrets bool) []byte {
 		secret("TOTP", totp.FormatSecret(u.TOTP))
 		if u.WireGuard {
 			line("WireGuard", "yes")
+		}
+		if u.Basic {
+			line("Basic", "yes")
+		}
+		if !u.ImportUntil.IsZero() {
+			line("ImportUntil", u.ImportUntil.UTC().Format(time.RFC3339))
 		}
 		if u.Disabled {
 			line("Disabled", "yes")

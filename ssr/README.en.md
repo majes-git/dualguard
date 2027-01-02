@@ -96,6 +96,10 @@ Below `advanced`:
 | `client-scripts` | `false` | Allow the clients to run [their own scripts](../README.en.md#scripts-when-connecting). The commands themselves are on the clients |
 | `client-metric` | | [Metric of the tunnel](../README.en.md#metric-on-windows) on Windows clients |
 | `forbidden-factor` | | [Second factors](../README.en.md#forbidding-second-factors) that are forbidden for all: `passkey`, `touch-id`, `windows-hello`, `security-key`. The REST API sets exceptions for single users. Without `passkey true`, there are no passkeys at all |
+| `basic-subnet` | | [Separate networks for devices without a second factor](#devices-without-a-second-factor) |
+| `basic-route` | | Networks that devices without a second factor reach through the VPN, instead of `tunnel-subnet` and `additional-route` |
+| `basic-dns-server` | | DNS servers for these devices, instead of `dns-server` |
+| `basic-dns-domain` | | Domains for these DNS servers, only in Basic mode, instead of `dns-domain` |
 | `session-lifetime` | `12` | Hours until the next login |
 | `web-url` | `https://ENDPOINT` | Address of the page for passkeys |
 
@@ -140,6 +144,29 @@ exit
 
 Existing users stay valid. Before you change from a network to a single address, their networks need an entry. If the address of the server stays the same, as from `10.0.0.0/24` to `10.0.0.1/32`, they do not have to log in again. For the way back, all users must have addresses from `tunnel-subnet` again, otherwise the server does not start.
 
+## Devices without a second factor
+
+Devices in [Basic mode](../README.en.md#basic-mode-without-a-second-factor) and with the WireGuard app log in without a second factor. With `basic-subnet`, they get their own addresses and so their own tenant:
+
+```
+dualguard
+    endpoint         vpn.example.com
+    tunnel-subnet    10.10.20.0/24
+    tunnel-tenant    vpn.corp
+
+    advanced
+        basic-subnet    10.10.30.0/24
+        basic-route     10.20.0.0/24
+
+        tenant-mapping  10.10.30.0/24
+            tenant  phones.corp
+        exit
+    exit
+exit
+```
+
+The services for this tenant in the SSR decide what the devices reach. `basic-route` only determines what the clients send into the tunnel. The plugin does not offer `BasicAllow`, the list of allowed destinations in the server itself. If `basic-subnet` is in `tunnel-subnet`, the tenant in `tunnel-tenant` applies without an entry in `tenant-mapping`.
+
 ## Certificate of the REST API
 
 If passkeys are off and neither `tls-cert` nor `tls-key` is set, the conductor makes a certificate for each router on a commit and hands it out to all of its nodes. It is valid for `endpoint` and all [service addresses](#service-addresses). If there already are files in the default place on the router, it keeps using those. Passkeys always need a certificate of your own, because browsers do not trust the one from the conductor.
@@ -165,12 +192,13 @@ curl --cacert vpn-router.pem -H "Authorization: Bearer TOKEN" https://203.0.113.
 
 ### Commands
 
-These commands are in the PCLI of the conductor and in its GUI, under “Plugins” in the tab “Commands”. The router, the node, the user name and, for `dualguard-add`, the address are input fields, in the PCLI for example `dualguard-kick router ROUTER node NODE max`.
+These commands are in the PCLI of the conductor and in its GUI, under “Plugins” in the tab “Commands”. The router, the node, the user name and, for `dualguard-add` and `dualguard-add-basic`, the address are input fields, in the PCLI for example `dualguard-kick router ROUTER node NODE max`.
 
 | Command | Effect |
 |---|---|
 | `dualguard-check` | Version, certificate, connection to the other node and problems, like `dualguard-server check` |
 | `dualguard-add` | Adds a user and shows the profile and the TOTP secret once, also as a QR code. The address is required: an IP, a network or `auto`, see [Addresses of the users](../README.en.md#addresses-of-the-users) |
+| `dualguard-add-basic` | Adds a device in [Basic mode](../README.en.md#basic-mode-without-a-second-factor) and shows its [one-time code](../README.en.md#import-with-a-one-time-code) once, also as a QR code. The address is required, as for `dualguard-add` |
 | `dualguard-log` | Last logins, refused attempts and ended sessions of a user on this node |
 | `dualguard-kick` | Ends the session. The user can log in again |
 | `dualguard-disable`, `dualguard-enable` | Locks a user out and ends the session, or lets the user in again |

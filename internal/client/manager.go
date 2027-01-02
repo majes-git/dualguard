@@ -254,6 +254,12 @@ func toIPC(err error) *ipc.Error {
 }
 
 func (m *Manager) importProfile(req *ipc.Request) (name string, ignored []string, err error) {
+	if code, err := conf.ParseImport([]byte(req.Profile)); err != nil {
+		return "", nil, err
+	} else if code != nil {
+		name, err = m.importCode(code, req.Name)
+		return name, nil, err
+	}
 	p, ignored, err := conf.ParseImported([]byte(req.Profile))
 	if err != nil {
 		return "", nil, err
@@ -396,6 +402,8 @@ func (m *Manager) connect(name string, credential Credential) error {
 	return m.establish(p, name, credential)
 }
 
+var errNoLogin = errors.New("this profile has no second factor, connect without one")
+
 // connectWithBrowser starts a login with a passkey. The result shows up in the
 // status. Disconnecting cancels it.
 func (m *Manager) connectWithBrowser(name string) error {
@@ -407,8 +415,8 @@ func (m *Manager) connectWithBrowser(name string) error {
 		return errBusy
 	}
 	defer m.op.Unlock()
-	if p.WireGuard != nil {
-		return errors.New("a WireGuard server knows no passkeys, connect without one")
+	if p.NoLogin() {
+		return errNoLogin
 	}
 	m.hardware.yield(false)
 	m.disconnect(true, newLogin)
@@ -455,8 +463,8 @@ func (m *Manager) startBiometricLogin(name string, key []byte) (message []byte, 
 		return nil, nil, errBusy
 	}
 	defer m.op.Unlock()
-	if p.WireGuard != nil {
-		return nil, nil, errors.New("a WireGuard server knows no biometrics, connect without them")
+	if p.NoLogin() {
+		return nil, nil, errNoLogin
 	}
 	m.disconnect(true, newLogin)
 	m.set(func() { m.state, m.name = ipc.Connecting, name })
@@ -492,7 +500,7 @@ func (m *Manager) loggedIn() (*Session, error) {
 		return nil, errors.New("connect with a code first")
 	}
 	if m.session == nil {
-		return nil, errors.New("a WireGuard server knows no biometrics, connect without them")
+		return nil, errNoLogin
 	}
 	return m.session, nil
 }
@@ -573,7 +581,7 @@ func (m *Manager) register(code string) (string, error) {
 		return "", errors.New("connect with a code first")
 	}
 	if session == nil {
-		return "", errors.New("a WireGuard server knows no passkeys")
+		return "", errNoLogin
 	}
 	return session.Register(context.Background(), code)
 }
@@ -598,6 +606,10 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 	var quiet []wgtypes.Key
 	if p.WireGuard != nil {
 		config, quiet, err = wireGuardConfig(ctx, p)
+	} else if p.Basic {
+		if session, err = FetchSettings(ctx, p); err == nil {
+			config = session.config()
+		}
 	} else {
 		credential.report(steps, runtime.GOOS)
 		if session, err = Login(ctx, p, credential); err == nil {
@@ -631,6 +643,9 @@ func (m *Manager) establish(p *conf.Profile, name string, credential Credential)
 				way, config.Peers[0].Endpoint = session.Path.start(pathCtx)
 			}
 		}
+	}
+	if p.Basic {
+		session = nil // there is no login that could end
 	}
 	config.steps = steps
 	t, err := newTunnel(config)
@@ -844,7 +859,7 @@ func (m *Manager) watch(connection context.Context, s *Session, t tunnel) {
 	}
 }
 
-// watchWireGuard notices when a common WireGuard server does not answer. The
+// watchWireGuard notices when a server without a login does not answer. The
 // tunnel stays, so that nothing leaks.
 func (m *Manager) watchWireGuard(ctx context.Context, t tunnel) {
 	tick := time.NewTicker(2 * time.Second)
@@ -939,7 +954,7 @@ func (m *Manager) status() *ipc.Status {
 		if p.LocalNetwork {
 			st.LocalNetwork = append(st.LocalNetwork, name)
 		}
-		if p.WireGuard != nil {
+		if p.NoLogin() {
 			st.WireGuard = append(st.WireGuard, name)
 		}
 	}
@@ -960,8 +975,8 @@ func (m *Manager) status() *ipc.Status {
 			st.Routes = texts(s.Routes)
 		}
 		if stats, err := m.tunnel.Stats(); err == nil {
-			if s := m.session; s != nil && s.Path.usesTLS(stats.Endpoint) {
-				st.Server = s.Path.FallbackAddress.String() + " (TLS)"
+			if p := c.Path; p != nil && p.usesTLS(stats.Endpoint) {
+				st.Server = p.FallbackAddress.String() + " (TLS)"
 			}
 			st.Rx, st.Tx = stats.Rx, stats.Tx
 			if !stats.LastHandshake.IsZero() {

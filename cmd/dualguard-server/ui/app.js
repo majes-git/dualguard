@@ -26,8 +26,15 @@ const texts = {
   nameHint: tr("Every device needs its own user. Letters, digits and _ . @ - are allowed.", "Jedes Gerät braucht einen eigenen Benutzer. Erlaubt sind Buchstaben, Ziffern und _ . @ -"),
   addressHint: tr("An address, a network like 10.10.21.0/24 for the next free address in it, or auto for the next free ones of the server. Separate several with commas.", "Eine Adresse, ein Netz wie 10.10.21.0/24 für die nächste freie Adresse darin oder auto für die nächsten freien des Servers. Mehrere mit Komma trennen."),
   withTOTP: tr("Codes from an authenticator app (otherwise only passkeys)", "Codes aus einer Authenticator-App (sonst nur Passkeys)"),
-  withWireGuard: tr("For the common WireGuard app, without a second factor", "Für die normale WireGuard-App, ohne zweiten Faktor"),
+  mode: tr("Mode", "Modus"),
+  strong: tr("Strong: DualGuard with a second factor", "Strong: DualGuard mit zweitem Faktor"),
+  basic: tr("Basic: DualGuard without a second factor", "Basic: DualGuard ohne zweiten Faktor"),
+  withWireGuard: tr("WireGuard: for the common WireGuard app", "WireGuard: für die normale WireGuard-App"),
+  withCode: tr("Import with a one-time code", "Import per Einmal-Code"),
+  codeHint: tr("The device makes its keys itself, so the code is worthless after the import. It needs DualGuard 2.0 or newer.", "Das Gerät erzeugt seine Schlüssel selbst, der Code ist nach dem Import wertlos. Nötig ist DualGuard 2.0 oder neuer."),
+  newImport: tr("One-time code with QR code…", "Einmal-Code mit QR-Code…"),
   wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
+  basicHint: tr("Whoever has the profile or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer das Profil oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
   cancel: tr("Cancel", "Abbrechen"),
   create: tr("Add", "Anlegen"),
   close: tr("Close", "Schließen"),
@@ -62,7 +69,8 @@ for (const element of document.querySelectorAll("[data-text]")) element.textCont
 $("search").placeholder = tr("Search", "Suchen");
 $("search").setAttribute("aria-label", $("search").placeholder);
 $("link-url").setAttribute("aria-label", "Link");
-$("profile-qr-image").alt = tr("QR code for the WireGuard app", "QR-Code für die WireGuard-App");
+$("profile-qr-image").alt = tr("QR code with the profile", "QR-Code mit dem Profil");
+$("import-text").setAttribute("aria-label", tr("One-time code as text", "Einmal-Code als Text"));
 $("qr-image").alt = tr("QR code for the authenticator app", "QR-Code für die Authenticator-App");
 
 let users = [];
@@ -211,6 +219,11 @@ function bytes(n) {
 
 function state(u) {
   if (!u.enabled) return { kind: "locked", text: tr("Disabled", "Gesperrt") };
+  if (u.import_until) {
+    return new Date(u.import_until) > Date.now()
+      ? { kind: "off", text: tr("Not imported yet", "Noch nicht importiert") }
+      : { kind: "off", text: tr("One-time code expired", "Einmal-Code abgelaufen") };
+  }
   if (u.connected) return { kind: "on", text: tr("Connected", "Verbunden") };
   if (u.logged_in) return { kind: "idle", text: tr("Logged in, not reachable", "Angemeldet, nicht erreichbar") };
   return { kind: "off", text: tr("Not connected", "Nicht verbunden") };
@@ -220,6 +233,7 @@ const kindName = (key) => ({ passkey: "Passkey", touch_id: "Touch ID", windows_h
 
 function factor(u) {
   if (u.wireguard) return tr("none (WireGuard app)", "keiner (WireGuard-App)");
+  if (u.mode === "basic") return tr("none (Basic)", "keiner (Basic)");
   const list = u.totp ? ["TOTP"] : [];
   if (u.passkeys) list.push(u.passkeys === 1 ? "1 Passkey" : `${u.passkeys} Passkeys`);
   list.push(...new Set(u.biometric_keys.map(kindName)));
@@ -292,18 +306,27 @@ function renderFacts() {
 
   $("download").hidden = !u.profile_stored;
   $("show-profile-qr").hidden = !u.wireguard || !u.profile_stored || !$("profile-qr").hidden;
-  $("new-profile").classList.toggle("primary", !u.profile_stored);
-  $("profile-text").textContent = u.profile_stored && u.wireguard
+  $("new-profile").classList.toggle("primary", !u.profile_stored && !u.import_until);
+  $("new-import").classList.toggle("primary", !!u.import_until && $("profile-qr").hidden);
+  $("new-import").hidden = u.wireguard;
+  const device = u.mode !== "strong";
+  $("profile-text").textContent = u.import_until && !$("profile-qr").hidden
+    ? tr(`Scan the QR code with DualGuard, or save the text as a file with the ending .dgconf and import that. It works once, until ${time(u.import_until)}, and is shown only now.`, `Scanne den QR-Code mit DualGuard, oder speichere den Text als Datei mit der Endung .dgconf und importiere sie. Er gilt einmal, bis ${time(u.import_until)}, und ist nur jetzt zu sehen.`)
+    : u.import_until
+    ? tr("The device has not imported its one-time code yet. The server cannot show it again, but it can make a new one.", "Das Gerät hat seinen Einmal-Code noch nicht importiert. Der Server kann ihn nicht noch einmal anzeigen, aber einen neuen erzeugen.")
+    : u.profile_stored && u.mode === "basic"
+    ? tr("Import this file in DualGuard. Send it over a secure channel. A phone can scan a QR code with a one-time code instead. ", "Importiere diese Datei in DualGuard. Schicke sie über einen sicheren Weg. Ein Handy kann stattdessen einen QR-Code mit einem Einmal-Code scannen. ") + texts.basicHint
+    : u.profile_stored && u.wireguard
     ? tr("Scan the QR code with the WireGuard app or import the file there. ", "Scanne den QR-Code mit der WireGuard-App oder importiere dort die Datei. ") + texts.wireGuardHint
     : u.profile_stored
-    ? tr("The user imports this file in DualGuard. Send it over a secure channel, and not together with the QR code.", "Der Benutzer importiert diese Datei in DualGuard. Schicke sie über einen sicheren Weg und nicht zusammen mit dem QR-Code.")
+    ? tr("The user imports this file in DualGuard. Send it over a secure channel, and not together with the QR code for the authenticator app. A phone can scan a QR code with a one-time code instead.", "Der Benutzer importiert diese Datei in DualGuard. Schicke sie über einen sicheren Weg und nicht zusammen mit dem QR-Code für die Authenticator-App. Ein Handy kann stattdessen einen QR-Code mit einem Einmal-Code scannen.")
     : tr("The server does not have the private key of this user, so it cannot show the profile. A new profile solves that.", "Der Server hat den privaten Schlüssel dieses Benutzers nicht und kann das Profil darum nicht anzeigen. Ein neues Profil löst das.");
   $("totp-text").textContent = u.totp
     ? tr("The user scans the QR code once with the authenticator app.", "Der Benutzer scannt den QR-Code einmal mit der Authenticator-App.")
     : tr("This user can only log in with a passkey.", "Dieser Benutzer kann sich nur mit einem Passkey anmelden.");
-  $("totp").hidden = u.wireguard;
+  $("totp").hidden = device;
   $("show-qr").hidden = !u.totp || !$("qr").hidden;
-  $("passkeys").hidden = !passkeys || u.wireguard;
+  $("passkeys").hidden = !passkeys || device || !!u.import_until;
   const forbidden = u.forbidden_2fa.includes("passkey");
   $("passkey-link").hidden = forbidden;
   if (forbidden) $("link").hidden = true;
@@ -344,6 +367,8 @@ function hideSecrets() {
   $("qr").hidden = $("profile-qr").hidden = $("link").hidden = true;
   $("qr-image").removeAttribute("src");
   $("profile-qr-image").removeAttribute("src");
+  $("import-text").hidden = true;
+  $("qr-key").textContent = $("import-text").value = "";
   $("qr-key").textContent = $("link-url").value = "";
 }
 
@@ -363,6 +388,9 @@ function showProfileQR(secrets) {
   $("profile-qr-image").src = "data:image/png;base64," + secrets.qr;
   $("profile-qr").hidden = false;
   $("show-profile-qr").hidden = true;
+  $("import-text").hidden = !secrets.import;
+  $("import-text").value = secrets.import || "";
+  renderFacts();
 }
 
 function download(secrets) {
@@ -379,17 +407,23 @@ onUser("download", async (name) => download(await request("GET", profilePath(nam
 
 onUser("show-profile-qr", async (name) => showProfileQR(await request("GET", profilePath(name))));
 
-onUser("new-profile", async (name) => {
-  const device = users.find((u) => u.name === name)?.wireguard;
-  if (!await ask(
-    tr(`Create a new profile for ${name}?`, `Neues Profil für ${name} erstellen?`),
+onUser("new-profile", (name) => newProfile(name, false));
+
+onUser("new-import", (name) => newProfile(name, true));
+
+async function newProfile(name, code) {
+  const user = users.find((u) => u.name === name);
+  const device = user?.mode !== "strong";
+  if (!user?.import_until && !await ask(
+    code ? tr(`Create a new one-time code for ${name}?`, `Neuen Einmal-Code für ${name} erstellen?`) : tr(`Create a new profile for ${name}?`, `Neues Profil für ${name} erstellen?`),
     device ? tr("The old profile stops working at once. The device has to import the new one.", "Das alte Profil gilt sofort nicht mehr. Das Gerät muss das neue importieren.") : tr("The old profile stops working at once, the session ends, and passkeys and Touch ID are deleted. The authenticator app stays as it is.", "Das alte Profil gilt sofort nicht mehr, die Sitzung endet, und Passkeys und Touch ID werden gelöscht. Die Authenticator-App bleibt eingerichtet."),
     tr("Create", "Erstellen"))) return;
-  const secrets = await request("POST", profilePath(name));
+  const secrets = await request("POST", profilePath(name) + (code ? "&code" : ""));
+  hideSecrets();
   await refresh();
-  if (device) showProfileQR(secrets);
+  if (code || user?.wireguard) showProfileQR({ qr: secrets.qr, import: secrets.import });
   else download(secrets);
-});
+}
 
 onUser("show-qr", async (name) => showQR(await request("GET", profilePath(name))));
 
@@ -467,21 +501,25 @@ $("add").addEventListener("click", () => {
 });
 
 function chooseKind() {
-  const device = $("new-wireguard").checked;
-  $("wireguard-hint").hidden = !device;
-  $("totp-row").hidden = device || !passkeys;
+  const mode = $("new-mode").value;
+  $("mode-hint").textContent = { basic: texts.basicHint, wireguard: texts.wireGuardHint }[mode] || "";
+  $("mode-hint").hidden = mode === "strong";
+  $("code-row").hidden = $("code-hint").hidden = mode === "wireguard";
+  $("totp-row").hidden = mode !== "strong" || !passkeys;
 }
-$("new-wireguard").addEventListener("change", chooseKind);
+$("new-mode").addEventListener("change", chooseKind);
 
 $("create").querySelector("form").addEventListener("submit", (event) => {
   event.preventDefault();
   act($("create"), async () => {
     const name = $("new-name").value;
     const addresses = $("new-address").value.split(",").map((s) => s.trim()).filter(Boolean);
-    const wireguard = $("new-wireguard").checked;
-    const totp = !wireguard && $("new-totp").checked;
+    const mode = $("new-mode").value;
+    const totp = mode === "strong" && $("new-totp").checked;
+    const code = mode !== "wireguard" && $("new-code").checked;
+    let created;
     try {
-      await request("POST", "/v1/users", { name, addresses, totp, wireguard, language });
+      created = await request("POST", "/v1/users", { name, addresses, totp, mode, import_code: code, language });
     } catch (e) {
       if (e.status === 409) e.message = tr("This name already exists.", "Diesen Namen gibt es schon.");
       throw e;
@@ -489,7 +527,8 @@ $("create").querySelector("form").addEventListener("submit", (event) => {
     await refresh();
     $("create").close();
     openUser(name);
-    if (totp || wireguard) act($("user"), async () => (totp ? showQR : showProfileQR)(await request("GET", profilePath(name))));
+    if (code) showProfileQR({ qr: created.qr, import: created.import });
+    if (totp || mode === "wireguard") act($("user"), async () => (totp ? showQR : showProfileQR)(await request("GET", profilePath(name))));
   });
 });
 

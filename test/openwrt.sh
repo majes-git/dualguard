@@ -55,7 +55,9 @@ step "OpenWrt from $image"
 remove
 docker network create --subnet $lan.0/24 $box-lan >/dev/null
 docker network create --subnet $wan.0/24 $box-wan >/dev/null
-docker create --name $box --privileged --network $box-lan --ip $lan.2 "$image" /sbin/init >/dev/null
+# with an empty log of the kernel, see openwrt-updates.sh
+docker create --name $box --privileged --network $box-lan --ip $lan.2 "$image" \
+	sh -c 'mkfifo /root/kmsg; exec 9<>/root/kmsg; mount --bind /root/kmsg /proc/kmsg; exec /sbin/init' >/dev/null
 docker network connect --ip $wan.2 $box-wan $box
 docker start $box >/dev/null
 wait_for router ubus call service list '{"name": "uhttpd"}'
@@ -155,7 +157,7 @@ step "status"
 rpc status | field '[(u["name"], u["connected"], u["bytes_received"] > 0) for u in v["users"]], v["problems"], v["wireguard"]' | tee "$tmp/status"
 grep -q "('openwrt', True, True)\], \[\]" "$tmp/status" || fail "wrong status"
 router dualguard-server user log openwrt | grep "logged in" || fail "no login in the log"
-rpc log | grep -q "logged in" || fail "no log for LuCI"
+grep -q "logged in" <<<"$(rpc log)" || fail "no log for LuCI"
 router dualguard-server check
 
 step "a restart keeps the session"
@@ -190,7 +192,7 @@ router sed -i '/^\[Sync\]/,$d' /etc/dualguard/local.conf
 
 step "VPN over TLS on port 443, next to LuCI"
 "$bin/dualguard" down
-router sh -c 'uclient-fetch -q --no-check-certificate -O - https://127.0.0.1/' | grep -qi luci || fail "LuCI is no longer on port 443"
+grep -qi luci <<<"$(router sh -c 'uclient-fetch -q --no-check-certificate -O - https://127.0.0.1/')" || fail "LuCI is no longer on port 443"
 in_client iptables -A OUTPUT -p udp -d $wan.2 -j DROP
 "$bin/dualguard" up openwrt --code "$(code "$url" 1)"
 "$bin/dualguard" status | tee "$tmp/status"

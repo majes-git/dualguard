@@ -62,8 +62,15 @@
     <label><span data-text="address"></span>
       <input id="new-address" required value="auto" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="address-hint"></label>
     <p class="hint" id="address-hint" data-text="addressHint"></p>
-    <label class="check"><input id="new-wireguard" type="checkbox" aria-describedby="wireguard-hint"> <span data-text="withWireGuard"></span></label>
-    <p class="hint" id="wireguard-hint" data-text="wireGuardHint" hidden></p>
+    <label><span data-text="mode"></span>
+      <select id="new-mode" aria-describedby="mode-hint">
+        <option value="strong" data-text="strong"></option>
+        <option value="basic" data-text="basic"></option>
+        <option value="wireguard" data-text="withWireGuard"></option>
+      </select></label>
+    <p class="hint" id="mode-hint"></p>
+    <label class="check" id="code-row"><input id="new-code" type="checkbox" aria-describedby="code-hint"> <span data-text="withCode"></span></label>
+    <p class="hint" id="code-hint" data-text="codeHint"></p>
     <label class="check" id="totp-row"><input id="new-totp" type="checkbox" checked> <span data-text="withTOTP"></span></label>
     <p class="error" role="alert"></p>
     <div class="buttons">
@@ -86,11 +93,13 @@
     <p id="profile-text"></p>
     <div id="profile-qr" class="qr" hidden>
       <img id="profile-qr-image" width="320" height="320">
+      <textarea id="import-text" rows="6" readonly spellcheck="false" hidden></textarea>
     </div>
     <div class="buttons">
       <button id="show-profile-qr" data-text="showQR"></button>
       <button class="primary" id="download" data-text="download"></button>
       <button id="new-profile" data-text="newProfile"></button>
+      <button id="new-import" data-text="newImport"></button>
     </div>
   </section>
 

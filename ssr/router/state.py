@@ -45,7 +45,7 @@ def main():
             if u["Connected"] or u["LoggedIn"]:
                 # A session goes on without the client, for example while the computer sleeps.
                 status = "connected" if u["Connected"] else "logged in"
-                ends = "never" if u["WireGuard"] else u["Expires"][:19].replace("T", " ")
+                ends = "never" if u["WireGuard"] or u.get("Basic") else u["Expires"][:19].replace("T", " ")
                 table.writerow([u["Name"], u["Address"], status, u["Endpoint"] or "-", u["Rx"], u["Tx"], ends])
             else:
                 table.writerow([u["Name"], u["Address"], "disconnected", "-", "-", "-", "-"])

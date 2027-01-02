@@ -510,3 +510,54 @@ msgstr "Hardware-Schlüssel nur im YubiKey"
 
 msgid "The certificate of Yubico must prove that the key was made in a YubiKey. An ESP32 or TPM cannot do that. Which users may use hardware keys is up to their rules."
 msgstr "Das Zertifikat von Yubico muss nachweisen, dass der Schlüssel in einem YubiKey entstanden ist. Ein ESP32 oder TPM kann das nicht. Welche Benutzer Hardware-Schlüssel verwenden dürfen, steht in ihren Regeln."
+
+msgid "Devices without a second factor"
+msgstr "Geräte ohne zweiten Faktor"
+
+msgid "These settings are for the modes Basic and WireGuard. Without an entry, the devices get the same as all users."
+msgstr "Diese Einstellungen gelten für die Modi Basic und WireGuard. Ohne Eintrag bekommen die Geräte dasselbe wie alle Benutzer."
+
+msgid "Networks for the devices"
+msgstr "Netze für die Geräte"
+
+msgid "With auto, the devices get addresses from these networks, and the other users do not."
+msgstr "Mit auto bekommen die Geräte Adressen aus diesen Netzen, die anderen Benutzer nicht."
+
+msgid "Allowed destinations"
+msgstr "Erlaubte Ziele"
+
+msgid "The devices reach only these addresses and networks through the VPN, and the DNS servers. Without an entry, only the firewall limits them."
+msgstr "Die Geräte erreichen durch das VPN nur diese Adressen und Netze und die DNS-Server. Ohne Eintrag schränkt sie nur die Firewall ein."
+
+msgid "Without an entry, these are the allowed destinations, or else the networks for all clients. WireGuard devices need a new file after a change."
+msgstr "Ohne Eintrag sind es die erlaubten Ziele, sonst die Netze für alle Clients. WireGuard-Geräte brauchen nach einer Änderung eine neue Datei."
+
+msgid "Only for the mode Basic, because the WireGuard app does not know this."
+msgstr "Nur für den Modus Basic, weil die WireGuard-App das nicht kennt."
+
+msgid "The user scans this code with DualGuard, or imports the file there. It works once within 24 hours, and is only available now."
+msgstr "Der Benutzer scannt diesen Code mit DualGuard oder importiert dort die Datei. Er gilt einmal, 24 Stunden lang, und ist nur jetzt zu sehen."
+
+msgid "QR code with the one-time code"
+msgstr "QR-Code mit dem Einmal-Code"
+
+msgid "Import this file in DualGuard. Whoever has it gets into the VPN. It is only available now, because the server does not keep the private key."
+msgstr "Importiere diese Datei in DualGuard. Wer sie hat, kommt ins VPN. Es gibt sie nur jetzt, denn der Server behält den privaten Schlüssel nicht."
+
+msgid "Basic: DualGuard without a second factor"
+msgstr "Basic: DualGuard ohne zweiten Faktor"
+
+msgid "One-time code"
+msgstr "Einmal-Code"
+
+msgid "The device makes its keys itself. Needs DualGuard 2.0."
+msgstr "Das Gerät erzeugt seine Schlüssel selbst. Braucht DualGuard 2.0."
+
+msgid "not used yet, valid until %s"
+msgstr "noch nicht benutzt, gilt bis %s"
+
+msgid "none, mode Basic"
+msgstr "keiner, Modus Basic"
+
+msgid "never, mode Basic"
+msgstr "nie, Modus Basic"

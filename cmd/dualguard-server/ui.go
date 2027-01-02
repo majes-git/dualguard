@@ -127,7 +127,13 @@ func (u *ui) handler() http.Handler {
 				writeJSON(w, http.StatusUnauthorized, apiError("not logged in"))
 				return
 			}
-			f.serve(w, r, "UI: "+remoteAddress(r).String())
+			endpoint(func(r *http.Request) (int, any, error) {
+				status, answer, err := f(r)
+				if access, ok := answer.(userAccess); ok && err == nil {
+					answer, err = withCodes(access)
+				}
+				return status, answer, err
+			}).serve(w, r, "UI: "+remoteAddress(r).String())
 		})
 	}
 	u.d.handleUsers(handle)
@@ -145,13 +151,18 @@ func (u *ui) handler() http.Handler {
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := resetKeys(name); err != nil {
+		reset, err := resetKeys(name, access{german, r.URL.Query().Has("code")})
+		if err != nil {
 			return 0, nil, err
 		}
 		if err := u.d.reload(); err != nil {
 			return 0, nil, err
 		}
 		p, err := storedProfile(name, german)
+		if err == nil && reset.code != nil {
+			p.Import = string(reset.code)
+			p.QR, err = qrcode.Encode(p.Import, qrcode.Low, -6)
+		}
 		return http.StatusOK, p, err
 	})
 
@@ -306,7 +317,8 @@ func (u *ui) logIn(address netip.Addr, password, code string, now time.Time) (st
 type userSecrets struct {
 	Profile string `json:"profile,omitempty"` // empty without a stored key
 	File    string `json:"file,omitempty"`    // name for the profile
-	QR      []byte `json:"qr,omitempty"`      // PNG of the profile for a WireGuard app
+	Import  string `json:"import,omitempty"`  // one-time code, shown only once
+	QR      []byte `json:"qr,omitempty"`      // PNG of the profile for a WireGuard app, or of Import
 	TOTPURL string `json:"totp_url,omitempty"`
 	TOTPKey string `json:"totp_key,omitempty"`
 	TOTPQR  []byte `json:"totp_qr,omitempty"` // PNG

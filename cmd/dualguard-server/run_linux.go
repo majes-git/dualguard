@@ -22,6 +22,7 @@ import (
 	"github.com/majes-git/dualguard/internal/relay"
 	"github.com/majes-git/dualguard/internal/server"
 	"github.com/majes-git/dualguard/internal/wg"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
 // errRestart means that the program has to start again with its new keys.
@@ -149,6 +150,11 @@ func serve() error {
 		// Only after the server has closed: its last answers go through the relay.
 		defer fallback.Close()
 	}
+	firewall := &basicFirewall{device: c.Interface}
+	defer firewall.remove()
+	if err := firewall.apply(c); err != nil { // before the server admits anybody
+		return err
+	}
 	s, err := server.New(c, dev, passkeys, biometrics, sessionsPath())
 	if err != nil {
 		return err
@@ -163,6 +169,13 @@ func serve() error {
 	go s.ServeTunnel(l)
 
 	d := newDaemon(s, c)
+	d.firewall = firewall.apply
+	s.OnImport(func(code, client, preshared wgtypes.Key) error {
+		if err := importKeys(code, client, preshared); err != nil {
+			return err
+		}
+		return d.reload()
+	})
 	routes := &hostRoutes{device: c.Interface, set: map[netip.Prefix]bool{}}
 	routes.apply(c)
 	d.routes = routes.apply

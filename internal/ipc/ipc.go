@@ -204,7 +204,7 @@ type Status struct {
 	Active        string     `json:"active,omitempty"`
 	Profiles      []string   `json:"profiles"`
 	LocalNetwork  []string   `json:"local_network,omitempty"` // profiles that allow it
-	WireGuard     []string   `json:"wireguard,omitempty"`     // profiles that connect without a login
+	WireGuard     []string   `json:"wireguard,omitempty"`     // profiles that connect without a login, also those with the mode Basic
 	Details       []*Details `json:"details,omitempty"`       // of all profiles that are valid
 	LastLog       int64      `json:"last_log,omitempty"`      // ID of the newest entry of CmdLog
 	Notice        *Error     `json:"notice,omitempty"`        // why there is no connection

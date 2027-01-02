@@ -87,7 +87,7 @@ step "another department"
 manage user address addr 10.10.22.7
 expect_routes "10.10.22.7 "
 "$bin/dualguard" up addr --code "$(code 1)"
-"$bin/dualguard" status | grep -q 10.10.22.7 || fail "the client has another address"
+grep -q 10.10.22.7 <<<"$("$bin/dualguard" status)" || fail "the client has another address"
 reach && fail "the firewall does not see the new address"
 ip netns exec addr-lan iptables -I INPUT -s 10.10.22.0/24 -j ACCEPT
 reach || fail "the lan is not reachable from the new address"

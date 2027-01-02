@@ -272,13 +272,14 @@ func NameFromFile(file string) string {
 // user with WireGuard set.
 func (c *Server) DeviceProfile(u *User, private wgtypes.Key) ([]byte, error) {
 	service := c.Addresses[0].Addr()
-	routes := slices.Clone(c.Routes)
-	if !slices.ContainsFunc(routes, func(r netip.Prefix) bool { return r.Contains(service) }) {
+	routes, dns, _ := c.ForDevices() // the app knows no DNS for single domains
+	// The server does not answer with BasicAllow, and BasicRoutes is meant as it is.
+	if len(c.Basic.Allow) == 0 && len(c.Basic.Routes) == 0 && !slices.ContainsFunc(routes, func(r netip.Prefix) bool { return r.Contains(service) }) {
 		routes = append(routes, netip.PrefixFrom(service, service.BitLen()))
 	}
 	// No name, because the official apps refuse settings that they do not know.
 	p := &Profile{PrivateKey: private, WireGuard: &WireGuard{
-		Addresses: u.Addresses, DNS: c.DNS, MTU: c.MTU,
+		Addresses: u.Addresses, DNS: dns, MTU: c.MTU,
 		Peers: []*WireGuardPeer{{
 			PublicKey: c.TunnelKey.PublicKey(), PresharedKey: u.PresharedKey,
 			Endpoint: net.JoinHostPort(c.Endpoint, fmt.Sprint(c.Port)), AllowedIPs: routes,

@@ -79,6 +79,16 @@ const (
 	// the case that this message was lost. The answer is empty or ErrNoSession, or
 	// ErrBadRequest from older servers.
 	TypeCheck = "check"
+
+	// TypeImport exchanges the keys of a one-time code, see ImportKeys, for the public
+	// key of the client and a new pre-shared key. From then on, the code is useless.
+	// If the answer is lost, the client can repeat the same request for a minute.
+	TypeImport = "import"
+
+	// TypeSettings asks for the settings of a device without a second factor. The
+	// Session in the answer has nothing that belongs to a login: no token, no
+	// service and no times.
+	TypeSettings = "settings"
 )
 
 // Error codes of a Response.
@@ -96,6 +106,8 @@ const (
 	ErrBadRequest    = "bad_request"
 	ErrVersion       = "version"
 	ErrServerFault   = "server_fault"
+	ErrImportUsed    = "import_used"    // another client has used the one-time code
+	ErrImportExpired = "import_expired" // nobody has used it in time
 )
 
 type Request struct {
@@ -104,9 +116,9 @@ type Request struct {
 	Code             string `json:"code,omitempty"`              // login, register, register_biometric, reset
 	Proof            []byte `json:"proof,omitempty"`             // login with a passkey, instead of the code
 	Callback         string `json:"callback,omitempty"`          // passkey, port and path of the client on 127.0.0.1
-	PublicKey        []byte `json:"public_key,omitempty"`        // login, key for the data tunnel
+	PublicKey        []byte `json:"public_key,omitempty"`        // login, import; key for the data tunnel
 	Token            []byte `json:"token,omitempty"`             // renew, logout, watch, check, register, register_biometric, reset, biometric in a session
-	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew
+	EncapsulationKey []byte `json:"encapsulation_key,omitempty"` // login, renew, import
 	KeyHash          []byte `json:"key_hash,omitempty"`          // renew, KeyHash of the pre-shared key in use
 	BiometricKey     []byte `json:"biometric_key,omitempty"`     // biometric, register_biometric, login; SubjectPublicKeyInfo
 	KeyKind          string `json:"key_kind,omitempty"`          // biometric, register_biometric, see package biometric
@@ -132,8 +144,12 @@ type Response struct {
 	URL         string   `json:"url,omitempty"`         // passkey, register; page for the browser
 	Challenge   []byte   `json:"challenge,omitempty"`   // biometric
 	Credentials [][]byte `json:"credentials,omitempty"` // biometric, security_keys; IDs of the security keys
-	Session     *Session `json:"session,omitempty"`     // login
+	Session     *Session `json:"session,omitempty"`     // login, settings
+	Basic       bool     `json:"basic,omitempty"`       // import; the profile has no second factor
 }
+
+// ImportTimeout is how long the server answers a repeated TypeImport.
+const ImportTimeout = time.Minute
 
 // Session is what the client needs to configure the data tunnel, except for
 // the host of the endpoint and the pre-shared key.
@@ -204,16 +220,45 @@ func LoginAddr(publicKey wgtypes.Key) netip.Addr {
 // PresharedKey derives the pre-shared key of the data tunnel from the ML-KEM
 // shared secret and binds it to the whole exchange.
 func PresharedKey(sharedSecret []byte, client, server wgtypes.Key, encapsulationKey, ciphertext, token []byte) (wgtypes.Key, error) {
+	return exchangedKey("dualguard v1 preshared key", sharedSecret, client, server, encapsulationKey, ciphertext, token)
+}
+
+// ImportedKey does the same for the pre-shared key of an imported profile. The server
+// has the key of the login tunnel, and code is the public key from ImportKeys.
+func ImportedKey(sharedSecret []byte, client, server, code wgtypes.Key, encapsulationKey, ciphertext []byte) (wgtypes.Key, error) {
+	return exchangedKey("dualguard v1 imported preshared key", sharedSecret, client, server, encapsulationKey, ciphertext, code[:])
+}
+
+func exchangedKey(label string, sharedSecret []byte, client, server wgtypes.Key, encapsulationKey, ciphertext, token []byte) (wgtypes.Key, error) {
 	transcript := sha256.New()
 	for _, part := range [][]byte{client[:], server[:], encapsulationKey, ciphertext, token} {
 		sum := sha256.Sum256(part)
 		transcript.Write(sum[:])
 	}
-	b, err := hkdf.Key(sha256.New, sharedSecret, transcript.Sum(nil), "dualguard v1 preshared key", wgtypes.KeyLen)
+	b, err := hkdf.Key(sha256.New, sharedSecret, transcript.Sum(nil), label, wgtypes.KeyLen)
 	if err != nil {
 		return wgtypes.Key{}, err
 	}
 	return wgtypes.NewKey(b)
+}
+
+// ImportCodeSize is the size of a one-time code in bytes.
+const ImportCodeSize = 32
+
+// ImportKeys returns the keys of the login tunnel that a one-time code stands for.
+func ImportKeys(code []byte) (private, preshared wgtypes.Key, err error) {
+	if len(code) != ImportCodeSize {
+		return private, preshared, errors.New("wrong length of the one-time code")
+	}
+	b, err := hkdf.Key(sha256.New, code, nil, "dualguard v1 import", 2*wgtypes.KeyLen)
+	if err != nil {
+		return private, preshared, err
+	}
+	copy(private[:], b)
+	copy(preshared[:], b[wgtypes.KeyLen:])
+	private[0] &= 248 // as in every key for X25519
+	private[31] = private[31]&127 | 64
+	return private, preshared, nil
 }
 
 // BiometricMessage is what a computer signs for a login: the challenge of the server
@@ -256,7 +301,11 @@ func Key(b []byte) (wgtypes.Key, error) {
 
 // Valid checks what the client is about to configure.
 func (s *Session) Valid() bool {
-	return len(s.Token) > 0 && s.Port != 0 && s.Service.IsValid() && len(s.Addresses) > 0 && len(s.Routes) > 0 &&
-		s.MTU >= 576 && s.MTU <= 9000 && s.Lifetime > 0 && s.RenewEvery > 0 &&
-		s.Metric >= 0 && s.Metric <= MaxMetric
+	return len(s.Token) > 0 && s.Service.IsValid() && s.Lifetime > 0 && s.RenewEvery > 0 && s.ValidSettings()
+}
+
+// ValidSettings does the same for the answer to TypeSettings.
+func (s *Session) ValidSettings() bool {
+	return s.Port != 0 && len(s.Addresses) > 0 && len(s.Routes) > 0 &&
+		s.MTU >= 576 && s.MTU <= 9000 && s.Metric >= 0 && s.Metric <= MaxMetric
 }
