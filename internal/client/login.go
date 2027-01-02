@@ -103,10 +103,11 @@ type Session struct {
 	ServerKey    wgtypes.Key
 	PresharedKey wgtypes.Key
 	Expires      time.Time
-	LocalNetwork bool   // see conf.Profile
-	Path         path   // to the server
-	ownMetric    bool   // the profile replaces the one from the server
-	dial         Dialer // through the tunnel, nil if the system does it
+	LocalNetwork bool            // see conf.Profile
+	Path         path            // to the server
+	ownMetric    bool            // the profile replaces the one from the server
+	dial         Dialer          // through the tunnel, nil if the system does it
+	stored       *storedSettings // nil with a login
 }
 
 // connect opens a connection to the server through the tunnel.

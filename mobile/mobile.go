@@ -39,6 +39,9 @@ type Listener interface {
 	// LoginRequired means that the session of a tunnel has ended. The tunnel stays and
 	// blocks its networks until Connect or Disconnect.
 	LoginRequired(name, reason string)
+	// SettingsChanged has what the app stores for the next ConnectStored. With apply,
+	// the tunnel still uses the old settings, until Apply.
+	SettingsChanged(name, settings string, apply bool)
 }
 
 // Translate returns an error in the language with this code, if it is known.
@@ -136,6 +139,7 @@ type tunnel struct {
 	mode      string
 	addresses []netip.Addr
 	device    wg.Device
+	ctx       context.Context // until stop
 	stop      context.CancelFunc
 	ended     error // why it needs a new login, under VPN.mu
 }
@@ -175,7 +179,19 @@ func NewVPN(system Resolver, listener Listener) (*VPN, error) {
 // with a second factor. The result is the profile to store if the server has changed it,
 // or else empty.
 func (v *VPN) Connect(profile, code string) (string, error) {
-	return v.connect(profile, client.Credential{Code: strings.ReplaceAll(code, " ", "")})
+	return v.connect(profile, client.Credential{Code: strings.ReplaceAll(code, " ", "")}, "", false)
+}
+
+// ConnectStored is Connect for a profile without a second factor. With settings from
+// Listener.SettingsChanged, it works while the login port of the server does not answer.
+func (v *VPN) ConnectStored(profile, settings string) (string, error) {
+	return v.connect(profile, client.Credential{}, settings, false)
+}
+
+// Apply replaces a tunnel by one with other settings. Like after Connect, the app then
+// needs a new interface.
+func (v *VPN) Apply(profile, settings string) (string, error) {
+	return v.connect(profile, client.Credential{}, settings, true)
 }
 
 // Login waits for the signature of a key in this device.
@@ -211,7 +227,7 @@ func StartLogin(profile string, key []byte) (*Login, error) {
 
 // ConnectSigned is Connect with a signature instead of a code.
 func (v *VPN) ConnectSigned(profile string, login *Login, signature []byte) (string, error) {
-	return v.connect(profile, client.Credential{Biometric: login.start, Signature: slices.Clone(signature)})
+	return v.connect(profile, client.Credential{Biometric: login.start, Signature: slices.Clone(signature)}, "", false)
 }
 
 // Register adds a key of this device for later logins to the profile, which has to be
@@ -228,12 +244,15 @@ func (v *VPN) Register(name, code string, key []byte, device string) error {
 	return t.Register(ctx, conf.Android, strings.ReplaceAll(code, " ", ""), slices.Clone(key), device)
 }
 
-func (v *VPN) connect(profile string, credential client.Credential) (string, error) {
+func (v *VPN) connect(profile string, credential client.Credential, settings string, replace bool) (string, error) {
 	p, err := conf.ParseProfile([]byte(profile))
 	if err != nil {
 		return "", err
 	}
-	if v.connected(p.Name) {
+	if v.connected(p.Name) != replace {
+		if replace {
+			return "", fmt.Errorf("%s is not connected", p.Name)
+		}
 		return "", fmt.Errorf("%s is connected already", p.Name)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -241,7 +260,7 @@ func (v *VPN) connect(profile string, credential client.Credential) (string, err
 	v.mu.Lock()
 	v.abort = cancel
 	v.mu.Unlock()
-	e, err := client.Prepare(ctx, p, credential)
+	e, err := client.Prepare(ctx, p, credential, settings)
 	if err != nil {
 		return "", err
 	}
@@ -249,8 +268,14 @@ func (v *VPN) connect(profile string, credential client.Credential) (string, err
 	for _, a := range e.Addresses {
 		t.addresses = append(t.addresses, a.Addr())
 	}
-	if err := v.add(t); err != nil {
+	if err := v.add(t, replace); err != nil {
 		return "", err
+	}
+	if e.Settings != "" {
+		v.listener.SettingsChanged(p.Name, e.Settings, false)
+	}
+	if p.Basic {
+		go v.refresh(t, e.Settings != "" || replace)
 	}
 	if p.Fallback != e.Fallback {
 		p.Fallback = e.Fallback
@@ -275,12 +300,48 @@ func (v *VPN) connected(name string) bool {
 	return t != nil && t.ended == nil
 }
 
-// add starts a tunnel. It replaces one with the same name whose session has ended.
-func (v *VPN) add(t *tunnel) error {
+const (
+	refreshEvery = 24 * time.Hour
+	refreshRetry = 15 * time.Minute
+)
+
+// refresh asks for changed settings now, unless they are fresh, and once a day.
+func (v *VPN) refresh(t *tunnel, fresh bool) {
+	next := time.Now().Round(0) // a phone that sleeps stops the other clock
+	if fresh {
+		next = next.Add(refreshEvery)
+	}
+	for {
+		if now := time.Now().Round(0); !now.Before(next) {
+			ctx, cancel := context.WithTimeout(t.ctx, timeout)
+			settings, err := t.Refresh(ctx)
+			cancel()
+			if t.ctx.Err() != nil {
+				return
+			}
+			next = now.Add(refreshEvery)
+			if err != nil {
+				next = now.Add(refreshRetry)
+			} else if settings != "" {
+				v.listener.SettingsChanged(t.name, settings, true)
+				return // Apply makes another tunnel
+			}
+		}
+		select {
+		case <-t.ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// add starts a tunnel. It replaces one with the same name whose session has ended, or any
+// with replace.
+func (v *VPN) add(t *tunnel, replace bool) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	old := v.find(t.name)
-	if old != nil && old.ended == nil {
+	if old != nil && old.ended == nil && !replace {
 		return fmt.Errorf("%s is connected already", t.name)
 	}
 	for _, o := range v.tunnels {
@@ -297,11 +358,14 @@ func (v *VPN) add(t *tunnel) error {
 		return err
 	}
 	t.device = wg.NewWithTUN(t.name, in)
-	var ctx context.Context
-	ctx, t.stop = context.WithCancel(context.Background())
-	if err := t.Start(ctx, t.device, in.Dial); err != nil {
+	t.ctx, t.stop = context.WithCancel(context.Background())
+	if err := t.Start(t.ctx, t.device, in.Dial); err != nil {
 		t.close()
 		return err
+	}
+	if old == nil && replace { // disconnected meanwhile
+		t.close()
+		return fmt.Errorf("%s is not connected", t.name)
 	}
 	if old != nil {
 		v.tunnels[slices.Index(v.tunnels, old)] = t
@@ -310,7 +374,7 @@ func (v *VPN) add(t *tunnel) error {
 		v.tunnels = append(v.tunnels, t)
 	}
 	go func() {
-		ended := t.Watch(ctx)
+		ended := t.Watch(t.ctx)
 		if ended == nil {
 			return
 		}

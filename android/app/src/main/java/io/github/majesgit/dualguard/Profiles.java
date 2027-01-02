@@ -17,7 +17,7 @@ import io.github.majesgit.dualguard.core.mobile.Mobile;
 /** Profiles in the private folder of the app. */
 final class Profiles {
     static final String STRONG = "strong", BASIC = "basic";
-    private static final String EXTENSION = ".dgconf";
+    private static final String EXTENSION = ".dgconf", SETTINGS = ".settings";
 
     /** What the app shows of a profile. */
     record Info(String name, String mode, String server, String key) {
@@ -90,15 +90,35 @@ final class Profiles {
             throw new IOException("a profile named \"" + changed + "\" already exists");
         }
         write(changed, profile);
+        String settings = settings(old);
+        if (!settings.isEmpty()) {
+            writeSettings(changed, settings);
+        }
         remove(old);
         return changed;
     }
 
     void write(String name, String profile) throws IOException {
-        AtomicFile file = file(name);
+        write(file(name), profile);
+    }
+
+    /** What the server of a Basic profile has sent the last time, or empty. */
+    String settings(String name) {
+        try {
+            return new String(settingsFile(name).readFully(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    void writeSettings(String name, String settings) throws IOException {
+        write(settingsFile(name), settings);
+    }
+
+    private static void write(AtomicFile file, String text) throws IOException {
         FileOutputStream out = file.startWrite();
         try {
-            out.write(profile.getBytes(StandardCharsets.UTF_8));
+            out.write(text.getBytes(StandardCharsets.UTF_8));
             file.finishWrite(out);
         } catch (IOException e) {
             file.failWrite(out);
@@ -108,6 +128,11 @@ final class Profiles {
 
     void remove(String name) {
         file(name).delete();
+        settingsFile(name).delete();
+    }
+
+    private AtomicFile settingsFile(String name) {
+        return new AtomicFile(new File(folder, name + SETTINGS));
     }
 
     private AtomicFile file(String name) {

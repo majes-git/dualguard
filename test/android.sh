@@ -275,6 +275,23 @@ logged "the network has changed" $((changes + 1))
 expect "a sees 10.99.0.2" web 10.1.0.53
 phone svc wifi enable
 
+step "a device connects without the login port, and gets new settings as soon as it is back"
+sudo ip netns exec an-b iptables -A INPUT -p udp --dport 51821 -j DROP
+start --es connect phone-b
+logged ": connected phone-b" 2
+expect "b sees 10.99.0.2" web 10.2.0.53
+start --es disconnect phone-b
+logged "disconnected phone-b" 2
+sudo ip netns exec an-b iptables -F INPUT
+server b user address phone-b 10.99.0.9 >/dev/null
+start --es connect phone-b
+logged "new settings for phone-b"
+expect "b sees 10.99.0.9" web 10.2.0.53
+expect "a sees 10.99.0.2" web 10.1.0.53
+start --es disconnect phone-b
+logged "disconnected phone-b" 3
+server b user address phone-b 10.99.0.2 >/dev/null
+
 step "mode Strong: login with a code in the user interface, beside the other tunnel"
 url=$(server b user add phone-s --address auto --out "$tmp/b/strong" | grep -o "otpauth://[^ ]*" | head -1)
 start --es import "$(sudo base64 -w0 "$tmp/b/strong")"

@@ -31,7 +31,10 @@ type External struct {
 	Expires    time.Time      // zero without a login
 	Service    netip.AddrPort // for requests through the tunnel, invalid without a login
 	Fallback   string         // see conf.Profile, the server may have changed it
+	Settings   string         // of a device for its next Prepare, if the server has sent them now
 
+	profile *conf.Profile
+	stored  *storedSettings // nil with a login
 	config  *tunnelConfig
 	session *Session      // nil without a login
 	quiet   []wgtypes.Key // see wireGuardConfig
@@ -45,15 +48,24 @@ type External struct {
 func (e *External) PresharedKey() wgtypes.Key { k, _ := e.psk.Load().(wgtypes.Key); return k }
 
 // Prepare contacts the server. The credential is only for a profile with a second factor.
-func Prepare(ctx context.Context, p *conf.Profile, credential Credential) (*External, error) {
-	e := &External{Fallback: p.Fallback}
+// With the Settings of an earlier tunnel, a device does not need the login port. Then
+// Refresh should follow.
+func Prepare(ctx context.Context, p *conf.Profile, credential Credential, settings string) (*External, error) {
+	e := &External{Fallback: p.Fallback, profile: p}
 	var s *Session
 	var err error
 	switch {
 	case p.WireGuard != nil:
 		e.config, e.quiet, err = wireGuardConfig(ctx, p)
 	case p.Basic:
-		s, err = FetchSettings(ctx, p)
+		if stored := parseSettings(settings); stored != nil {
+			s, err = useSettings(ctx, p, stored)
+		} else if s, err = FetchSettings(ctx, p); err == nil {
+			e.Settings = s.stored.text()
+		}
+		if err == nil {
+			e.stored = s.stored
+		}
 	default:
 		if s, err = Login(ctx, p, credential); err == nil {
 			e.session, e.Expires, e.Service = s, s.Expires, netip.AddrPortFrom(s.Service, proto.Port)
@@ -147,6 +159,19 @@ func (e *External) Works(stats wg.Stats, now time.Time) (works, starting bool) {
 	}
 	// Without a keepalive, there is no handshake as long as nobody sends anything.
 	return len(e.quiet) > 0 || now.Round(0).Sub(stats.LastHandshake) < staleAfter, false
+}
+
+// Refresh asks the server for the settings of a device again. It returns them if they
+// have changed, or else an empty text.
+func (e *External) Refresh(ctx context.Context) (string, error) {
+	if e.stored == nil {
+		return "", nil
+	}
+	s, err := FetchSettings(ctx, e.profile)
+	if err != nil || s.stored.same(e.stored) {
+		return "", err
+	}
+	return s.stored.text(), nil
 }
 
 const externalInterval = 5 * time.Second
