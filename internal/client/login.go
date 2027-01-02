@@ -35,6 +35,9 @@ const (
 // ErrUnreachable means that the login tunnel did not come up.
 var ErrUnreachable = errors.New("the server does not respond")
 
+// errUnknownName is also what most systems report without a network.
+var errUnknownName = errors.New("this device is offline, or its network does not know the name")
+
 var errNoHandshake = fmt.Errorf("%w", ErrUnreachable)
 
 // ServerError is an error that the server reported.
@@ -171,6 +174,9 @@ func resolve(ctx context.Context, endpoint string) ([]netip.AddrPort, error) {
 		return nil, err
 	}
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if dns := (*net.DNSError)(nil); errors.As(err, &dns) && dns.IsNotFound {
+		return nil, fmt.Errorf("%w: %s", errUnknownName, host)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +232,7 @@ func loginRequest(ctx context.Context, p *conf.Profile, req *proto.Request) (*pr
 	defer cancel()
 	servers, err := resolve(lookup, p.Endpoint)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	timeout := connectTimeout
 	if p.Fallback != "" {

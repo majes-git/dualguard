@@ -54,12 +54,12 @@ func TestKey(t *testing.T) {
 	for name, f := range map[string]*fakeKey{"protocol 2": newFake(2), "protocol 1": newFake(1), "CTAP 2.0": newFake(1)} {
 		t.Run(name, func(t *testing.T) {
 			f.shared, f.old = true, name == "CTAP 2.0"
-			k, err := newKey(f)
+			k, err := newKey(f, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			touches := 0
-			k.c.touch = func() { touches++ }
+			k.c.(*channel).touch = func() { touches++ }
 			if k.Info.Firmware != 0x050403 || !k.NeedsPIN() {
 				t.Error("info:", k.Info)
 			}
@@ -149,18 +149,78 @@ func TestKey(t *testing.T) {
 
 			f.noTouch = true
 			ctx, cancel := context.WithCancel(ctx)
-			k.c.touch = cancel
+			k.c.(*channel).touch = cancel
 			if _, err := k.Create(ctx, f.pin, creation); !errors.Is(err, ErrCancelled) {
 				t.Error("cancel:", err)
 			}
 			f.pin = ""
-			k, _ = newKey(f)
+			k, _ = newKey(f, nil)
 			if _, err := k.Login(context.Background(), "123456", &Request{RPID: rp, Challenge: random()}); !errors.Is(err, ErrNoPIN) {
 				t.Error("no PIN:", err)
 			}
 		})
 	}
 }
+
+func TestCard(t *testing.T) {
+	ctx := context.Background()
+	v := NewVirtualCard()
+	k, err := OpenCard(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Login(ctx, "654321", &Request{RPID: rp, Challenge: random()}); !errors.Is(err, ErrPIN) {
+		t.Error("wrong PIN:", err)
+	}
+	// A list that is too long for one command, and an answer that is too long for one.
+	a, err := k.Create(ctx, v.key.pin, &Creation{
+		RPID: rp, UserID: []byte("anna"), UserName: strings.Repeat("anna", 16), Challenge: random(), Exclude: [][]byte{bytes.Repeat(random(), 7), bytes.Repeat(random(), 7)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, public, err := a.Credential(rp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.chained == 0 || v.continued == 0 {
+		t.Errorf("%d commands and %d answers in parts", v.chained, v.continued)
+	}
+	if k, err = OpenCard(v); err != nil { // the next tap
+		t.Fatal(err)
+	}
+	challenge := random()
+	l, err := k.Login(ctx, v.key.pin, &Request{RPID: rp, Challenge: challenge, Allow: [][]byte{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := x509.ParsePKIXPublicKey(public)
+	if err := Verify(rp, key.(*ecdsa.PublicKey), challenge, l.AuthData, l.Signature); err != nil {
+		t.Error(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := k.Login(cancelled, v.key.pin, &Request{RPID: rp, Challenge: challenge}); !errors.Is(err, ErrCancelled) {
+		t.Error("cancel:", err)
+	}
+	if _, err := OpenCard(otherCard{}); !errors.Is(err, ErrNoFIDO) {
+		t.Error("another card:", err)
+	}
+	if _, err := OpenCard(lostCard{}); !errors.Is(err, errLost) {
+		t.Error("no card:", err)
+	}
+}
+
+// otherCard is like a bank card.
+type otherCard struct{}
+
+func (otherCard) Transceive([]byte) ([]byte, error) { return []byte{0x6a, 0x82}, nil }
+
+type lostCard struct{}
+
+var errLost = errors.New("lost")
+
+func (lostCard) Transceive([]byte) ([]byte, error) { return nil, errLost }
 
 func TestNewCreation(t *testing.T) {
 	long := strings.Repeat("ü", 48)

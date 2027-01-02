@@ -1,6 +1,6 @@
 // Package fido uses FIDO2 security keys like a YubiKey without a browser.
 //
-// On Linux and macOS it speaks CTAP2 with the key over USB. On Windows only
+// On Linux and macOS it speaks CTAP2 with the key over USB, on Android also over NFC. On Windows only
 // administrators may do that, so there it asks Windows, which has its own
 // dialogs for the PIN and the touch. The results are the same as in a browser,
 // so a server can verify them as WebAuthn, and a passkey that a browser has put

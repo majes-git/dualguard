@@ -31,6 +31,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.github.majesgit.dualguard.core.mobile.KeyAnswer;
+import io.github.majesgit.dualguard.core.mobile.KnownKeys;
 import io.github.majesgit.dualguard.core.mobile.Listener;
 import io.github.majesgit.dualguard.core.mobile.Mobile;
 import io.github.majesgit.dualguard.core.mobile.OnDemand;
@@ -94,6 +96,25 @@ public class TunnelService extends VpnService implements Listener {
         }
         current.register(name, code, key, Build.MANUFACTURER + " " + Build.MODEL);
         Log.i(TAG, "added a fingerprint for " + name);
+    }
+
+    /** Waits for the server. Returns what a new security key needs. */
+    static KnownKeys knownKeys(String name) throws Exception {
+        VPN current = vpn;
+        if (current == null) {
+            throw new IllegalStateException(name + " is not connected");
+        }
+        return current.knownKeys(name);
+    }
+
+    /** Waits for the server. */
+    static void addSecurityKey(String name, String code, KeyAnswer key) throws Exception {
+        VPN current = vpn;
+        if (current == null) {
+            throw new IllegalStateException(name + " is not connected");
+        }
+        current.registerKey(name, code, key, Build.MANUFACTURER + " " + Build.MODEL);
+        Log.i(TAG, "added a security key for " + name);
     }
 
     /** Waits for the server and returns the page that adds a passkey. */

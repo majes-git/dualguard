@@ -27,8 +27,8 @@ const (
 	silence = 3 * time.Second
 )
 
-// device sends and receives reports of 64 bytes.
-type device interface {
+// Device sends and receives reports of 64 bytes.
+type Device interface {
 	Write(report []byte) error
 	// Read returns nil without an error if nothing came in time.
 	Read(timeout time.Duration) ([]byte, error)
@@ -39,12 +39,12 @@ var errSilent = errors.New("the security key does not answer")
 
 // channel is a connection with a key: CTAPHID.
 type channel struct {
-	dev   device
+	dev   Device
 	id    uint32
 	touch func() // called when the key waits for a touch, may be nil
 }
 
-func openChannel(dev device) (*channel, error) {
+func openChannel(dev Device) (*channel, error) {
 	c := &channel{dev: dev, id: broadcast}
 	nonce := make([]byte, 8)
 	rand.Read(nonce)
@@ -64,6 +64,8 @@ func openChannel(dev device) (*channel, error) {
 	}
 	return nil, errSilent
 }
+
+func (c *channel) close() error { return c.dev.Close() }
 
 func (c *channel) send(command byte, data []byte) error {
 	if len(data) > maxMessage {

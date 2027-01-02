@@ -113,18 +113,23 @@ func (f *fakeKey) Write(r []byte) error {
 				return nil
 			}
 		}
-		status, answer := f.handle(m[0], m[1:])
-		data := []byte{status}
-		if answer != nil {
-			b, err := encoding.Marshal(answer)
-			if err != nil {
-				log.Panic(err)
-			}
-			data = append(data, b...)
-		}
-		f.send(id, hidCBOR, data)
+		f.send(id, hidCBOR, f.answer(m))
 	}
 	return nil
+}
+
+// answer is the one to a command of CTAP2.
+func (f *fakeKey) answer(command []byte) []byte {
+	status, answer := f.handle(command[0], command[1:])
+	data := []byte{status}
+	if answer != nil {
+		b, err := encoding.Marshal(answer)
+		if err != nil {
+			log.Panic(err)
+		}
+		data = append(data, b...)
+	}
+	return data
 }
 
 type m = map[int]any
@@ -289,7 +294,56 @@ func Plug(write func(report []byte)) func(report []byte) {
 }
 
 // Virtual opens a security key in software. Its PIN is 123456. Only for tests.
-func Virtual() (*Key, error) { return newKey(newFake(2)) }
+func Virtual() (*Key, error) { return newKey(newFake(2), nil) }
+
+// VirtualCard is a security key in software for NFC. Its PIN is 123456. Only for tests.
+type VirtualCard struct {
+	key      *fakeKey
+	selected bool
+	command  []byte // what has come of it so far
+	rest     []byte // of the answer
+
+	chained, continued int
+}
+
+func NewVirtualCard() *VirtualCard { return &VirtualCard{key: newFake(2)} }
+
+// Transceive answers like a YubiKey: with at most 256 bytes at once.
+func (v *VirtualCard) Transceive(command []byte) ([]byte, error) {
+	if len(command) < 5 {
+		return []byte{0x67, 0x00}, nil
+	}
+	switch [2]byte(command) {
+	case [2]byte{0x00, 0xa4}:
+		v.selected = bytes.Equal(command[5:5+int(command[4])], fidoApplet)
+		v.command, v.rest = nil, nil
+		if !v.selected {
+			return []byte{0x6a, 0x82}, nil
+		}
+		return []byte("U2F_V2\x90\x00"), nil
+	case [2]byte{0x90, 0x10}, [2]byte{0x80, 0x10}:
+		if !v.selected {
+			return []byte{0x6d, 0x00}, nil
+		}
+		v.command = append(v.command, command[5:5+int(command[4])]...)
+		if command[0] == 0x90 {
+			v.chained++
+			return []byte{0x90, 0x00}, nil
+		}
+		v.rest = v.key.answer(v.command)
+		v.command = nil
+	case [2]byte{0x80, 0xc0}:
+		v.continued++
+	default:
+		return []byte{0x6d, 0x00}, nil
+	}
+	n := min(len(v.rest), 256)
+	part := bytes.Clone(v.rest[:n])
+	if v.rest = v.rest[n:]; len(v.rest) > 0 {
+		return append(part, 0x61, byte(min(len(v.rest), 256))), nil // 0 stands for 256
+	}
+	return append(part, 0x90, 0x00), nil
+}
 
 // ReportDescriptor is the one of all security keys, from the text of CTAP.
 var ReportDescriptor = []byte{

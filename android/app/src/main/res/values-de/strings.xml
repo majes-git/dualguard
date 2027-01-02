@@ -89,4 +89,16 @@
     <string name="passkey_add">Passkey hinzufügen</string>
     <string name="passkey_waits">Warte auf den Browser</string>
     <string name="no_browser">auf diesem Smartphone ist kein Browser</string>
+    <string name="key_use">Sicherheitsschlüssel verwenden</string>
+    <string name="key_add">Sicherheitsschlüssel hinzufügen</string>
+    <string name="key_pin">PIN des Sicherheitsschlüssels</string>
+    <string name="key_pin_text">Zum Beispiel ein YubiKey. Gib seine PIN ein, oder nichts, wenn er deinen Finger prüft. Stecke ihn erst danach an.</string>
+    <string name="key_hold">Halte den Schlüssel an die Rückseite des Smartphones oder stecke ihn an.</string>
+    <string name="key_plug">Stecke den Schlüssel an.</string>
+    <string name="key_nfc_off">Stecke den Schlüssel an. Willst du ihn stattdessen an das Smartphone halten, schalte in den Einstellungen von Android NFC ein.</string>
+    <string name="key_working">Einen Moment. Bewege den Schlüssel nicht.</string>
+    <string name="key_touch">Berühre jetzt den Schlüssel.</string>
+    <string name="key_lost">Die Verbindung ist abgerissen. Halte den Schlüssel noch einmal an das Smartphone.</string>
+    <string name="key_denied">Die App darf den Schlüssel nicht benutzen. Stecke ihn noch einmal an und erlaube es.</string>
+    <string name="key_added">Der Sicherheitsschlüssel ist eingerichtet. Er ersetzt beim Anmelden den Code.</string>
 </resources>

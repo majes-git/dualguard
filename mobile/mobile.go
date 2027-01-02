@@ -216,7 +216,7 @@ func StartLogin(profile string, key []byte) (*Login, error) {
 	// Java may use the array again.
 	b, err := client.StartBiometricLogin(ctx, p, slices.Clone(key))
 	var refused *client.ServerError
-	if errors.As(err, &refused) && refused.Code == proto.ErrNoBiometric {
+	if errors.As(err, &refused) && (refused.Code == proto.ErrNoBiometric || refused.Code == proto.ErrNoSecurityKey) {
 		return &Login{Refused: err.Error(), Unknown: !refused.Forbidden}, nil
 	}
 	if err != nil {
@@ -607,6 +607,8 @@ type status struct {
 	CanAddKey bool     `json:"can_add_key"` // see Register
 	// CanAddPasskey is for PasskeyPage.
 	CanAddPasskey bool `json:"can_add_passkey"`
+	// CanAddSecurityKey is for RegisterKey.
+	CanAddSecurityKey bool `json:"can_add_security_key"`
 }
 
 // Status returns a list of all tunnels.
@@ -620,6 +622,7 @@ func (v *VPN) Status() (string, error) {
 			Name: t.name, State: "connected", Received: stats.Rx, Sent: stats.Tx, TLS: t.UsesTLS(stats),
 			Servers: t.Endpoints(), Addresses: texts(t.addresses), Routes: texts(t.Routes), DNS: texts(t.DNS),
 			Domains: append([]string{}, t.DNSDomains...), CanAddKey: t.CanRegister(conf.Android), CanAddPasskey: t.CanAddPasskey(),
+			CanAddSecurityKey: t.CanRegister(conf.SecurityKey),
 		}
 		if !stats.LastHandshake.IsZero() {
 			s.Handshake = stats.LastHandshake.Unix()

@@ -309,10 +309,23 @@ func (e *External) CanRegister(kind string) bool {
 
 // Register adds a key for later logins. It needs a code that was not used yet.
 func (e *External) Register(ctx context.Context, kind, code string, key []byte, device string) error {
+	return e.RegisterKey(ctx, &proto.Request{KeyKind: kind, Code: code, BiometricKey: key, Device: device})
+}
+
+// RegisterKey is Register for a key of any kind.
+func (e *External) RegisterKey(ctx context.Context, req *proto.Request) error {
 	if e.session == nil {
 		return errors.New("this profile has no second factor")
 	}
-	return e.session.RegisterBiometric(ctx, &proto.Request{KeyKind: kind, Code: code, BiometricKey: key, Device: device})
+	return e.session.RegisterBiometric(ctx, req)
+}
+
+// SecurityKeys returns the credentials of those that the user already has.
+func (e *External) SecurityKeys(ctx context.Context) ([][]byte, error) {
+	if e.session == nil {
+		return nil, errors.New("this profile has no second factor")
+	}
+	return e.session.SecurityKeys(ctx)
 }
 
 // Logout ends the session on the server, if there is one.

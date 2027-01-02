@@ -102,6 +102,9 @@ func Import(ctx context.Context, code *conf.Import) (*conf.Profile, error) {
 	once := *p
 	once.PrivateKey, once.PresharedKey = private, preshared
 	resp, _, err := loginRequest(ctx, &once, req)
+	if errors.Is(err, errUnknownName) {
+		return nil, err // says nothing about the code
+	}
 	if errors.Is(err, ErrUnreachable) && ctx.Err() == nil {
 		// The code may be used up, but the server repeats its answer.
 		resp, _, err = loginRequest(ctx, &once, req)

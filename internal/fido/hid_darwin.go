@@ -31,7 +31,7 @@ type iokit struct {
 	dev   *C.fido_device
 }
 
-func open(path string) (device, error) {
+func open(path string) (Device, error) {
 	id, err := strconv.ParseUint(path, 10, 64)
 	if err != nil {
 		return nil, err

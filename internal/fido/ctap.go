@@ -91,17 +91,29 @@ var encoding = func() cbor.EncMode {
 	return mode
 }()
 
-// Key is a security key that is plugged in.
+// Key is a security key that is plugged in, or close to a phone.
 type Key struct {
 	Info Info
-	c    *channel
+	c    transport
 }
 
-func newKey(dev device) (*Key, error) {
+// transport is the way to a key: channel over USB or card over NFC.
+type transport interface {
+	// call sends a command and waits for the answer, or for the end of the context.
+	call(ctx context.Context, data []byte) ([]byte, error)
+	close() error
+}
+
+func newKey(dev Device, touch func()) (*Key, error) {
 	c, err := openChannel(dev)
 	if err != nil {
 		return nil, err
 	}
+	c.touch = touch
+	return start(c)
+}
+
+func start(c transport) (*Key, error) {
 	k := &Key{c: c}
 	if err := k.call(context.Background(), getInfo, nil, &k.Info); err != nil {
 		return nil, err
@@ -123,19 +135,22 @@ func Open(touch func()) (*Key, error) {
 			err = problem
 			continue
 		}
-		k, problem := newKey(dev)
+		k, problem := newKey(dev, touch)
 		if problem != nil {
 			dev.Close()
 			err = problem
 			continue
 		}
-		k.c.touch = touch
 		return k, nil
 	}
 	return nil, err
 }
 
-func (k *Key) Close() error { return k.c.dev.Close() }
+// OpenUSB uses a key that somebody else has found than Open, like the app for Android.
+// Close closes it.
+func OpenUSB(dev Device, touch func()) (*Key, error) { return newKey(dev, touch) }
+
+func (k *Key) Close() error { return k.c.close() }
 
 func (k *Key) call(ctx context.Context, command byte, request, response any) error {
 	message := []byte{command}

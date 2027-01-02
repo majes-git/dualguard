@@ -1,7 +1,7 @@
 name: android
 on:
   pull_request:
-    paths: [android/**, mobile/**, internal/**, test/android*, .github/workflows/android.yml]
+    paths: [android/**, mobile/**, internal/**, test/android*, test/androidkey/**, .github/workflows/android.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
           key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties') }}
           restore-keys: gradle-
       - run: cd android && gradle --no-daemon :app:assembleDebug :app:lintDebug
-      - run: go build -o bin/ ./cmd/dualguard-server
+      - run: go build -o bin/ ./cmd/dualguard-server ./test/androidkey
       - uses: actions/upload-artifact@v4
         with:
           name: dualguard-android
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: server
-          path: bin/dualguard-server
+          path: bin/
 
   emulator:
     needs: app
@@ -59,7 +59,7 @@ jobs:
           timeout 300 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { cat /tmp/emulator.log; exit 1; }
       - run: npm install --no-save --prefix /tmp/node playwright-core
       - env: { NODE_PATH: /tmp/node/node_modules }
-        run: chmod +x server/dualguard-server && CHROME=$(which google-chrome) test/android.sh dualguard-android/app-debug.apk server shots
+        run: chmod +x server/* && CHROME=$(which google-chrome) test/android.sh dualguard-android/app-debug.apk server shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -25,7 +25,7 @@ func list() (paths []string, err error) {
 
 type hidraw struct{ fd int }
 
-func open(path string) (device, error) {
+func open(path string) (Device, error) {
 	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
 		return nil, ErrPermission

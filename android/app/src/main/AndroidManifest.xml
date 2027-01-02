@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.NFC" />
     <!-- On demand: the service that watches the network, the start after a restart, and the names of
          WLANs. Android tells these only with the location, and the app asks for it only then. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -19,6 +20,8 @@
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <!-- The profiles contain keys, so they must not get into a backup or to another device. -->
@@ -28,8 +31,10 @@
         android:icon="@mipmap/icon"
         android:label="@string/app_name"
         android:theme="@style/App">
+        <!-- A security key that is plugged in counts as a keyboard and would start the pages again. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
@@ -37,7 +42,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".DetailActivity" android:exported="false" />
+        <activity
+            android:name=".DetailActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation"
+            android:exported="false" />
         <activity android:name=".ScanActivity" android:exported="false" />
         <!-- Android also lets the app of the VPN use this type, which Lint does not know. -->
         <service
