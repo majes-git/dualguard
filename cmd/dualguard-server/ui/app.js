@@ -32,7 +32,7 @@ const texts = {
   withWireGuard: tr("WireGuard: for the common WireGuard app", "WireGuard: für die normale WireGuard-App"),
   withCode: tr("Import with a one-time code", "Import per Einmal-Code"),
   codeHint: tr("The device makes its keys itself, so the code is worthless after the import. It needs DualGuard 2.0 or newer.", "Das Gerät erzeugt seine Schlüssel selbst, der Code ist nach dem Import wertlos. Nötig ist DualGuard 2.0 oder neuer."),
-  newImport: tr("New one-time code…", "Neuer Einmal-Code…"),
+  newImport: tr("One-time code with QR code…", "Einmal-Code mit QR-Code…"),
   wireGuardHint: tr("Whoever has the QR code, the file or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer den QR-Code, die Datei oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
   basicHint: tr("Whoever has the profile or the unlocked device gets into the VPN, until you disable or remove the user.", "Wer das Profil oder das entsperrte Gerät hat, kommt ins VPN, bis du den Benutzer sperrst oder entfernst."),
   cancel: tr("Cancel", "Abbrechen"),
@@ -315,11 +315,11 @@ function renderFacts() {
     : u.import_until
     ? tr("The device has not imported its one-time code yet. The server cannot show it again, but it can make a new one.", "Das Gerät hat seinen Einmal-Code noch nicht importiert. Der Server kann ihn nicht noch einmal anzeigen, aber einen neuen erzeugen.")
     : u.profile_stored && u.mode === "basic"
-    ? tr("Import this file in DualGuard. Send it over a secure channel. ", "Importiere diese Datei in DualGuard. Schicke sie über einen sicheren Weg. ") + texts.basicHint
+    ? tr("Import this file in DualGuard. Send it over a secure channel. A phone can scan a QR code with a one-time code instead. ", "Importiere diese Datei in DualGuard. Schicke sie über einen sicheren Weg. Ein Handy kann stattdessen einen QR-Code mit einem Einmal-Code scannen. ") + texts.basicHint
     : u.profile_stored && u.wireguard
     ? tr("Scan the QR code with the WireGuard app or import the file there. ", "Scanne den QR-Code mit der WireGuard-App oder importiere dort die Datei. ") + texts.wireGuardHint
     : u.profile_stored
-    ? tr("The user imports this file in DualGuard. Send it over a secure channel, and not together with the QR code.", "Der Benutzer importiert diese Datei in DualGuard. Schicke sie über einen sicheren Weg und nicht zusammen mit dem QR-Code.")
+    ? tr("The user imports this file in DualGuard. Send it over a secure channel, and not together with the QR code for the authenticator app. A phone can scan a QR code with a one-time code instead.", "Der Benutzer importiert diese Datei in DualGuard. Schicke sie über einen sicheren Weg und nicht zusammen mit dem QR-Code für die Authenticator-App. Ein Handy kann stattdessen einen QR-Code mit einem Einmal-Code scannen.")
     : tr("The server does not have the private key of this user, so it cannot show the profile. A new profile solves that.", "Der Server hat den privaten Schlüssel dieses Benutzers nicht und kann das Profil darum nicht anzeigen. Ein neues Profil löst das.");
   $("totp-text").textContent = u.totp
     ? tr("The user scans the QR code once with the authenticator app.", "Der Benutzer scannt den QR-Code einmal mit der Authenticator-App.")
