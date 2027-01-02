@@ -369,6 +369,8 @@ sudo dualguard-server user add max-phone --address auto --basic --code    # zeig
 sudo dualguard-server user reset max-phone --code                         # neuer Code, der alte Zugang endet
 ```
 
+In der [Management-UI](#management-ui) macht das der Knopf „Einmal-Code mit QR-Code…“ beim Benutzer. Den QR-Code scannt man mit DualGuard auf dem Smartphone.
+
 Den Text speichert man als Datei mit der Endung `.dgconf` (oder gleich mit `--out DATEI`) und importiert sie wie ein Profil. Der Client erzeugt dabei seine Schlüssel und tauscht sie beim Server gegen den Code.
 
 - Der Code gilt **einmal und 24 Stunden lang**. Bis zum Import kann ihn jeder benutzen, der ihn sieht, danach ist er wertlos. War jemand schneller, meldet der Client, dass der Code schon benutzt wurde. Dann hilft `user reset`.
