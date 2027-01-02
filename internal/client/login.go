@@ -103,9 +103,22 @@ type Session struct {
 	ServerKey    wgtypes.Key
 	PresharedKey wgtypes.Key
 	Expires      time.Time
-	LocalNetwork bool // see conf.Profile
-	Path         path // to the server
-	ownMetric    bool // the profile replaces the one from the server
+	LocalNetwork bool   // see conf.Profile
+	Path         path   // to the server
+	ownMetric    bool   // the profile replaces the one from the server
+	dial         Dialer // through the tunnel, nil if the system does it
+}
+
+// connect opens a connection to the server through the tunnel.
+func (s *Session) connect(ctx context.Context, keepAlive net.KeepAliveConfig) (net.Conn, error) {
+	to := netip.AddrPortFrom(s.Service, proto.Port)
+	if s.dial != nil {
+		ctx, cancel := context.WithTimeout(ctx, proto.Timeout)
+		defer cancel()
+		return s.dial(ctx, to)
+	}
+	d := net.Dialer{Timeout: proto.Timeout, KeepAliveConfig: keepAlive}
+	return d.DialContext(ctx, "tcp", to.String())
 }
 
 // customize applies the settings with which a user replaces those from the
@@ -474,8 +487,7 @@ func (s *Session) derive(dk *mlkem.DecapsulationKey1024, ciphertext []byte) (psk
 // request sends a request through the data tunnel.
 func (s *Session) request(ctx context.Context, req *proto.Request) (*proto.Response, error) {
 	req.Token = s.Token
-	d := net.Dialer{Timeout: proto.Timeout}
-	conn, err := d.DialContext(ctx, "tcp", netip.AddrPortFrom(s.Service, proto.Port).String())
+	conn, err := s.connect(ctx, net.KeepAliveConfig{})
 	if err != nil {
 		return nil, err
 	}

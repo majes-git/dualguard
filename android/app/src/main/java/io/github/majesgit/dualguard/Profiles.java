@@ -3,6 +3,8 @@ package io.github.majesgit.dualguard;
 import android.content.Context;
 import android.util.AtomicFile;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -14,6 +16,24 @@ import io.github.majesgit.dualguard.core.mobile.Mobile;
 
 /** Profiles in the private folder of the app. */
 final class Profiles {
+    static final String STRONG = "strong", BASIC = "basic";
+    private static final String EXTENSION = ".dgconf";
+
+    /** What the app shows of a profile. */
+    record Info(String name, String mode, String server) {
+        boolean needsCode() {
+            return STRONG.equals(mode);
+        }
+
+        int modeText() {
+            return switch (mode) {
+                case STRONG -> R.string.mode_strong;
+                case BASIC -> R.string.mode_basic;
+                default -> R.string.mode_wireguard;
+            };
+        }
+    }
+
     private final File folder;
 
     Profiles(Context context) {
@@ -26,8 +46,8 @@ final class Profiles {
         String[] files = folder.list();
         if (files != null) {
             for (String file : files) {
-                if (file.endsWith(".dgconf")) {
-                    all.add(file.substring(0, file.length() - ".dgconf".length()));
+                if (file.endsWith(EXTENSION)) {
+                    all.add(file.substring(0, file.length() - EXTENSION.length()));
                 }
             }
         }
@@ -39,10 +59,42 @@ final class Profiles {
         return new String(file(name).readFully(), StandardCharsets.UTF_8);
     }
 
-    /** Takes a file or a one-time code. Returns the name. Needs the network for a code. */
-    String add(String text) throws Exception {
-        String profile = Mobile.importProfile(text, "");
-        String name = Mobile.name(profile);
+    /** Returns null if there is no such profile. */
+    Info info(String name) {
+        try {
+            JSONObject o = new JSONObject(Mobile.info(read(name)));
+            return new Info(name, o.getString("mode"), o.getString("server"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Takes the text of a file or a QR code and returns the name. Needs the network for a one-time
+     * code. file is the name of the file, or empty.
+     */
+    String add(String text, String file) throws Exception {
+        String profile = Mobile.importProfile(text, file, String.join("\n", names()));
+        String name = new JSONObject(Mobile.info(profile)).getString("name");
+        write(name, profile);
+        return name;
+    }
+
+    String rename(String old, String name) throws Exception {
+        String profile = Mobile.rename(read(old), name);
+        String changed = new JSONObject(Mobile.info(profile)).getString("name");
+        if (changed.equals(old)) {
+            return old;
+        }
+        if (names().contains(changed)) {
+            throw new IOException("a profile named \"" + changed + "\" already exists");
+        }
+        write(changed, profile);
+        remove(old);
+        return changed;
+    }
+
+    void write(String name, String profile) throws IOException {
         AtomicFile file = file(name);
         FileOutputStream out = file.startWrite();
         try {
@@ -52,7 +104,6 @@ final class Profiles {
             file.failWrite(out);
             throw e;
         }
-        return name;
     }
 
     void remove(String name) {
@@ -60,6 +111,6 @@ final class Profiles {
     }
 
     private AtomicFile file(String name) {
-        return new AtomicFile(new File(folder, name + ".dgconf"));
+        return new AtomicFile(new File(folder, name + EXTENSION));
     }
 }

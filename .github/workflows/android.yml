@@ -19,7 +19,7 @@ jobs:
       - run: go build -o bin/ ./cmd/dualguard-server
       - uses: actions/upload-artifact@v4
         with:
-          name: dualguard-android-prototype
+          name: dualguard-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -49,7 +49,12 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd --name test --package "$image" --device pixel_5
           echo "$ANDROID_HOME/platform-tools" >>"$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >/tmp/emulator.log 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back emulated >/tmp/emulator.log 2>&1 &
           adb=$ANDROID_HOME/platform-tools/adb
           timeout 300 "$adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { cat /tmp/emulator.log; exit 1; }
-      - run: chmod +x server/dualguard-server && test/android.sh dualguard-android-prototype/app-debug.apk server
+      - run: chmod +x server/dualguard-server && test/android.sh dualguard-android/app-debug.apk server shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-android-${{ matrix.api }}
+          path: shots

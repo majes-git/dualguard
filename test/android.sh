@@ -1,14 +1,16 @@
 #!/bin/bash
 # The app for Android with two tunnels at once in a running emulator, against two real
-# servers that both give it the same address.
-# Usage: test/android.sh APK [BINDIR]. Needs adb and sudo.
+# servers that both give it the same address, and a login with a code in the user interface.
+# Usage: test/android.sh APK [BINDIR [DIRECTORY_FOR_SCREENSHOTS]]. Needs adb and sudo.
 set -euo pipefail
-apk=$1 bin=$(realpath "${2:-bin}") here=$(dirname "$(realpath "$0")")
-app=io.github.majesgit.dualguard.prototype activity=io.github.majesgit.dualguard.MainActivity
+apk=$1 bin=$(realpath "${2:-bin}") shots=${3:-} here=$(dirname "$(realpath "$0")")
+app=io.github.majesgit.dualguard activity=io.github.majesgit.dualguard.MainActivity
 tmp=$(mktemp -d)
 cleanup() {
 	status=$?
 	adb logcat -d -v time >"$tmp/logcat" || true
+	adb shell svc wifi enable || true
+	if ((status)); then shot failed || true; fi
 	if ((status)); then
 		grep -aE -A 30 "FATAL EXCEPTION|WATCHDOG|F/libc|F/DEBUG" "$tmp/everything" | head -200 || true
 		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
@@ -65,9 +67,61 @@ expect() { # WANTED COMMAND...
 	done
 	fail "$*: '$got' instead of '$want'"
 }
-logged() { # TEXT
-	for _ in {1..30}; do grep -qF "$1" <<<"$(adb logcat -d -s DualGuard)" && return; sleep 1; done
+logged() { # TEXT [TIMES]
+	for _ in {1..30}; do
+		adb logcat -d -s DualGuard >"$tmp/app.log"
+		(($(grep -cF "$1" "$tmp/app.log") >= ${2:-1})) && return
+		sleep 1
+	done
 	fail "the app does not report: $1"
+}
+
+shot() { if [[ $shots ]]; then mkdir -p "$shots" && adb exec-out screencap -p >"$shots/$1.png"; fi; }
+# at TEXT: the middle of the element with this text or description
+at() {
+	phone "uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" >"$tmp/ui.xml" || true
+	python3 -I - "$1" "$tmp/ui.xml" <<-'PY_'
+	import re, sys, xml.etree.ElementTree as tree
+	for n in tree.parse(sys.argv[2]).iter("node"):
+	    if sys.argv[1] in (n.get("text"), n.get("content-desc")) and n.get("enabled") == "true":
+	        if n.get("class") != "android.widget.TextView" or len(sys.argv[1]) > 7:
+	            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
+	            print((a + c) // 2, (b + d) // 2)
+	            break
+	PY_
+}
+tap() { # TEXT
+	local where
+	for _ in {1..15}; do
+		where=$(at "$1" 2>/dev/null || true)
+		if [[ $where ]]; then phone input tap $where; return; fi
+		sleep 1
+	done
+	cat "$tmp/ui.xml"
+	fail "there is no '$1' on the screen"
+}
+open() { # PROFILE: its page, as soon as the list is there
+	local where
+	for _ in {1..15}; do
+		where=$(at "$1" 2>/dev/null || true)
+		if [[ $where ]]; then phone input tap 200 ${where#* }; return; fi
+		sleep 1
+	done
+	cat "$tmp/ui.xml"
+	fail "there is no $1 in the list"
+}
+notified() { # whether the app shows a notification for phone-s
+	phone dumpsys notification >"$tmp/notifications"
+	grep -q "NotificationRecord.*pkg=$app.*tag=phone-s" "$tmp/notifications"
+}
+code() { # TOTP_URL STEPS
+	python3 -I - "$@" <<-'PY_'
+	import base64, hashlib, hmac, struct, sys, time, urllib.parse
+	secret = urllib.parse.parse_qs(urllib.parse.urlparse(sys.argv[1]).query)["secret"][0]
+	mac = hmac.new(base64.b32decode(secret + "=" * (-len(secret) % 8)), struct.pack(">Q", int(time.time()) // 30 + int(sys.argv[2])), hashlib.sha1).digest()
+	pos = mac[-1] & 15
+	print("%06d" % ((struct.unpack(">I", mac[pos:pos + 4])[0] & 0x7fffffff) % 10**6))
+	PY_
 }
 
 step "two servers with a network each, and the same address for the phone"
@@ -99,6 +153,10 @@ grep -q "1 received" <<<"$(phone "ping -c 1 -W 1 203.0.113.10")" || fail "the ph
 step "install the app, import a one-time code and a profile"
 adb logcat -c || true
 adb install -r "$apk" >/dev/null
+start
+sleep 3
+shot empty
+for p in CAMERA POST_NOTIFICATIONS; do phone pm grant $app android.permission.$p >/dev/null 2>&1 || true; done
 phone appops set $app ACTIVATE_VPN allow
 for s in a b; do
 	start --es import "$(sudo base64 -w0 "$tmp/$s/phone")"
@@ -146,6 +204,64 @@ expect "a sees 10.99.0.2" web 10.1.0.53
 wait $echo || true
 [[ $(tr -d '\r' <"$tmp/echo") == $'before\nafter' ]] || fail "the connection did not survive: $(cat "$tmp/echo")"
 echo "   the connection from before is still there"
+
+step "another network below the VPN"
+adb logcat -d -s DualGuard >"$tmp/app.log"
+changes=$(grep -cF "the network has changed" "$tmp/app.log" || true)
+phone svc wifi disable
+logged "the network has changed" $((changes + 1))
+expect "a sees 10.99.0.2" web 10.1.0.53
+phone svc wifi enable
+
+step "mode Strong: login with a code in the user interface, beside the other tunnel"
+url=$(server b user add phone-s --address auto --out "$tmp/b/strong" | grep -o "otpauth://[^ ]*" | head -1)
+start --es import "$(sudo base64 -w0 "$tmp/b/strong")"
+logged "imported phone-s"
+tap phone-s
+tap "Code from the authenticator app" # waits for the page
+phone input text 000000
+tap "Log in"
+logged "connecting phone-s"
+shot wrong-code
+tap "Code from the authenticator app" # waits for the page
+phone input text "$(code "$url" 0)"
+tap "Log in"
+logged "connected phone-s"
+expect "b sees 10.99.0.3" web 10.2.0.53
+expect "a sees 10.99.0.2" web 10.1.0.53
+sleep 2
+shot connected
+
+step "the end of the session: a notification, and the network stays closed"
+server b kick phone-s >/dev/null
+logged "login required phone-s: the administrator has ended the session"
+for _ in {1..10}; do notified && break; sleep 1; done # the line in the log comes first
+notified || fail "no notification"
+[[ $(web 10.2.0.53) != "b sees"* ]] || fail "the network is open without a session"
+expect "a sees 10.99.0.2" web 10.1.0.53
+shot ended
+tap "Log in" # the one in the list
+tap "Code from the authenticator app" # waits for the page
+phone input text "$(code "$url" 1)"
+tap "Log in"
+expect "b sees 10.99.0.3" web 10.2.0.53
+for _ in {1..10}; do notified || break; sleep 1; done # Android takes its time
+notified && fail "the notification is still there"
+start --es disconnect phone-s
+logged "disconnected phone-s"
+
+step "details and camera"
+open phone-a
+sleep 2
+shot details
+phone input keyevent BACK
+tap "Add VPN"
+sleep 1
+shot add
+tap "Scan a QR code"
+logged "the camera works"
+shot scan
+phone input keyevent BACK
 
 step "without a tunnel, nothing is left"
 start --es disconnect phone-a

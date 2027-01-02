@@ -3,16 +3,25 @@ package mobile
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/majes-git/dualguard/internal/biometric"
+	"github.com/majes-git/dualguard/internal/conf"
 	"github.com/majes-git/dualguard/internal/mux"
+	"github.com/majes-git/dualguard/internal/proto"
+	"github.com/majes-git/dualguard/internal/server"
+	"github.com/majes-git/dualguard/internal/totp"
 	"github.com/majes-git/dualguard/internal/wg"
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun/netstack"
@@ -164,18 +173,18 @@ func lookup(t *testing.T, n *netstack.Net, name, want string) {
 func TestTwoTunnels(t *testing.T) {
 	a := network(t, "a", "10.1.0.53", "a.example")
 	b := network(t, "b", "10.2.0.53", "b.example, special.a.example")
-	v, err := NewVPN(system{})
+	v, err := NewVPN(system{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer v.Close()
 	connect := func(text, name string) {
 		t.Helper()
-		p, err := ImportProfile(text, name)
+		p, err := ImportProfile(text, name+".conf", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := v.Connect(p); err != nil {
+		if _, err := v.Connect(p, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,7 +210,7 @@ func TestTwoTunnels(t *testing.T) {
 	} {
 		lookup(t, n, name, want)
 	}
-	if status, err := v.Status(); err != nil || strings.Count(status, "\n") != 1 || strings.Contains(status, "\t-1\t") {
+	if status, err := v.Status(); err != nil || strings.Count(status, `"state":"connected"`) != 2 {
 		t.Errorf("status: %q, %v", status, err)
 	}
 
@@ -231,7 +240,203 @@ func TestTwoTunnels(t *testing.T) {
 	lookup(t, n, "www.b.example", "192.0.2.1")
 	get(t, n, "10.1.0.53:80", "a sees 10.99.0.2")
 
-	if _, err := ImportProfile("[User]\nName = x\n", ""); err == nil {
+	if _, err := ImportProfile("[User]\nName = x\n", "", ""); err == nil {
 		t.Error("an incomplete profile is accepted")
+	}
+}
+
+func TestImport(t *testing.T) {
+	text := network(t, "a", "10.1.0.53", "a.example")
+	for _, test := range []struct{ text, file, taken, want string }{
+		{text, "Büro Süd.conf", "", "Büro Süd"},
+		{text, "office.conf", "home\noffice", "office-2"},
+		{text, "", "", "wireguard"},
+	} {
+		p, err := ImportProfile(test.text, test.file, test.taken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Info(p); err != nil || !strings.Contains(got, `"name":"`+test.want+`","mode":"wireguard","server":"127.0.0.1:`) {
+			t.Errorf("%s, %v, want %s", got, err, test.want)
+		}
+		if p, err = Rename(p, " new "); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := Info(p); !strings.Contains(got, `"name":"new"`) {
+			t.Error(got)
+		}
+	}
+	if _, err := ImportProfile("otpauth://totp/VPN:max?secret=ABC", "", ""); err == nil || !strings.Contains(Translate("de", err.Error()), "Authenticator-App") {
+		t.Errorf("QR code for the authenticator app: %v", err)
+	}
+}
+
+func TestConflicts(t *testing.T) {
+	a := network(t, "a", "10.1.0.53", "a.example")
+	v, err := NewVPN(system{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	connect := func(text, name string) error {
+		p, err := ImportProfile(text, name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = v.Connect(p, "")
+		return err
+	}
+	if err := connect(a, "a"); err != nil {
+		t.Fatal(err)
+	}
+	for change, want := range map[string]string{
+		"": "a und b wollen beide das Netz 10.1.0.0/24, trenne eines davon",
+		"AllowedIPs = 10.1.0.0/25\nDNSDomains = A.example": "a und b haben beide DNS-Server für a.example, trenne eines davon",
+		"AllowedIPs = 10.1.0.0/25\nDNSDomains = x.example": "",
+	} {
+		b := a
+		if change != "" {
+			routes, domain, _ := strings.Cut(change, "\n")
+			b = regexp.MustCompile("AllowedIPs = .*").ReplaceAllString(b, routes)
+			b = regexp.MustCompile("DNSDomains = .*").ReplaceAllString(b, domain)
+		}
+		got := ""
+		if err := connect(b, "b"); err != nil {
+			got = Translate("de", err.Error())
+		}
+		if want = strings.Replace(want, "a und b", "b und a", 1); got != want {
+			t.Errorf("%q: got %q, want %q", change, got, want)
+		}
+		v.Disconnect("b")
+	}
+}
+
+// strong starts a real server. All of them have the same addresses.
+func strong(t *testing.T, name string, port uint16, route string) (*server.Server, string, func() string) {
+	t.Helper()
+	private, user, psk := newKey(t), newKey(t), newKey(t)
+	secret, step := []byte("12345678901234567890"), time.Duration(0)
+	c := &conf.Server{
+		PrivateKey: private, Port: port, LoginPort: port + 1, MTU: 1420, Lifetime: time.Hour, KeyRenewal: 6 * time.Second,
+		Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.1/24")}, Routes: []netip.Prefix{netip.MustParsePrefix(route)},
+		Users: []*conf.User{{
+			Name: name, PublicKey: user.PublicKey(), PresharedKey: psk, TOTP: secret,
+			Addresses: []netip.Prefix{netip.MustParsePrefix("10.99.0.2/32")},
+		}},
+	}
+	data, err := wg.NewNetstack([]netip.Addr{netip.MustParseAddr("10.99.0.1")}, 1420, newKey(t), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(data.Close)
+	keys, err := biometric.New(filepath.Join(t.TempDir(), "keys"), private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := server.New(c, data.Device(), nil, keys, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	l, err := data.Listen(proto.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.ServeTunnel(l)
+	p := &conf.Profile{Name: name, PrivateKey: user, PresharedKey: psk, ServerKey: private.PublicKey(), Endpoint: fmt.Sprintf("127.0.0.1:%d", port+1)}
+	return s, string(p.Format()), func() string { // the server accepts one from the future, but none twice
+		defer func() { step += 30 * time.Second }()
+		return totp.Code(secret, time.Now().Add(step))
+	}
+}
+
+type listener chan string
+
+func (l listener) LoginRequired(name, reason string) { l <- name + ": " + reason }
+
+func TestStrong(t *testing.T) {
+	first, a, codeA := strong(t, "a", 42410, "10.1.0.0/24")
+	second, b, codeB := strong(t, "b", 42420, "10.2.0.0/24")
+	ended := make(listener, 4)
+	v, err := NewVPN(system{}, ended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	states := func() string {
+		text, err := v.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var all []status
+		if err := json.Unmarshal([]byte(text), &all); err != nil {
+			t.Fatal(err)
+		}
+		var short []string
+		for _, s := range all {
+			short = append(short, s.Name+" "+s.State)
+		}
+		return strings.Join(short, ", ")
+	}
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for range 200 {
+			if done() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("%s: %s", what, states())
+	}
+	if _, err := v.Connect(a, "000000"); err == nil || err.Error() != "the code is wrong" {
+		t.Errorf("wrong code: %v", err)
+	}
+	for profile, code := range map[string]string{a: codeA(), b: codeB()} {
+		if _, err := v.Connect(profile, code); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := v.Settings(); strings.Contains(s.Routes, "10.99.0.1") {
+		t.Errorf("the system sees the address of the server: %s", s.Routes)
+	}
+	key := func(name string) wgtypes.Key { return v.find(name).External.PresharedKey() }
+	oldA, oldB := key("a"), key("b")
+	wait("both renew their keys, although their servers have the same address", func() bool { return key("a") != oldA && key("b") != oldB })
+	v.NetworkChanged()
+
+	if err := second.Kick("b"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-ended:
+		if got != "b: the administrator has ended the session" {
+			t.Error(got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the app does not notice the end of the session")
+	}
+	if got := strings.Split(states(), ", "); !slices.Contains(got, "a connected") || !slices.Contains(got, "b login") {
+		t.Errorf("states: %v", got)
+	}
+	if s := v.Settings(); !strings.Contains(s.Routes, "10.2.0.0/24") {
+		t.Error("the network is open after the end of the session")
+	}
+	if _, err := v.Connect(b, "000000"); err == nil || !strings.Contains(states(), "b login") {
+		t.Errorf("after a wrong code: %v, %s", err, states())
+	}
+	if _, err := v.Connect(b, codeB()); err != nil {
+		t.Fatal(err)
+	}
+	wait("login again", func() bool { return strings.Count(states(), " connected") == 2 })
+
+	if err := v.Disconnect("a"); err != nil {
+		t.Fatal(err)
+	}
+	wait("logout", func() bool {
+		users, err := first.Status()
+		return err == nil && !users[0].Connected
+	})
+	if got := states(); got != "b connected" || len(ended) > 0 {
+		t.Errorf("states: %s", got)
 	}
 }
