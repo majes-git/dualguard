@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -24,6 +25,7 @@ public class DetailActivity extends TunnelActivity {
     private Profiles.Info info;
     private TextView state, error, onlyOff;
     private View dot;
+    private OnDemandCard onDemand; // null if a login needs the user
     private Button toggle, login, rename, remove;
 
     @Override
@@ -57,7 +59,7 @@ public class DetailActivity extends TunnelActivity {
         login = Ui.button(this, R.string.login_again, true, v -> connect(name));
         card.addView(login, Ui.wide(this, 16));
         toggle = Ui.button(this, R.string.connect, true, v -> {
-            if (TunnelService.status().containsKey(name)) {
+            if (TunnelService.status().containsKey(name) || TunnelService.endable(name)) {
                 disconnect(name);
             } else {
                 connect(name);
@@ -65,6 +67,11 @@ public class DetailActivity extends TunnelActivity {
         });
         card.addView(toggle, Ui.wide(this, 16));
         all.addView(card, Ui.wide(this, 16));
+
+        if (!info.needsCode()) {
+            onDemand = new OnDemandCard(this, name);
+            all.addView(onDemand.card, Ui.wide(this, 12));
+        }
 
         LinearLayout details = Ui.card(this);
         for (int label : new int[]{R.string.field_mode, R.string.field_server, R.string.field_path, R.string.field_expires,
@@ -118,9 +125,13 @@ public class DetailActivity extends TunnelActivity {
         MainActivity.set(error, problem == null ? "" : MainActivity.sentence(problem));
         error.setVisibility(problem == null ? View.GONE : View.VISIBLE);
         login.setVisibility(ended ? View.VISIBLE : View.GONE);
-        toggle.setText(s == null ? R.string.connect : R.string.disconnect);
-        toggle.setEnabled(busy == null);
-        toggle.setAlpha(busy == null ? 1 : 0.5f);
+        boolean endable = TunnelService.endable(name);
+        toggle.setText(s == null && !endable ? R.string.connect : R.string.disconnect);
+        toggle.setEnabled(busy == null || endable);
+        toggle.setAlpha(busy == null || endable ? 1 : 0.5f);
+        if (onDemand != null) {
+            onDemand.refresh();
+        }
         boolean off = s == null && busy == null;
         for (Button b : new Button[]{rename, remove}) {
             b.setEnabled(off);
@@ -153,6 +164,30 @@ public class DetailActivity extends TunnelActivity {
         ((View) view.getParent()).setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
+    /** It may have connected by itself while a question was open. */
+    private boolean isOn() {
+        boolean on = TunnelService.status().containsKey(name) || TunnelService.busy(name) != null;
+        if (on) {
+            message(R.string.only_off, "");
+        }
+        return on;
+    }
+
+    @Override
+    void onDemandAllowed() {
+        if (onDemand != null) {
+            onDemand.turnOn();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (onDemand != null) {
+            onDemand.onPermission(request);
+        }
+    }
+
     private void askForName() {
         EditText text = new EditText(this);
         text.setText(name);
@@ -166,7 +201,16 @@ public class DetailActivity extends TunnelActivity {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.rename, (d, which) -> {
                     try {
-                        name = profiles.rename(name, text.getText().toString());
+                        if (isOn()) {
+                            return;
+                        }
+                        String changed = profiles.rename(name, text.getText().toString());
+                        if (!changed.equals(name)) {
+                            TunnelService.renamed(name, changed);
+                            new Rules(this).rename(name, changed);
+                            name = changed;
+                            TunnelService.applyRules(this);
+                        }
                         recreate();
                     } catch (Exception e) {
                         message(R.string.rename, MainActivity.sentence(TunnelService.translate(e.getMessage())));
@@ -178,6 +222,16 @@ public class DetailActivity extends TunnelActivity {
         new AlertDialog.Builder(this).setTitle(getString(R.string.remove_title, name)).setMessage(R.string.remove_text)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.remove, (d, which) -> {
+                    if (isOn()) {
+                        return;
+                    }
+                    try {
+                        new Rules(this).set(name, null);
+                    } catch (IOException e) {
+                        message(R.string.remove, e.getMessage());
+                        return;
+                    }
+                    TunnelService.applyRules(this);
                     TunnelService.forgetError(name);
                     profiles.remove(name);
                     finish();

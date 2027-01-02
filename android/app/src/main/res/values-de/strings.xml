@@ -54,4 +54,25 @@
     <string name="notify_login">%1$s: Anmeldung nötig</string>
     <string name="connect">Verbinden</string>
     <string name="disconnect">Trennen</string>
+    <string name="on_demand">On-Demand</string>
+    <string name="on_demand_text">Verbindet sich von selbst, sobald das Handy in einem dieser Netze ist, auch nach einem Neustart.</string>
+    <string name="on_mobile">Mit mobilen Daten</string>
+    <string name="in_wlan">In WLANs</string>
+    <string name="wlan_never">Nie</string>
+    <string name="wlan_always">In allen</string>
+    <string name="wlan_except">In allen außer diesen</string>
+    <string name="wlan_only">Nur in diesen</string>
+    <string name="wlan_add">WLAN hinzufügen</string>
+    <string name="wlan_name">Name des WLANs</string>
+    <string name="wlan_add_button">Hinzufügen</string>
+    <string name="wlan_remove">%1$s entfernen</string>
+    <string name="location_title">DualGuard braucht den Standort</string>
+    <string name="location_text">Android verrät Apps den Namen eines WLANs nur mit Zugriff auf den Standort. DualGuard nutzt ihn, um sich in den richtigen WLANs zu verbinden und zu trennen, auch wenn die App geschlossen ist. Wähle dafür bitte „Immer zulassen“. Der Standort wird weder gespeichert noch gesendet.</string>
+    <string name="location_missing">Ohne Zugriff auf den Standort mit „Immer zulassen“ erkennt DualGuard diese WLANs nicht.</string>
+    <string name="location_off">Der Standort des Handys ist ausgeschaltet, deshalb erkennt DualGuard diese WLANs nicht.</string>
+    <string name="location_allow">Zulassen</string>
+    <string name="location_on">Einschalten</string>
+    <string name="proceed">Weiter</string>
+    <string name="watching">On-Demand ist aktiv</string>
+    <string name="watching_connected">Verbunden: %1$s</string>
 </resources>

@@ -55,4 +55,25 @@
     <string name="notify_login">%1$s: login necessary</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
+    <string name="on_demand">On demand</string>
+    <string name="on_demand_text">Connects by itself as soon as the phone is in one of these networks, also after a restart.</string>
+    <string name="on_mobile">With mobile data</string>
+    <string name="in_wlan">In WLANs</string>
+    <string name="wlan_never">Never</string>
+    <string name="wlan_always">In all</string>
+    <string name="wlan_except">In all except these</string>
+    <string name="wlan_only">Only in these</string>
+    <string name="wlan_add">Add a WLAN</string>
+    <string name="wlan_name">Name of the WLAN</string>
+    <string name="wlan_add_button">Add</string>
+    <string name="wlan_remove">Remove %1$s</string>
+    <string name="location_title">DualGuard needs the location</string>
+    <string name="location_text">Android tells apps the name of a WLAN only with access to the location. DualGuard uses it to connect and disconnect in the right WLANs, also while the app is closed. Please choose “Allow all the time”. The location is not stored and not sent.</string>
+    <string name="location_missing">Without access to the location “all the time”, DualGuard does not recognize these WLANs.</string>
+    <string name="location_off">The location of the phone is off, so DualGuard does not recognize these WLANs.</string>
+    <string name="location_allow">Allow</string>
+    <string name="location_on">Turn on</string>
+    <string name="proceed">Continue</string>
+    <string name="watching">On demand is active</string>
+    <string name="watching_connected">Connected: %1$s</string>
 </resources>

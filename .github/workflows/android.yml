@@ -15,6 +15,11 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
       - run: android/core.sh
+      - uses: actions/cache@v4 # Maven Central limits the requests of the runners
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties') }}
+          restore-keys: gradle-
       - run: cd android && gradle --no-daemon :app:assembleDebug :app:lintDebug
       - run: go build -o bin/ ./cmd/dualguard-server
       - uses: actions/upload-artifact@v4

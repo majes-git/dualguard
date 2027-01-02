@@ -1,6 +1,7 @@
 #!/bin/bash
 # The app for Android with two tunnels at once in a running emulator, against two real
-# servers that both give it the same address, and a login with a code in the user interface.
+# servers that both give it the same address, a login with a code in the user interface, and
+# connections on demand, also after a restart. Restarts the emulator twice.
 # Usage: test/android.sh APK [BINDIR [DIRECTORY_FOR_SCREENSHOTS]]. Needs adb and sudo.
 set -euo pipefail
 apk=$1 bin=$(realpath "${2:-bin}") shots=${3:-} here=$(dirname "$(realpath "$0")")
@@ -14,6 +15,8 @@ cleanup() {
 	if ((status)); then
 		grep -aE -A 30 "FATAL EXCEPTION|WATCHDOG|F/libc|F/DEBUG" "$tmp/everything" | head -200 || true
 		grep -E "$phone_log" "$tmp/logcat" | tail -150 || true
+		echo "--- the end of the log, at $(timeout 10 adb shell 'date; pidof logd' </dev/null | tr '\r\n' '  ')"
+		tail -n 10 "$tmp/logcat" || true
 		adb shell "ip addr; ip rule; ip route show table all" | tail -100 || true
 		for s in a b; do echo "--- server $s"; sudo cat "$tmp/$s/log" "$tmp/$s/dns" || true; done
 	fi
@@ -67,8 +70,8 @@ expect() { # WANTED COMMAND...
 	done
 	fail "$*: '$got' instead of '$want'"
 }
-logged() { # TEXT [TIMES]
-	for _ in {1..30}; do
+logged() { # TEXT [TIMES [SECONDS]]
+	for ((i = 0; i < ${3:-30}; i++)); do
 		adb logcat -d -s DualGuard >"$tmp/app.log"
 		(($(grep -cF "$1" "$tmp/app.log") >= ${2:-1})) && return
 		sleep 1
@@ -83,7 +86,9 @@ at() {
 	python3 -I - "$1" "$tmp/ui.xml" <<-'PY_'
 	import re, sys, xml.etree.ElementTree as tree
 	for n in tree.parse(sys.argv[2]).iter("node"):
-	    if sys.argv[1] in (n.get("text"), n.get("content-desc")) and n.get("enabled") == "true":
+	    # Android 10 adds the state to the text of a switch.
+	    text = re.sub(" (ON|OFF)$", "", n.get("text"))
+	    if sys.argv[1] in (text, n.get("content-desc")) and n.get("enabled") == "true":
 	        if n.get("class") != "android.widget.TextView" or len(sys.argv[1]) > 7:
 	            a, b, c, d = map(int, re.findall(r"\d+", n.get("bounds")))
 	            print((a + c) // 2, (b + d) // 2)
@@ -262,6 +267,81 @@ tap "Scan a QR code"
 logged "the camera works"
 shot scan
 phone input keyevent BACK
+
+step "on demand: with mobile data, but not in the trusted WLAN"
+for p in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION; do phone pm grant $app android.permission.$p; done
+phone settings put secure location_mode 3
+phone cmd location set-location-enabled true >/dev/null 2>&1 || true
+phone svc wifi enable
+for _ in {1..30}; do
+	phone dumpsys wifi >"$tmp/wifi"
+	grep -q 'SSID: "AndroidWifi"\|SSID: AndroidWifi' "$tmp/wifi" && break
+	sleep 1
+done
+adb logcat -c || true
+open phone-b
+tap "On demand"
+logged ": connected phone-b"
+logged "on demand: connecting phone-b"
+expect "b sees 10.99.0.2" web 10.2.0.53
+tap "In WLANs"
+tap "In all except these"
+tap "Add a WLAN"
+sleep 2
+shot add-wlan
+tap "Add" # the dialog already has the name of the current one
+logged "on demand: disconnecting phone-b"
+logged "disconnected phone-b"
+[[ $(at AndroidWifi) ]] || fail "the WLAN is not in the list"
+shot on-demand
+phone input keyevent BACK
+phone svc wifi disable
+logged ": connected phone-b" 2
+expect "b sees 10.99.0.2" web 10.2.0.53
+phone svc wifi enable
+logged "disconnected phone-b" 2
+expect "a sees 10.99.0.2" web 10.1.0.53
+
+step "on demand: the user has the last word"
+phone svc wifi disable
+logged ": connected phone-b" 3
+start --es disconnect phone-b
+logged "disconnected phone-b" 3
+sleep 20
+logged ": connected phone-b" 3
+(($(grep -cF ": connected phone-b" "$tmp/app.log") == 3)) || fail "phone-b is connected again"
+
+restart() {
+	phone cmd appops write-settings
+	sleep 2
+	adb reboot
+	sleep 5
+	timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' </dev/null
+}
+
+step "on demand after a restart of the phone, without opening the app"
+restart
+logged "on demand: starting after android.intent.action.BOOT_COMPLETED" 1 90
+logged ": connected phone-b" 1 60
+expect "b sees 10.99.0.2" web 10.2.0.53
+[[ $(web 10.1.0.53) != "a sees"* ]] || fail "phone-a is connected, too"
+phone dumpsys activity services $app >"$tmp/services"
+grep -q "isForeground=true" "$tmp/services" || fail "the service does not run in the foreground"
+
+step "always-on VPN restores the other tunnel after a restart"
+phone settings put secure always_on_vpn_app $app
+restart
+# Only the start by the system brings phone-a back, see the step before. This does not look into
+# the log: Android 10 once had no line of anyone in it from this moment on.
+for _ in {1..40}; do [[ $(web 10.1.0.53) == "a sees"* ]] && break; sleep 2; done
+expect "a sees 10.99.0.2" web 10.1.0.53
+expect "b sees 10.99.0.2" web 10.2.0.53
+phone settings delete secure always_on_vpn_app
+start
+for _ in {1..20}; do [[ $(at phone-a 2>/dev/null) ]] && break; sleep 1; done
+shot restarted
+start --es disconnect phone-b
+logged "disconnected phone-b"
 
 step "without a tunnel, nothing is left"
 start --es disconnect phone-a

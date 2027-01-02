@@ -125,6 +125,7 @@ type VPN struct {
 	mu       sync.Mutex
 	mux      *mux.Mux
 	tunnels  []*tunnel
+	abort    context.CancelFunc // ends the Connect that is running
 }
 
 type tunnel struct {
@@ -181,6 +182,9 @@ func (v *VPN) Connect(profile, code string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	v.mu.Lock()
+	v.abort = cancel
+	v.mu.Unlock()
 	e, err := client.Prepare(ctx, p, client.Credential{Code: strings.ReplaceAll(code, " ", "")})
 	if err != nil {
 		return "", err
@@ -197,6 +201,15 @@ func (v *VPN) Connect(profile, code string) (string, error) {
 		return string(p.Format()), nil
 	}
 	return "", nil
+}
+
+// Abort ends a Connect that still waits for the server.
+func (v *VPN) Abort() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.abort != nil {
+		v.abort()
+	}
 }
 
 func (v *VPN) connected(name string) bool {

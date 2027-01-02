@@ -39,10 +39,12 @@ public class MainActivity extends TunnelActivity {
     private List<String> shown; // the names in the list
     private LinearLayout list;
     private View add, importing;
+    private Rules rules;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        rules = new Rules(this);
         LinearLayout all = Ui.column(this);
         TextView title = Ui.title(this, getString(R.string.app_name), 28);
         title.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, Ui.dp(this, 8));
@@ -58,6 +60,7 @@ public class MainActivity extends TunnelActivity {
         bottom.addView(add, Ui.wide(this, 8));
         Ui.show(this, all, bottom);
         if (state == null) {
+            TunnelService.applyRules(this); // Android may have stopped the app
             onIntent(getIntent());
         }
     }
@@ -110,9 +113,10 @@ public class MainActivity extends TunnelActivity {
         void show(Status s) {
             Boolean busy = TunnelService.busy(name);
             Ui.setDot(dot, Status.color(MainActivity.this, name, s));
-            set(state, Status.text(MainActivity.this, name, s) + (mode.isEmpty() ? "" : " · " + mode));
+            set(state, Status.text(MainActivity.this, name, s) + (mode.isEmpty() ? "" : " · " + mode)
+                    + (rules.get(name) == null ? "" : " · " + getString(R.string.on_demand)));
             toggle.setChecked(busy == null ? s != null : busy);
-            toggle.setEnabled(busy == null);
+            toggle.setEnabled(busy == null || TunnelService.endable(name));
             boolean ended = busy == null && s != null && s.state().equals(Status.LOGIN);
             String problem = TunnelService.error(name);
             if (problem == null && ended) {
