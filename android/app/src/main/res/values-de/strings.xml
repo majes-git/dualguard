@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DualGuard Prototyp</string>
+    <string name="hint">Text eines Profils oder Einmal-Codes</string>
+    <string name="add">Importieren</string>
+    <string name="importing">Import läuft…</string>
+    <string name="remove">Entfernen</string>
+    <string name="off">nicht verbunden</string>
+    <string name="waiting">verbindet…</string>
+    <string name="on">verbunden, letzter Schlüsseltausch vor %1$d s, %2$s empfangen, %3$s gesendet</string>
+</resources>

@@ -93,6 +93,7 @@ var messages = []struct{ english, german string }{
 	{"the command is too long", "der Befehl ist zu lang"},
 	{"the USB device took only a part of the data", "das USB-Gerät hat nur einen Teil der Daten angenommen"},
 	{"this profile has no second factor, connect without one", "dieses Profil hat keinen zweiten Faktor, verbinde dich ohne"},
+	{"this profile needs a second factor, which is not possible yet", "dieses Profil braucht einen zweiten Faktor, das geht hier noch nicht"},
 	{"the one-time code was already used, ask your administrator for a new one", "der Einmal-Code wurde schon benutzt, bitte den Administrator um einen neuen"},
 	{"the one-time code has expired, ask your administrator for a new one", "der Einmal-Code ist abgelaufen, bitte den Administrator um einen neuen"},
 	{"*, or the one-time code is not valid anymore", "$1, oder der Einmal-Code gilt nicht mehr"},
